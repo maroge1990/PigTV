@@ -1,6 +1,6 @@
 /** Which booking an airing already has, and which it takes the place of (recordingRules.mts). */
 import { disabledProviders } from './channelNumbers.mts';
-import { scheduled as scheduledDb } from '../db/recordingsDb.mts';
+import { scheduled as scheduledDb, JOINED } from '../db/recordingsDb.mts';
 import { onNewChannel } from './providerPromotion.mts';
 import type { Flag } from '../db/types.mts';
 import { SPORT_HOURS, SERIES_DAYS, NEAR_MS, SERIES_MOVE_MS, db, fold, notOfGame, gameIdOfAiring } from './ruleShared.mts';
@@ -23,6 +23,7 @@ export async function pairGames(rule: Rule, candidates: AiringCandidate[], prior
     for (const c of candidates) {
         const prior = priorHit.get(rule.id, c.identity);
         const s = prior && scheduledDb.getById(prior.schedule_id);
+        if (s && !c.joins && scheduledDb.isJoin(s.id)) continue; // what was on air then is not this showing (evaluate)
         if (!s || notListed(c.sourceId)) continue; // its new channel's provider disabled since this pass read it: nothing to move to
         const pending = ['scheduled', 'waiting'].includes(s.status);
         if (pending && s.rule_id === rule.id && !sameChannel(c, s) && !providerOff(s.source_id) && !c.listed?.(s)) {
@@ -65,7 +66,7 @@ export async function pairSport(rule: Rule, candidates: AiringCandidate[], now: 
 
 // Schedules a candidate may already be: not cancelled, or cancelled but made by a rule (what the
 // viewer cancelled must not come back - from any rule).
-const SCHEDULE_COLUMNS = 'id, source_id, channel_item_id, channel_stable_id, title, program_start, program_end, status, rule_id, sport_game_id, (SELECT game_id FROM schedule_fixture f WHERE f.schedule_id = scheduled_recordings.id) AS fixture_id';
+const SCHEDULE_COLUMNS = `id, source_id, channel_item_id, channel_stable_id, title, program_start, program_end, status, rule_id, sport_game_id, (SELECT game_id FROM schedule_fixture f WHERE f.schedule_id = s.id) AS fixture_id, ${JOINED} AS joined`;
 const LIVE_OR_RULE = `(status <> 'cancelled' OR rule_id IS NOT NULL)`;
 
 // D-88: a disabled provider's channels are only out of the lists. What is booked on one stays as it is (the guide no longer
@@ -97,10 +98,10 @@ const onTogether = (c: AiringCandidate, s: OldSchedule): boolean =>
  * same channel. Series airings with an episode key; Sport events and other airings go through pairInstances().
  */
 function alreadyScheduled(c: AiringCandidate, taken: Set<number> = new Set()): OldSchedule | null {
-    const near = db().prepare<number[], OldSchedule>(`SELECT ${SCHEDULE_COLUMNS} FROM scheduled_recordings
+    const near = db().prepare<number[], OldSchedule>(`SELECT ${SCHEDULE_COLUMNS} FROM scheduled_recordings s
         WHERE ${LIVE_OR_RULE} AND program_start BETWEEN ? AND ?`).all(c.start - NEAR_MS, c.start + NEAR_MS);
     const titles = new Set((c.titles || [c.title]).map(fold));
-    return near.find(s => !taken.has(s.id) && titles.has(fold(s.title)) &&
+    return near.find(s => !taken.has(s.id) && !s.joined && titles.has(fold(s.title)) &&
         (c.anyChannel || sameChannel(c, s) || (sameChannel(c, onNewChannel(s)) && onTogether(c, s)))) || null;
 }
 
@@ -132,7 +133,7 @@ function pairInstances(candidates: AiringCandidate[], now: number, { horizonMs, 
     const pairs: Pairing['pairs'] = new Map(), declined: Pairing['declined'] = new Map();
     if (candidates.length === 0) return { pairs, declined };
     const moved = new Set<number>(); // began before its channel moved to a new primary: that channel's (onTogether)
-    const olds = db().prepare<number[], OldSchedule>(`SELECT ${SCHEDULE_COLUMNS} FROM scheduled_recordings
+    const olds = db().prepare<number[], OldSchedule>(`SELECT ${SCHEDULE_COLUMNS} FROM scheduled_recordings s
         WHERE ${LIVE_OR_RULE} AND program_end > ?`).all(now - NEAR_MS).filter(o => !reserved.has(o.id))
         .map(o => { const there = onNewChannel(o); if (there !== o) moved.add(o.id); return there; });
     const titlesOf = (c: AiringCandidate): Set<string> => new Set((c.titles || [c.title]).map(fold));
@@ -140,23 +141,24 @@ function pairInstances(candidates: AiringCandidate[], now: number, { horizonMs, 
     // 1. Present. 1.6.1 (Codex check of the [W] split): first on the schedule's own channel, so two same-title airings at
     // one time (a senior game and its "[W]" twin, merged into one event before 1.6.1) each keep their own schedule; then
     // on any channel only where one candidate alone could be that schedule (an ambiguous one is left to step 2).
-    const present = (c: AiringCandidate, o: OldSchedule): boolean => !used.has(o.id) && sameGroup(c, o) && titlesOf(c).has(fold(o.title)) && Math.abs(o.program_start - c.start) <= NEAR_MS && (!moved.has(o.id) || onTogether(c, o));
+    const present = (c: AiringCandidate, o: OldSchedule): boolean => !used.has(o.id) && sameGroup(c, o) && !(o.joined && !c.joins) && titlesOf(c).has(fold(o.title)) && Math.abs(o.program_start - c.start) <= NEAR_MS && (!moved.has(o.id) || onTogether(c, o));
     // Its own channel goes by the stable id when the schedule has one: line numbers drift between refreshes.
     const onItsChannel = (c: AiringCandidate, o: OldSchedule): boolean => sameChannel(c, o);
-    for (const c of candidates) {
+    const later = candidates.filter(c => !c.joins); // one on air (ruleCandidates.onAir) comes after them, and only here: it is no booking's new time
+    for (const c of later) {
         const s = olds.find(o => present(c, o) && onItsChannel(c, o));
         if (s) { pairs.set(c, s); used.add(s.id); }
     }
-    for (const c of candidates) {
+    for (const c of later) {
         if (pairs.has(c)) continue;
         const s = olds.find(o => present(c, o));
-        if (s && candidates.filter(x => !pairs.has(x) && present(x, s)).length === 1) { pairs.set(c, s); used.add(s.id); }
+        if (s && later.filter(x => !pairs.has(x) && present(x, s)).length === 1) { pairs.set(c, s); used.add(s.id); }
     }
     // 2. Moved. D4 (0254): only a schedule that has not begun can be a moved one.
-    const vanished = olds.filter(o => !used.has(o.id) && MOVABLE.includes(o.status)
+    const vanished = olds.filter(o => !used.has(o.id) && !o.joined && MOVABLE.includes(o.status)
         && o.program_start > now && o.program_start < now + horizonMs);
     const options: PairOption[] = [];
-    for (const c of candidates) {
+    for (const c of later) {
         if (pairs.has(c)) continue;
         const titles = titlesOf(c);
         for (const o of vanished) {
@@ -181,6 +183,10 @@ function pairInstances(candidates: AiringCandidate[], now: number, { horizonMs, 
         }
         pairs.set(x.c, x.o);
         used.add(x.o.id);
+    }
+    for (const c of candidates.filter(x => x.joins)) {
+        const s = olds.find(o => present(c, o));
+        if (s) { pairs.set(c, s); used.add(s.id); }
     }
     return { pairs, declined };
 }
@@ -209,7 +215,7 @@ export const pairEvents = (candidates: AiringCandidate[], now: number, reserved:
  */
 export function resolveEpisodes(ruleId: number, candidates: AiringCandidate[], now: number): Episodes {
     const resolved: Episodes['resolved'] = new Map(), taken: Episodes['taken'] = new Set(), ownerOf: Episodes['ownerOf'] = new Map();
-    const scheduleOf = db().prepare<number[], OldSchedule>(`SELECT ${SCHEDULE_COLUMNS} FROM scheduled_recordings
+    const scheduleOf = db().prepare<number[], OldSchedule>(`SELECT ${SCHEDULE_COLUMNS} FROM scheduled_recordings s
         WHERE id = ? AND rule_id = ? AND status IN ('scheduled', 'waiting', 'cancelled') AND program_start > ?`);
     // Every schedule an episode's hit names, in the guide or not: never another episode's by time.
     const named = db().prepare<[number], { identity: string; schedule_id: number }>(`SELECT identity, schedule_id FROM recording_rule_hits

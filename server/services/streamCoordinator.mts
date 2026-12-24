@@ -116,6 +116,8 @@ export interface ActiveStream {
 export interface RunningRecording {
     id: number | string | null; title?: string; channel_name?: string; program_start?: number; program_end?: number; post_buffer_min?: number | null; event_stop?: number | null;
     providerId?: ProviderId; source_id?: number | string | null; ingestKey?: string | null; lease?: Lease; memberIds?: (number | string | null)[];
+    /** A join (recordingsDb.joins): it ends before any other recording begins, so none is weighed against it. */
+    join?: boolean;
 }
 export interface Release { stream: ActiveStream; cause: string }
 /** What is in a viewer's way, for the client to ask about. */
@@ -271,6 +273,9 @@ function recordingsNow(): RunningRecording[] {
     const starting = ingest.recordingStarts().filter(s => !known.has(Number(s.schedule.id)));
     return [...listed, ...starting.map(s => ({ ...recordingOf(s.schedule), providerId: s.providerId, ingestKey: s.key }))];
 }
+
+/** ... as a recording that is due finds them: without a join, whose connection it gets (overLimit: once that is really free). */
+const recordingsKept = (): RunningRecording[] => recordingsNow().filter(r => !r.join);
 
 function activeStreams(): ActiveStream[] {
     // HLS sessions are the only streams since 0103 (the piped remux is gone).
@@ -764,10 +769,16 @@ function recordingPools(): Map<number, Pool> {
     return new Map(recordingsNow().map((r): [number, Pool] => [Number(r.id), poolKey(recordingProvider(r), dir)]));
 }
 
-/** The connections of this provider's pool that no recording holds (`but`: a schedule not counted). A recording is never stacked onto a full one. */
+/** The connections of this provider's pool that no recording holds, a join aside (`but`: a schedule not counted). A recording is never stacked onto a full one. */
 function leftByRecordings(providerId: ProviderId, settings: SomeSettings = {}, but: number | null = null, dir: Directory = providerDirectory()): number {
-    const others = recordingsNow().filter(r => but === null || Number(r.id) !== Number(but));
+    const others = recordingsKept().filter(r => but === null || Number(r.id) !== Number(but));
     return providerLimit(providerId, settings, dir) - recordingsInPool(others, poolKey(providerId, dir), dir).length;
+}
+
+/** Is more held on this provider than it allows, with every recording counted? So after a lease for a recording, while a join still has its connection. */
+function overLimit(providerId: ProviderId, settings: SomeSettings = {}): boolean {
+    const dir = providerDirectory(), pool = poolKey(providerId, dir), all = recordingsNow();
+    return streamsInPool(pool, dir, all).length + recordingsInPool(all, pool, dir).length > providerLimit(providerId, settings, dir);
 }
 
 /**
@@ -927,7 +938,7 @@ async function requestForRecording(schedule: ScheduleRow, settings: SomeSettings
     // arbitrate and everything proceeds as before.
     const limit = leftByRecordings(providerId, settings, schedule.id, dir);
     if (limit < 1) return KEPT;
-    let streams = streamsInPool(pool, dir);
+    let streams = streamsInPool(pool, dir, recordingsKept());
     if (streams.length < limit) {
         return leased({ allowed: true, reason: 'A provider connection is free' });
     }
@@ -950,7 +961,7 @@ async function requestForRecording(schedule: ScheduleRow, settings: SomeSettings
             return verdict;
         }
         // Not enough: those went, and the rest is decided on what is there after the awaits.
-        streams = streamsInPool(pool, dir);
+        streams = streamsInPool(pool, dir, recordingsKept());
         if (streams.length < limit) return leased({ allowed: true, reason: 'A provider connection is free' });
     }
 
@@ -1031,14 +1042,14 @@ const KEPT: RecordingVerdict = { allowed: false, prompted: false, reason: RECORD
  *
  * Unlike requestForRecording, recordings already running on the provider count
  * (D4: a recording holds a connection until it ends), so a second recording is
- * not stacked onto a provider whose only connection a recording already holds.
+ * not stacked onto a provider whose only connection a recording already holds. A join does not: it ends first.
  * Throws when the recordings cannot be read (recordingsNow).
  */
 function canRecordFreely(providerId: ProviderId, settings: SomeSettings = {}): boolean {
     const dir = providerDirectory();
     const pool = poolKey(providerId, dir);
     const limit = providerLimit(providerId, settings, dir);
-    const recordings = recordingsNow();
+    const recordings = recordingsKept();
     const held = recordingsInPool(recordings, pool, dir).length;
     const cutoff = (Number.isFinite(settings.viewerIdleTimeoutSec)
         ? settings.viewerIdleTimeoutSec! : DEFAULT_IDLE_TIMEOUT_SEC) * 1000;
@@ -1129,7 +1140,7 @@ function announceUpcoming(schedule: ScheduleRow, settings: SomeSettings = {}, pr
     const limit = leftByRecordings(providerId, settings, schedule.id, dir);
     // 0189: a standby is not a viewer to warn; it gives way when the recording starts.
     // (Held by recordings alone, a viewer giving up would free nothing.)
-    if (limit < 1 || streamsInPool(poolKey(providerId, dir), dir).filter(s => !s.standby).length < limit) return;
+    if (limit < 1 || streamsInPool(poolKey(providerId, dir), dir, recordingsKept()).filter(s => !s.standby).length < limit) return;
     const key = promptKey(schedule);
     if (prompts.get(schedule.id)?.key === key) return; // 1079: one about another channel (moved since) is replaced
     // dueSince stays null: the answer-timeout (0158) counts from when the recording
@@ -1427,6 +1438,7 @@ export {
     recordingSlots,
     recordingPools,
     leftByRecordings,
+    overLimit,
     RECORDING_USING,
     hasFreeConnection,
     samePool,

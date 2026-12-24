@@ -702,6 +702,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                 const live = db().prepare<[number], Pick<Rule, 'enabled' | 'created_by'>>('SELECT enabled, created_by FROM recording_rules WHERE id = ?').get(rule.id);
                 if (!live || live.enabled !== 1 || (live.created_by ?? null) !== (rule.created_by ?? null)) return false;
                 if (c && notListed(c.sourceId)) return false; // disabled since this pass read the channels
+                if (c?.joins?.held()) return false; // booked, or cancelled by a viewer, since this pass read it
                 const its = c && gameIdOfAiring(c);
                 if (its && (calledOff(its) || notOfGame(its, c.start, c.end))) return false; // #377: called off, or given another time, since this pass read the game
                 return !(c && rule.kind === 'team' && c.league && !teamLeagues(rule).includes(c.league));
@@ -770,7 +771,9 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                 const another = (id: number): boolean => (episodes.ownerOf.has(id) ? episodes.ownerOf.get(id) !== c.identity
                     : [...(episodes.namedBy.get(id) || [])].some(i => i !== c.identity));
                 const othersNow = c.episode && prior && another(prior.schedule_id);
-                if (prior && !(declined.get(c)?.has(prior.schedule_id)) && !othersNow) continue;
+                // A join holds back no showing still to come, whatever became of it, unless a viewer cancelled it.
+                const joined = prior && !c.joins && scheduledDb.isJoin(prior.schedule_id);
+                if (prior && !joined && !(declined.get(c)?.has(prior.schedule_id)) && !othersNow) continue;
                 // 0269: an episode's new schedule is never the one another episode has in that slot.
                 const exclude = c.episode ? new Set([...episodes.ownerOf.keys(), ...episodes.namedBy.keys()].filter(another)) : null;
                 if (!eligible(c)) continue;
@@ -779,7 +782,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                         sourceId: c.sourceId, channelItemId: c.channelId, channelName: c.channelName, channelLogo: c.channelLogo,
                         title: c.title, description: c.description, programStart: c.start, programEnd: c.end,
                         preBufferMin: rule.pre_buffer_min ?? undefined, postBufferMin: rule.post_buffer_min ?? undefined,
-                        createdBy: rule.created_by, exclude, gameId: c.gameId || null, fixtureId: c.fixtureId ?? null, notOf: notOfGame, guard: () => eligible(c), ruleId: rule.id,
+                        createdBy: rule.created_by, exclude, gameId: c.gameId || null, fixtureId: c.fixtureId ?? null, notOf: notOfGame, guard: () => eligible(c), ruleId: rule.id, joined: c.joins ?? null,
                         ...(replaces?.has(c) ? { replaces: replaces.get(c)!, listedAs: c.stableId } : {}) // its new channel must still be there
                     });
                     if (schedule.refused) continue;
@@ -812,6 +815,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                 }
             }
         }
+        shareJoins(pass);
         // Codex on 4.4.0 (round 3, high): a rule whose guide could not be read (a game rule's is built apart from the shared
         // list, so that one being there says nothing) is tried again within a minute, a few times, not a quarter of an hour on
         cancelMoved(now, guide, found, failed);
@@ -820,6 +824,19 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
         return made;
     })().finally(() => { running = null; });
     return running;
+}
+
+/**
+ * A join is the booking of every rule that follows its game, as any other booking would be: the others find it held and make none, so
+ * its hits are theirs too. Else one of them would book a later showing of a game whose join a viewer cancelled.
+ */
+function shareJoins(pass: Pass): void {
+    const share = db().prepare(`INSERT OR IGNORE INTO recording_rule_hits (rule_id, identity, schedule_id, created_at)
+        SELECT r.id, h.identity, h.schedule_id, h.created_at FROM recording_rules r, recording_rule_hits h WHERE r.id = ? AND h.schedule_id = ?`);
+    for (const id of scheduledDb.joins()) {
+        const game = scheduledDb.gameOf(scheduledDb.getById(id)!);
+        for (const [rule, games] of pass.onAir ?? []) if (game && games.includes(game)) share.run(rule, id);
+    }
 }
 
 /** recordingEngine's tick: at most every 15 minutes (a guide sync calls evaluate() itself). */

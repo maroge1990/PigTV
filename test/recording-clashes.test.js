@@ -522,3 +522,66 @@ test('a schedule due during another\'s event overrun waits for a slot and starts
     await until(() => recordings.listBySchedule(later.id)[0]?.status === 'recording', 'the second one starts once the first stops at its event stop', 8000);
     assert.equal(recordings.listBySchedule(first.id)[0]?.status === 'recording', false, 'the first has stopped');
 });
+
+// A rule's booking of a broadcast it found already on air (recordingsDb.joins) gives way to every other (recording-join-gives-way.test.js) ...
+const join = (...a) => { const s = schedule(...a); sqlite.getDb().prepare('INSERT INTO schedule_joined (schedule_id) VALUES (?)').run(s.id); return s; };
+const recording = (s, label, ms) => until(() => recordings.listBySchedule(s.id)[0]?.status === 'recording', label, ms);
+test('... on its own channel too, where the connection is then made as if it had not been there', async () => {
+    const on = join();
+    await recording(on, 'the join');
+    const same = schedule();
+    await recording(same, 'the same channel');
+    assert.notEqual(statusOf(on), 'recording');
+});
+
+// The check of e3e77410 (high): a booking on the join's channel was given its connection unweighed, because the join would outlast it.
+test('a booking on a join\'s channel waits for one made first, which gets the connection when it is due', async () => {
+    const on = join('pos_1', 'ff', { lengthMs: 60000 });
+    await recording(on, 'the join');
+    const first = schedule('pos_2', 'fl', { startIn: 3000, lengthMs: 20000 }), second = schedule('pos_1', 'ff', { lengthMs: 30000 });
+    await until(() => statusOf(second) === 'waiting', 'the later booking waits', 2500);
+    assert.equal(scheduled.getById(second.id).error, `Clashes with “${first.title}”, which was scheduled first.`);
+    await recording(first, 'the one booked first', 8000);
+    assert.notEqual(statusOf(on), 'recording', 'the join gave way (what it keeps: recording-join-gives-way.test.js)');
+    assert.equal(statusOf(second), 'waiting');
+});
+
+// (medium): it still stopped where the rule would have.
+test('a join that a viewer asks for records to the end of what they asked for', async () => {
+    const on = join('pos_1', 'ff', { lengthMs: 4000 });
+    sqlite.getDb().prepare('UPDATE schedule_joined SET cut = 1 WHERE schedule_id = ?').run(on.id);
+    await recording(on, 'the join');
+    const asked = await engine.scheduleFromProgram({ sourceId: A.id, channelItemId: 'pos_1', title: on.title, programStart: on.program_start, programEnd: on.program_start + 60000, createdBy: 1 });
+    assert.deepEqual([asked.id, asked.program_end, scheduled.isJoin(on.id)], [on.id, on.program_start + 60000, false]);
+    await new Promise(r => setTimeout(r, on.program_end - Date.now() + 1500));
+    assert.equal(statusOf(on), 'recording', 'its stop is timed again');
+});
+
+// Codex on 4.21.0 (high): two joins had both slots, one of them on the channel of the booking now due. It could share that one's
+// connection, so neither gave way; and as sharing would have cost a booking made first, it waited, with a connection free on its backup.
+test('two joins hold every slot, one on its own channel: a due booking still records, on its free backup', async () => {
+    const B = await db.sources.create({ type: 'm3u', name: 'Backup', url: 'http://backup.invalid/list.m3u', role: 'backup', priority: 1 }), d = sqlite.getDb();
+    try {
+        d.prepare('INSERT INTO backup_channels (source_id, stream_id, name, url_data) VALUES (?, ?, ?, ?)').run(B.id, '5001', 'Backup Footy', `${base}/ff-backup.ts`);
+        d.prepare(`INSERT INTO channel_links (primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, score, updated_at)
+                   VALUES (?, 'ff', ?, '5001', 'exact', 'auto', 1, 100, 1)`).run(A.id, B.id);
+        d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
+                   VALUES ('b9', ?, 'pos_9', 'live', 'Nine', 'Sport', 0, 9, 'nine', ?)`).run(B.id, `${base}/nine.ts`);
+        load('services/providerAccounts.mts').getAccount(A.id); // its table
+        for (const [s, n] of [[A, 1], [B, 2]]) d.prepare('INSERT INTO provider_accounts (source_id, max_connections) VALUES (?, ?) ON CONFLICT(source_id) DO UPDATE SET max_connections = excluded.max_connections').run(s.id, n);
+        const joined = d.prepare('INSERT INTO schedule_joined (schedule_id) VALUES (?)');
+        const one = schedule(); await recording(one, 'the first join');
+        const two = schedule('pos_9', 'nine'); d.prepare('UPDATE scheduled_recordings SET source_id = ? WHERE id = ?').run(B.id, two.id); await recording(two, 'the second');
+        for (const s of [one, two]) joined.run(s.id);
+        const first = schedule('pos_2', 'fl', { startIn: 5000, lengthMs: 60000 }), due = schedule('pos_1', 'ff', { lengthMs: 90000 });
+        await recording(due, 'the one due', 4000);
+        assert.equal(connections['/ff-backup.ts'], 1, 'on its backup');
+        await recording(first, 'the one booked first', 9000);
+        assert.equal(statusOf(due), 'recording');
+    } finally {
+        await engine.stopAllActive(3000);
+        for (const t of ['channel_links', 'provider_accounts']) d.prepare(`DELETE FROM ${t}`).run();
+        d.prepare("DELETE FROM playlist_items WHERE id = 'b9'").run();
+        await db.sources.delete(B.id);
+    }
+});

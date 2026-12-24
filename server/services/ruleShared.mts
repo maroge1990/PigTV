@@ -37,10 +37,13 @@ export interface AiringCandidate { identity: string; title: string; titles?: (st
     sourceId: number; channelId: string; stableId: string | null; channelName: string; channelLogo: string | null; description: string | null; gameId?: string; league?: string | null;
     /** The official game a Test's day is of: such a booking is not linked to it (`gameId`). */
     fixtureId?: string;
+    /** Of a broadcast already on air (ruleCandidates.onAir): `held` asks again, as it is booked, whether the game has a booking by now. */
+    joins?: { held: () => boolean; cut: boolean };
     /** Of a game whose time the fixtures have not set: whether the guide still has a booking's listing, which is then left where it is. */
     listed?: (s: OldSchedule) => boolean }
 /** The columns SCHEDULE_COLUMNS reads (a whole row where the schedule was read by its id). */
-export type OldSchedule = Pick<ScheduledRow, 'id' | 'source_id' | 'channel_item_id' | 'channel_stable_id' | 'title' | 'program_start' | 'program_end' | 'status' | 'rule_id' | 'sport_game_id'>
+/** `joined`: a join (recordingsDb.isJoin). */
+export type OldSchedule = { joined?: number } & Pick<ScheduledRow, 'id' | 'source_id' | 'channel_item_id' | 'channel_stable_id' | 'title' | 'program_start' | 'program_end' | 'status' | 'rule_id' | 'sport_game_id'>
     & { cancelling?: number | null; fixture_id?: string | null };
 /** `replaces`: a game's own booking on the channel it was on before, whose place the new one takes (scheduleFromProgram). `leaves`: such a one the viewer keeps. */
 export interface Pairing { pairs: Map<AiringCandidate, OldSchedule>; declined: Map<AiringCandidate, Set<number>>; replaces?: Map<AiringCandidate, number>; leaves?: Map<AiringCandidate, number> }
