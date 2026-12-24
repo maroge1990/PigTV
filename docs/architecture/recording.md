@@ -246,7 +246,9 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   title is no longer at its time goes to the airing of that title on its channel, within 6 h, that the guide did not list before
   (`schedule_airing` keeps what it listed). It keeps its paddings and at least its length. It stays when two fit about as well, when the
   guide has a hole at the old time, when another booking has the new airing, or when it was never seen at a time of the guide's. The episode, else the
-  description, decides between several. Limit: one already recording is not moved, and a guide that is wrong for one update moves it until the next.
+  description, decides between several. A repeat that was listed and only shifts is no move. The note also keeps where it was (`places`): once the
+  guide has it there again it goes back, and a request for an old time (sent twice, or from a guide read before) gets this booking, not a second
+  one. Its time and its note are written together. Limit: one already recording is not moved.
 
 - **One game, one active schedule** (#329; C-M). `scheduleFromProgram`, which the route and every rule use, checks for an
   active schedule of the same `gameId` (household-wide) and inserts in one synchronous SQLite transaction; a hit is
