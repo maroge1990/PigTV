@@ -348,6 +348,29 @@ test('a join is the booking of every rule that follows its game: cancelled, none
     guide = [{ ...raceOn('two', 30, 140), id: 'e' }]; assert.deepEqual(await booked(), []);
 });
 
+// Codex on 4.22.0: the viewer's word came after the first rule noted the join and before the others did
+test('a join cancelled before every rule has noted it holds back their later showing all the same, but not a rule made since', async () => {
+    const team = ['team', 'Arsenal', { sport: 'Football' }], race = { ...RACE, state: 'live' };
+    for (const [first, second, on, next, facts] of [[['sport', 'EPL'], team, listing('one', -30, 40), listing('two', 30, 140), { state: 'live' }],
+        [['sport', 'F1'], ['sport', 'Formula 1'], { ...raceOn('one', -30, 40), id: 'e' }, { ...raceOn('two', 30, 140), id: 'e' }, race]]) for (const since of [false, true]) {
+        again(); sqlite.getDb().exec('DELETE FROM recording_rules; DELETE FROM sport_games'); espn(-20, facts); rule(...first);
+        guide = [on]; assert.deepEqual(await booked(), ['one -30']);
+        await engine.cancelScheduled(active()[0].id, { byViewer: true });
+        rule(...second); // a rule there all along, that has no word of the join
+        if (since) sqlite.getDb().prepare('UPDATE recording_rules SET created_at = ? WHERE id = (SELECT MAX(id) FROM recording_rules)').run(Date.now() + 1000);
+        guide = [next]; assert.deepEqual(await booked(), since ? ['two 30'] : []);
+    }
+    // ... and in the pass itself, as the second rule books
+    again(); sqlite.getDb().exec('DELETE FROM recording_rules; DELETE FROM sport_games'); espn(-20, { state: 'live' }); rule('sport', 'EPL');
+    guide = [listing('one', -30, 40)]; await booked(); const [join] = active();
+    rule(...team); guide = [listing('two', 30, 140)];
+    sqlite.getDb().exec("DELETE FROM recording_rules WHERE kind = 'sport'");
+    const settings = db.settings.get; let asked = 0;
+    db.settings.get = async (...a) => { if (!asked++) await engine.cancelScheduled(join.id, { byViewer: true }); return settings(...a); };
+    try { assert.deepEqual(await booked(), []); } finally { db.settings.get = settings; }
+    assert.ok(asked);
+});
+
 test('no match is joined once it must be over, and a block is recorded until then', async () => {
     rule('team', 'Arsenal', { sport: 'Football' }); // football: 2 hours, half as much again
     const block = listing('one', -400, 960);
@@ -378,6 +401,16 @@ test('a join the viewer then asks for is theirs', async () => {
     const [join] = active(); assert.equal(scheduled.isJoin(join.id), true);
     assert.equal((await byHand(-40, 90)).id, join.id);
     assert.equal(scheduled.isJoin(join.id), false);
+});
+
+test('... with the minutes after the end they asked for, and never fewer than it had', async () => {
+    espn(-30, { state: 'live' }); rule('team', 'Arsenal', { sport: 'Football' }); guide = [listing('one', -40, 90)];
+    for (const [had, asked, gets] of [[0, 25, 25], [30, 10, 30]]) {
+        again(); sqlite.getDb().prepare('UPDATE recording_rules SET post_buffer_min = ?').run(had); await booked();
+        const [join] = active();
+        const got = await engine.scheduleFromProgram({ sourceId: source.id, channelItemId: 'pos_one', title: join.title, programStart: join.program_start, programEnd: join.program_end, postBufferMin: asked });
+        assert.deepEqual([got.id, got.post_buffer_min, scheduled.getById(join.id).post_buffer_min], [join.id, gets, gets]);
+    }
 });
 
 // Many passes and one connection, the guide changing between them: whatever was recorded before is recorded just the same, from and
