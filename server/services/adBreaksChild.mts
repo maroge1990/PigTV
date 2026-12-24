@@ -42,7 +42,8 @@ const watcher = new Watcher();
 const times: number[] = [];
 const pictures: Buffer[] = [];
 const spare: Buffer[] = []; // pictures done with, to be filled again
-const pair = (): void => { while (times.length && pictures.length) { const p = pictures.shift()!; watcher.picture(times.shift()!, p); spare.push(p); } };
+const MAX_WAITING = 200; // pictures without a time: about 16 MB
+const pair = (): void => { while (times.length && pictures.length) { const p = pictures.shift()!; watcher.picture(times.shift()!, p); spare.push(p); } if (pictures.length > MAX_WAITING && !stopped) { fail('the pictures and their times do not match'); stop(); } };
 
 let line = '', said = '';
 proc.stderr!.setEncoding('utf8').on('data', (text: string) => {

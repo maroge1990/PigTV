@@ -68,7 +68,7 @@ test('a mark that stays on is known for one also when it was learned twice', () 
     // A 4K match (24 Dec 2026): two boxes for the one small mark at the bottom right, each vouching for the other.
     const n = 600, ad = (i) => inside(ADS, i * EVERY);
     const each = (f) => Array.from({ length: n }, (_, i) => f(i));
-    const seen = { times: each(i => i * EVERY), changed: each(i => (ad(i) ? 1 : 0)), black: each(() => 0), shrunk: each(() => 0),
+    const seen = { times: each(i => i * EVERY), changed: each(i => (ad(i) ? 1 : 0)), black: each(() => 0), shrunk: each(() => 0), uneven: each(() => 0),
         level: Array.from({ length: n * EVERY * 10 }, (_, k) => (inside(ADS, k / 10) && k % 300 < 5 ? 0 : 70)) };
     const on = Uint8Array.from(each(() => 1)); on.fill(0, 0, 25); // most of the recording, not all of it
     const marks = [Uint8Array.from(each(i => (ad(i) ? 0 : 1))), on, on];
@@ -77,7 +77,7 @@ test('a mark that stays on is known for one also when it was learned twice', () 
 
 test('the logo is not taken for a mark that stays on because the score box goes more often', () => {
     const n = 600, times = Array.from({ length: n }, (_, i) => i * EVERY), ad = (t) => inside(ADS, t), replay = (t) => t % 200 >= 100;
-    const seen = { times, changed: times.map(t => (ad(t) || replay(t) ? 1 : 0)), black: times.map(() => 0), shrunk: times.map(() => 0),
+    const seen = { times, changed: times.map(t => (ad(t) || replay(t) ? 1 : 0)), black: times.map(() => 0), shrunk: times.map(() => 0), uneven: times.map(() => 0),
         level: Array.from({ length: n * EVERY * 10 }, (_, k) => (inside(ADS, k / 10) && k % 300 < 5 ? 0 : 70)) };
     const logo = Uint8Array.from(times, t => (ad(t) ? 0 : 1)), score = Uint8Array.from(times, t => (ad(t) || replay(t) ? 0 : 1));
     assert.equal(judge(seen, [logo, score]).breaks.length, 2);
@@ -87,19 +87,19 @@ test('talk without the logo just before the adverts is not skipped: a pause in i
     // Half-time studio talk (24 Dec 2026): no logo, many cuts, short pauses, then the adverts.
     const n = 600, times = Array.from({ length: n }, (_, i) => i * EVERY), talk = [ADS[1][0] - 60, ADS[1][0]];
     const bare = (t) => inside([...ADS, talk], t);
-    const seen = { times, changed: times.map(t => (bare(t) ? 1 : 0)), black: times.map(() => 0), shrunk: times.map(() => 0),
+    const seen = { times, changed: times.map(t => (bare(t) ? 1 : 0)), black: times.map(() => 0), shrunk: times.map(() => 0), uneven: times.map(() => 0),
         level: Array.from({ length: n * EVERY * 10 + 10 }, (_, k) => (ADS.some(([a, b]) => k >= a * 10 && k <= b * 10 + 5) && k % 300 < 5 ? 5 : inside([talk], k / 10) && k % 200 < 4 ? 45 : 70)) };
     near(judge(seen, [Uint8Array.from(times, t => (bare(t) ? 0 : 1))]).breaks, ADS);
 });
 
 /** What was seen and heard, made straight from the times: `quiet` where the sound goes for half a second, `black` a black picture. */
-function made({ seconds = 3600, busy, quiet = [], pauses = [], readings = {}, black = [], shrunk = () => 0, marks }) {
+function made({ seconds = 3600, busy, quiet = [], pauses = [], readings = {}, black = [], shrunk = () => 0, uneven = () => 0, marks }) {
     const times = Array.from({ length: seconds / EVERY }, (_, i) => i * EVERY);
     const level = Array.from({ length: seconds * 10 }, () => 70);
     for (const q of quiet) for (let k = 0; k < 5; k++) if (q * 10 + k < level.length) level[Math.round(q * 10) + k] = 0;
     for (const q of pauses) for (let k = 0; k < 3; k++) level[Math.round(q * 10) + k] = 45;
     for (const [at, down] of Object.entries(readings)) down.forEach((d, k) => { level[at * 10 + k] = 70 - d; });
-    const seen = { times, changed: times.map(t => (busy(t) ? 1 : 0)), black: times.map(t => (black.includes(t) ? 1 : 0)), shrunk: times.map(shrunk), level };
+    const seen = { times, changed: times.map(t => (busy(t) ? 1 : 0)), black: times.map(t => (black.includes(t) ? 1 : 0)), shrunk: times.map(shrunk), uneven: times.map(uneven), level };
     return judge(seen, marks.map(m => Uint8Array.from(times, t => (m(t) ? 1 : 0))));
 }
 const every30 = ([a, b]) => Array.from({ length: (b - a) / 30 + 1 }, (_, k) => a + k * 30);
@@ -113,9 +113,10 @@ test('old film between black sides is not a break: too wide, or too few', () => 
 });
 
 test('the sides of a picture: how wide when narrow, 0 when it fills the screen, -1 when that cannot be told', () => {
-    const told = (side, grey, right = side) => { const w = new Watcher(), p = Buffer.alloc(W * H); for (let y = 0; y < H; y++) p.fill(grey, y * W + side, (y + 1) * W - right); w.picture(0, p); return w.shrunk[0]; };
+    const told = (side, grey, right = side) => { const w = new Watcher(), p = Buffer.alloc(W * H); for (let y = 0; y < H; y++) p.fill(grey, y * W + side, (y + 1) * W - right); w.picture(0, p); return w.uneven[0] ? [w.uneven[0]] : w.shrunk[0]; };
     assert.deepEqual([[0, 120], [3, 120], [8, 120], [12, 120], [16, 120], [24, 120], [48, 120], [12, 12], [0, 12]].map(([side, grey]) => told(side, grey)), [0, 0, 8, 12, 16, -1, -1, -1, -1]);
-    assert.deepEqual([told(11, 120, 12), told(11, 120, 40), told(120, 120, 11), told(16, 120, 18)], [11, -1, -1, -1], 'a split screen is uneven');
+    assert.deepEqual([told(11, 120, 12), told(11, 120, 40), told(120, 120, 11), told(16, 120, 18)], [11, [40], [-120], [18]], 'a split screen is uneven');
+    assert.equal(told(11, 120, 250), -1, 'dark over more than half');
 });
 
 test('a film with narrow black sides is not adverts, however its night scenes cut it up', () => {
@@ -209,6 +210,36 @@ test('it does not judge what it has nothing to go by', () => {
     assert.deepEqual(silent.verdict(), { judged: false, why: 'no sound', breaks: [] });
 });
 
+test('programme of 10 or 24 seconds inside a shrunk break is not marked with it', () => {
+    const ads = [300, 800, 1300, 1800, 2300].map(a => [a, a + 120]), long = [2700, 2900], all = [...ads, long];
+    for (const [name, seconds, on] of [['split screen', 10, { uneven: 40 }], ['split screen', 24, { uneven: -120 }], ['full screen', 10, { shrunk: 0 }]]) {
+        const talk = (t) => t >= 2800 && t < 2800 + seconds;
+        const v = made({ busy: () => true, quiet: all.flatMap(every30), marks: [() => true], uneven: t => (talk(t) ? on.uneven ?? 0 : 0),
+            shrunk: t => (talk(t) ? on.shrunk ?? -1 : inside(all, t) ? 11 : 0) });
+        near(v.breaks, [...ads, [2700, 2800], [2800 + seconds, 2900]]);
+        assert.ok(!v.breaks.some(b => b.start < 2800 + seconds && b.end > 2800), name);
+    }
+    // A single advert may be dark on one side for a moment.
+    near(made({ busy: () => true, quiet: all.flatMap(every30), marks: [() => true], uneven: t => (t === 2800 || t === 2802 ? 41 : 0),
+        shrunk: t => (t === 2800 || t === 2802 ? -1 : inside(all, t) ? 11 : 0) }).breaks, all);
+    // A film that is dark on one side now and then is still no adverts.
+    const dark = (t) => t % 300 < 10;
+    assert.deepEqual(made({ seconds: 9000, busy: () => true, quiet: every30([3000, 4700]), marks: [() => true], uneven: t => (dark(t) && inside([[3000, 4700]], t) ? 60 : 0),
+        shrunk: t => (inside([[3000, 4700]], t) ? (dark(t) ? -1 : 12) : 0) }).breaks, []);
+});
+
+test('sound that is missing from the file is not silence', () => {
+    // A minute of replay without the score box, and three times half a second of sound lost, 30 s apart.
+    const tv = { seconds: 1200, ads: [[600, 670]] }, lost = [605, 635, 665], w = new Watcher();
+    for (const { t, p } of television(tv)) w.picture(t, p);
+    const s = sound({ seconds: 1200 }), hear = (skip) => { for (let i = 0; i < s.length; i += 1600) if (!skip(i / 16000)) w.sound(i / 16000, s.subarray(i, i + 1600)); };
+    hear(t => lost.some(l => t >= l && t < l + 0.5));
+    assert.equal(w.level.filter(Number.isNaN).length, 15);
+    assert.deepEqual(w.verdict().breaks, []);
+    for (const l of lost) for (let k = 0; k < 5; k++) w.sound(l + k / 10, Buffer.alloc(1600));
+    near(w.verdict().breaks, [[605, 665]]); // real silence there is
+});
+
 test('a time stamp far past any recording is left out, and a jump in time opens no stretches that are over', () => {
     const w = new Watcher(), p = Buffer.alloc(W * H, 120), before = process.memoryUsage().arrayBuffers;
     for (const t of [0, 2, 10_000_000, NaN, 47 * 3600]) w.picture(t, p);
@@ -260,9 +291,9 @@ test('from a file: ffmpeg reads the key frames and the sound once, and the verdi
 
 test('pictures and times that do not match up are a failure, never breaks at wrong times; a mixed-up log line is still read', { skip: process.platform === 'win32' }, async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-ad-breaks-'));
-    const run = (name, lines, pictures) => new Promise((resolve) => {
+    const run = (name, lines, pictures, { stay = false } = {}) => new Promise((resolve) => {
         const fake = path.join(dir, name);
-        fs.writeFileSync(fake, `#!${process.execPath}\nprocess.stderr.write(${JSON.stringify(lines.join(''))});process.stdout.write(Buffer.alloc(${pictures * W * H}));\n`, { mode: 0o755 });
+        fs.writeFileSync(fake, `#!${process.execPath}\nprocess.stderr.write(${JSON.stringify(lines.join(''))});process.stdout.write(Buffer.alloc(${pictures * W * H}));${stay ? 'setTimeout(() => {}, 20000);' : ''}\n`, { mode: 0o755 });
         const proc = spawn(process.execPath, [require.resolve('../server/services/adBreaksChild.mts'), JSON.stringify({ ffmpeg: fake, file: 'x', seconds: 60 })]);
         let err = '';
         proc.stderr.on('data', d => { err += d; });
@@ -271,6 +302,9 @@ test('pictures and times that do not match up are a failure, never breaks at wro
     const line = (n, more = '\n') => `[Parsed_showinfo_3 @ 0x1] n:${String(n).padStart(4)} pts:${String(n * 2).padStart(7)} pts_time:${n * 2}  duration:1${more}`;
     try {
         assert.deepEqual(await run('fine', [line(0), line(1, '[h264 @ 0x2] something else\n'), line(2, ''), line(3)], 4), { code: 0, err: '' });
+        const began = Date.now();
+        assert.deepEqual(await run('many', [line(0)], 400, { stay: true }), { code: 1, err: 'the pictures and their times do not match' });
+        assert.ok(Date.now() - began < 15000, 'given up at once: pictures without a time do not pile up');
         for (const pictures of [2, 4]) assert.deepEqual(await run(`off${pictures}`, [line(0), line(1), line(2)], pictures), { code: 1, err: 'the pictures and their times do not match' });
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
