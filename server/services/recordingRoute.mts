@@ -21,7 +21,7 @@ import { stripUrls } from '../redact.mts'; // #315: logged and stored error text
 // What this module asks of modules not converted yet.
 /** The connection coordinator (streamCoordinator.js), as the recordings use it. */
 export interface Coordinator {
-    poolOf(providerId: number): string; canRecordFreely(providerId: number, settings: Settings): boolean; overLimit(providerId: number, settings: Settings): boolean;
+    poolOf(providerId: number): string; canRecordFreely(providerId: number, settings: Settings): boolean; overLimit(providerId: number, settings: Settings): boolean; heldByJoin(providerId: number, settings: Settings): boolean;
     takeLease(providerId: number, purpose: string, opts: { schedule?: ScheduledRow }): Lease | null;
     requestForRecording(schedule: ScheduledRow, settings: Settings, providerId?: number): Promise<Verdict>;
     clearPrompt(scheduleId: number, onlyFor?: ScheduledRow): void; announceUpcoming(schedule: ScheduledRow, settings: Settings, providerId: number): void;
@@ -307,22 +307,23 @@ function noteWrongSound(c: Candidate, now = Date.now()): void {
 }
 const hasWrongSound = (c: Candidate, now = Date.now()): boolean => streamKey(c) in wrongSounds(now);
 
-/** Wave 5: a stream already being read by a shared ingest costs no connection to join. */
+/** Wave 5: a stream already being read by a shared ingest costs no connection to join. Not free yet: one whose connection a join still has while it closes. */
 function isFree(c: Candidate, settings: Settings): boolean {
-    return (ingest.enabled(settings) && !!liveIngestFor(c)) || coordinator.canRecordFreely(c.providerId, settings);
+    return (ingest.enabled(settings) && !!liveIngestFor(c)) || (coordinator.canRecordFreely(c.providerId, settings) && !coordinator.heldByJoin(c.providerId, settings));
 }
 
 type Test = (c: Candidate) => boolean;
 const ANY: Test = () => true;
-/** The first candidate with a free connection (canRecordFreely) that passes `ok`, or -1. */
+/** The first candidate with a free connection that passes `ok`, else the first that has one once a join has closed (its start waits for that), or -1. */
 function freeCandidate(route: Route, settings: Settings, ok: Test = ANY): number {
-    return route.candidates.findIndex(c => isFree(c, settings) && ok(c));
+    const now = route.candidates.findIndex(c => isFree(c, settings) && ok(c));
+    return now >= 0 ? now : route.candidates.findIndex(c => coordinator.canRecordFreely(c.providerId, settings) && ok(c));
 }
 
 /** #549: the first that is free, did not just fail and is not known to have wrong sound; else the first free one: poor sound is better than no recording. */
 function bestCandidate(route: Route, settings: Settings, ok: Test = ANY): number {
     const now = Date.now(), wrong = wrongSounds(now);
-    const good = route.candidates.findIndex(c => !(streamKey(c) in wrong) && !providerRouting.lastFailedAt(c, now) && isFree(c, settings) && ok(c));
+    const good = freeCandidate(route, settings, c => !(streamKey(c) in wrong) && !providerRouting.lastFailedAt(c, now) && ok(c));
     return good >= 0 ? good : freeCandidate(route, settings, ok);
 }
 /** Is another copy free that has good sound and costs no other booking (D-98)? */
@@ -397,7 +398,7 @@ function nextWay(route: Route, settings: Settings, rec: LastPart, schedule: Sche
     const index = nextCandidate(route, settings, rec, schedule);
     if (index >= 0 || !retry) return { route, index };
     const all = withHeld(route, rec, retry.ownFirst);
-    return { route: all, index: all.candidates.findIndex(c => isRetry(all, c) && isFree(c, settings)) };
+    return { route: all, index: freeCandidate(all, settings, c => isRetry(all, c)) };
 }
 
 /** D-93: what recording `schedule` on a candidate would cost the others booked over the same time. */
@@ -543,6 +544,7 @@ async function connectionFor(schedule: ScheduledRow, candidate: Candidate, setti
     if (joinId !== null) return { lease: null, joinId };
     const { lease } = await leaseOn(schedule, candidate.providerId, settings);
     if (!lease) coordinator.clearPrompt(schedule.id); // a recording that goes on never asks
+    else if (coordinator.overLimit(candidate.providerId, settings)) { coordinator.releaseLease(lease); return null; } // a join, told to end, still has it
     return lease && { lease, joinId };
 }
 

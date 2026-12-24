@@ -142,10 +142,11 @@ async function scheduleFromProgram({
         // Codex on 4.4.0 (round 3): a viewer's own that a rule finds is not linked to the game: the link decides when it ends, and that is its maker's to say
         // A viewer asks for a join: theirs too now, and to the end of what they asked for; never one told to stop, which would end all the same
         if (existing && ruleId === null && isEnding(existing.id)) throw refusal('cancelling', existing, 'That recording is still being stopped. Try again in a moment.');
-        if (existing && ruleId === null && scheduledDb.unjoin(existing.id) && programEnd > existing.program_end) {
-            getDb().prepare('UPDATE scheduled_recordings SET program_end = ? WHERE id = ?').run(programEnd, existing.id);
-            existing.program_end = programEnd;
-            lengthened = existing.id;
+        if (existing && ruleId === null) {
+            if (scheduledDb.unjoin(existing.id, post ?? 0) && programEnd > existing.program_end) getDb().prepare('UPDATE scheduled_recordings SET program_end = ? WHERE id = ?').run(programEnd, existing.id);
+            const { program_end, post_buffer_min } = scheduledDb.getById(existing.id)!;
+            if (program_end !== existing.program_end || post_buffer_min !== existing.post_buffer_min) lengthened = existing.id;
+            Object.assign(existing, { program_end, post_buffer_min });
         }
         if (existing && !(exclude && exclude.has(existing.id))) return reused(ruleId !== null && existing.rule_id === null ? existing : linkGame(existing, gameId));
         // #347 (Codex, Apple batch sign-off; D-72): this airing's recording is still being cancelled: nothing new until it

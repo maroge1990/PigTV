@@ -43,6 +43,7 @@ const view = (req: Request) => {
 };
 /** A write's number: undefined when none is sent, null when it is not one. */
 const seqOf = (v: unknown): number | undefined | null => (v === undefined ? undefined : Number.isSafeInteger(v) && (v as number) >= 0 ? v as number : null);
+const FAR = 'seq is far ahead of this server’s clock: check the date on this device and on the server';
 const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v));
 const bad = (res: Response, error: string) => res.status(400).json({ error });
 /** The id in the address, or null once a 400 has been sent. */
@@ -81,6 +82,7 @@ router.put('/devices/:installId', async (req, res) => {
     const { token, platform, name, on = true, seq: given } = (isObject(req.body) ? req.body : {}) as { token?: unknown; platform?: unknown; name?: unknown; on?: unknown; seq?: unknown };
     const seq = seqOf(given);
     if (typeof seq !== 'number') return bad(res, 'seq, a whole number higher than the last one sent, is required');
+    if (alertDevices.tooFarAhead(seq)) return bad(res, FAR);
     if (typeof token !== 'string' || !TOKEN.test(token)) return bad(res, 'token must be the address Apple gave the app, in hex');
     if (typeof platform !== 'string' || !PLATFORMS.includes(platform)) return bad(res, 'platform must be iPhone or iPad');
     if (typeof on !== 'boolean') return bad(res, 'on must be true or false');
@@ -88,7 +90,7 @@ router.put('/devices/:installId', async (req, res) => {
     const { id, sessionEpoch = 0, deviceId = null } = req.user!;
     const registered = alertDevices.register({ installId, userId: id, epoch: sessionEpoch, deviceId, token: token.toLowerCase(), name: cleanLabel(name, 64), platform, on, seq });
     if (registered === 'newId') return res.status(409).json({ error: 'Another app is registered with this installId: make a new one and register again', code: 'newId' });
-    if (registered === 'stale') return res.status(409).json({ error: 'A later change of this registration has already arrived', code: 'stale' });
+    if (registered !== 'ok') return res.status(409).json({ error: 'A later change of this registration has already arrived', code: 'stale', seq: registered.after });
     await alerts.joined();
     res.json(view(req));
 });
@@ -98,7 +100,8 @@ router.delete('/devices/:installId', (req, res) => {
     if (!installId) return;
     const seq = seqOf(typeof req.query.seq === 'string' && /^\d{1,16}$/.test(req.query.seq) ? Number(req.query.seq) : req.query.seq);
     if (seq === null) return bad(res, 'seq must be a whole number');
-    alertDevices.remove(installId, req.user!.id, seq); // already gone is as good
+    // already gone is as good. A number too far ahead is not kept, but signing out still stops the alerts.
+    alertDevices.remove(installId, req.user!.id, seq !== undefined && alertDevices.tooFarAhead(seq) ? undefined : seq);
     res.json({ success: true });
 });
 

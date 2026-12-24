@@ -40,7 +40,7 @@ import * as recordingRows from './recordingRows.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
 import type { Flag } from '../db/types.mts';
 import type { ScoreStore } from './recordingGuideEnd.mts';
-import { sportCandidates, recordingLeagues, gameCandidates, sharedIds, teamMatcher, teamLeagues, teamCandidates, seriesCandidates } from './ruleCandidates.mts';
+import { sportCandidates, recordingLeagues, gameCandidates, sharedIds, teamMatcher, teamLeagues, teamCandidates, seriesCandidates, joinRefused } from './ruleCandidates.mts';
 import type { Pass } from './ruleCandidates.mts';
 import { priorHits, pairGames, pairSport, providerOff, notListed, pairEvents, resolveEpisodes, pairAirings, noteFixture } from './rulePairing.mts';
 import { dashboard, sportPagePrefs, sportCatalog, KINDS, GAME_ID_RE, ESPN_ID_RE, GAME_AHEAD_MS, NEAR_MS, EVALUATE_EVERY_MS, MAX_MATCH, MAX_RULES, db, CLOSED, calledOff, notOfGame, gameIdOfAiring, gameClosed } from './ruleShared.mts';
@@ -794,13 +794,15 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                 if (prior && !joined && !(declined.get(c)?.has(prior.schedule_id)) && !othersNow) continue;
                 // 0269: an episode's new schedule is never the one another episode has in that slot.
                 const exclude = c.episode ? new Set([...episodes.ownerOf.keys(), ...episodes.namedBy.keys()].filter(another)) : null;
-                if (!eligible(c)) continue;
+                // nor is one booked whose join a viewer cancelled before this rule had noted it, in this pass or since
+                const wanted = (): boolean => eligible(c) && !((!prior || joined) && joinRefused(rule, c));
+                if (!wanted()) continue;
                 try {
                     const schedule = await engine.scheduleFromProgram({
                         sourceId: c.sourceId, channelItemId: c.channelId, channelName: c.channelName, channelLogo: c.channelLogo,
                         title: c.title, description: c.description, programStart: c.start, programEnd: c.end,
                         preBufferMin: rule.pre_buffer_min ?? undefined, postBufferMin: rule.post_buffer_min ?? undefined,
-                        createdBy: rule.created_by, exclude, gameId: c.gameId || null, fixtureId: c.fixtureId ?? null, notOf: notOfGame, guard: () => eligible(c), ruleId: rule.id, joined: c.joins ?? null,
+                        createdBy: rule.created_by, exclude, gameId: c.gameId || null, fixtureId: c.fixtureId ?? null, notOf: notOfGame, guard: wanted, ruleId: rule.id, joined: c.joins ?? null,
                         ...(replaces?.has(c) ? { replaces: replaces.get(c)!, listedAs: c.stableId } : {}) // its new channel must still be there
                     });
                     if (schedule.refused) continue;

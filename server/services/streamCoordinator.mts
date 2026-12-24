@@ -776,9 +776,15 @@ function leftByRecordings(providerId: ProviderId, settings: SomeSettings = {}, b
 }
 
 /** Is more held on this provider than it allows, with every recording counted? So after a lease for a recording, while a join still has its connection. */
-function overLimit(providerId: ProviderId, settings: SomeSettings = {}): boolean {
+function overLimit(providerId: ProviderId, settings: SomeSettings = {}, more = 0): boolean {
     const dir = providerDirectory(), pool = poolKey(providerId, dir), all = recordingsNow();
-    return streamsInPool(pool, dir, all).length + recordingsInPool(all, pool, dir).length > providerLimit(providerId, settings, dir);
+    return streamsInPool(pool, dir, all).length + recordingsInPool(all, pool, dir).length + more > providerLimit(providerId, settings, dir);
+}
+
+/** Would a recording have to wait here for a join to close first? */
+function heldByJoin(providerId: ProviderId, settings: SomeSettings = {}): boolean {
+    const dir = providerDirectory(), joins = recordingsNow().filter(r => r.join);
+    return joins.length > 0 && recordingsInPool(joins, poolKey(providerId, dir), dir).length > 0 && overLimit(providerId, settings, 1);
 }
 
 /**
@@ -1439,6 +1445,7 @@ export {
     recordingPools,
     leftByRecordings,
     overLimit,
+    heldByJoin,
     RECORDING_USING,
     hasFreeConnection,
     samePool,

@@ -712,6 +712,10 @@ export function initSchema(): void {
         try { db.exec(`ALTER TABLE ${table} ADD COLUMN app_client TEXT`); } catch (e) { /* present */ }
     }
 
+    // An unreleased version of `push_seen` kept the address itself: a database that ran it starts that table again.
+    const seen = db.prepare<[], { name: string }>("SELECT name FROM pragma_table_info('push_seen')").all();
+    if (seen.length && !seen.some(c => c.name === 'digest')) db.exec('DROP TABLE push_seen');
+
     // App alerts (services/alerts.mts). `push_devices`: where Apple reaches an app that asked for alerts, by the id the app
     // made for itself. `alert_prefs`: an account's switches and quiet hours. `alert_facts`: what has been looked at, so
     // nothing is told twice. `alerts` and `alert_sends`: what is told to whom, written before it is sent.
@@ -732,8 +736,8 @@ export function initSchema(): void {
         CREATE INDEX IF NOT EXISTS idx_push_devices_user ON push_devices(user_id);
         -- an app's id it has removed, and the number it did so with: a registration from before it is refused
         CREATE TABLE IF NOT EXISTS push_retired (install_id TEXT NOT NULL, user_id TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (install_id, user_id));
-        -- the highest number each address has registered with, kept after its row has gone
-        CREATE TABLE IF NOT EXISTS push_seen (token TEXT PRIMARY KEY, seq INTEGER NOT NULL, at INTEGER NOT NULL);
+        -- the highest number each address has registered with, kept after its row has gone: a digest, not the address
+        CREATE TABLE IF NOT EXISTS push_seen (digest TEXT PRIMARY KEY, user_id TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS alert_prefs (user_id TEXT PRIMARY KEY, data TEXT NOT NULL);
         -- "Remind me": a game an account asked to be told of, by its ESPN id
         CREATE TABLE IF NOT EXISTS game_reminders (user_id TEXT NOT NULL, game_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (user_id, game_id));

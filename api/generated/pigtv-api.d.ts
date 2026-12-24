@@ -3748,6 +3748,8 @@ export interface operations {
                     "application/json": {
                         error: string;
                         code: string;
+                        /** @description With `stale`, the highest number seen; the app sends a higher one */
+                        seq?: number;
                     };
                 };
             };
