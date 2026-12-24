@@ -160,22 +160,67 @@ test('a recording that starts stops a run at once, with no try spent; it begins 
     }
 });
 
-test('stopping a run ends every process it started, the ffmpeg too', { skip: process.platform === 'win32' }, async () => {
+/** A run of the real worker on an ffmpeg that never ends, stopped by a recording that starts. -> how the worker ended, and ffmpeg's process id. */
+async function stopReal({ killAfter, before = () => {} } = {}) {
     const media = load('services/recordingMedia.mts');
     const pidFile = path.join(sandbox, 'ffmpeg.pid'), endless = path.join(sandbox, 'endless-ffmpeg');
+    fs.rmSync(pidFile, { force: true });
     fs.writeFileSync(endless, `#!/bin/sh\necho $$ > '${pidFile}.part'; mv '${pidFile}.part' '${pidFile}'\nexec sleep 600\n`, { mode: 0o755 });
     const real = media.tools.ffmpegPath;
     media.setToolPaths({ ffmpegPath: endless });
-    adDetect._setForTests({ available: false }); // the real programs, but for ffmpeg
+    let ended;
+    adDetect._setForTests({ available: false, killAfter, spawn: (...args) => {
+        const proc = require('node:child_process').spawn(...args);
+        ended = new Promise(resolve => proc.on('exit', (code, signal) => resolve({ code, signal })));
+        procs.push(proc);
+        return proc;
+    } });
     try {
         const id = makeRecording();
         const run = post.processAdDetectionQueue();
         const pid = Number(await until(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8'), 'ffmpeg started'));
+        before(procs[0]);
         jobs.capturing = () => 1;
         await run;
         assert.equal(status(id), 'pending');
-        await until(() => { try { process.kill(pid, 0); return /^State:\s+Z/m.test(fs.readFileSync(`/proc/${pid}/status`, 'utf8')); } catch { return true; } }, 'ffmpeg gone');
+        return { ...await ended, pid };
     } finally { media.setToolPaths({ ffmpegPath: real }); }
+}
+
+test('stopping a run: the worker ends its ffmpeg, clears it away, and only then ends itself', { skip: process.platform === 'win32' }, async () => {
+    // In the container the server is process 1: an ffmpeg that outlives the worker would stay a dead entry there (24 Dec 2026).
+    const { code, signal, pid } = await stopReal();
+    assert.deepEqual({ code, signal }, { code: 1, signal: null }, 'it ended itself');
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, 'no ffmpeg, not a dead one either');
+});
+
+test('a worker that does not end when told is killed, with its ffmpeg', { skip: process.platform === 'win32' }, async () => {
+    const { signal, pid } = await stopReal({ killAfter: 200, before: proc => process.kill(proc.pid, 'SIGSTOP') });
+    assert.equal(signal, 'SIGKILL');
+    await until(() => { try { process.kill(pid, 0); return /^State:\s+Z/m.test(fs.readFileSync(`/proc/${pid}/status`, 'utf8')); } catch { return true; } }, 'ffmpeg gone');
+});
+
+test('looking again without a verdict of our own never takes away what our look marked', async () => {
+    const OURS = [[100000, 220000, 'pigtv']], old = [{ startMs: 100000, endMs: 220000 }];
+    const again = async (source, own, edl) => {
+        const id = makeRecording();
+        if (source) recordings.replaceMarkers(id, old, source);
+        procs = [];
+        const run = post.askForBreaks(id);
+        own(await started(1));
+        (await started(2)).exit(edl);
+        await run;
+        return [status(id), marks(id), recordings.adDetectTries(id)];
+    };
+    const fails = p => p.breaks('Invalid data'), unjudged = p => p.says(NOT_JUDGED);
+    assert.deepEqual(await again('pigtv', fails, ''), ['failed', OURS, 1], 'tried again later');
+    assert.deepEqual(await again('pigtv', fails, '5\t65\t0\n'), ['failed', OURS, 1]);
+    assert.deepEqual(await again('pigtv', unjudged, ''), ['failed', OURS, post.MAX_TRIES], 'looking again would say the same');
+    assert.deepEqual(await again('comskip', unjudged, ''), ['done', [], 0], 'its own, taken back by itself');
+    assert.deepEqual(await again('comskip', fails, ''), ['failed', [[100000, 220000, 'comskip']], 1]);
+    assert.deepEqual(await again(null, fails, ''), ['failed', [], 1], 'not "none": nobody could tell');
+    assert.deepEqual(await again(null, unjudged, ''), ['done', [], 0]);
+    assert.deepEqual(await again('pigtv', p => p.says({ judged: true, breaks: [] }), ''), ['done', [], 0], 'a verdict of our own does');
 });
 
 test('a recording deleted while it is looked at: the run stops and marks nothing', async () => {

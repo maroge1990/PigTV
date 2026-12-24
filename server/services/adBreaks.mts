@@ -10,8 +10,8 @@
  *     first to the last of at least 3 cut points (the sound gone altogether, a black picture) that follow each other as adverts
  *     do. The logo gone is not enough: it also goes for a studio, and a score box alone goes for half-time and rain.
  *  4. Or: at least a minute of the picture shrunk a little between narrow black sides, which is how some channels show their
- *     adverts, logo and all. Always the same width, again and again, most of them with several cut points, and a full
- *     screen in between: a film has its sides all the time, and most have far wider ones.
+ *     adverts, logo and all. Always the same width, even on both sides, again and again, each with a cut point and
+ *     most with several, and a full screen in between: a film has its sides all the time, and most have far wider ones.
  * A missed break costs a press of a button, a wrong one a part of a game: in doubt there is no break.
  *
  * It says "not judged" when it has nothing to go by (too short to learn a mark, no mark that ever goes, no sound): Comskip
@@ -87,15 +87,14 @@ function mean(p: Uint8Array, y0: number, y1: number, x0: number, x1: number, ste
     return sum / n;
 }
 
-/** The width of the black strip at both sides of a picture shrunk a little; 0 when the picture reaches an edge, -1 when neither can be told (it is dark there, or the strips are wide). */
+/** The width of the black strip at both sides of a picture shrunk a little; 0 when the picture reaches an edge, -1 when neither can be told (it is dark there, or the strips are wide or uneven: a split screen). */
 function narrowSides(p: Uint8Array): number {
     const column = (x: number): number => mean(p, 10, 180, x, x + 1);
-    const strip = (at: (x: number) => number): number => { let w = 0; while (w <= MAX_SIDE && column(at(w)) < 22) w++; return w; };
+    const strip = (at: (x: number) => number): number => { let w = 0; while (w <= MAX_SIDE + 1 && column(at(w)) < 22) w++; return w; };
     const left = (x: number): number => x, right = (x: number): number => WIDTH - 1 - x;
-    // The narrower one tells: beyond the other the picture itself may be dark for a while.
     const l = strip(left), r = strip(right), w = Math.min(l, r), at = l <= r ? left : right;
     if (w < MIN_SIDE) return 0;
-    return w <= MAX_SIDE && column(at(w + 1)) - column(at(w - 2)) >= 12 ? w : -1;
+    return w <= MAX_SIDE && Math.abs(l - r) <= 1 && column(at(w + 1)) - column(at(w - 2)) >= 12 ? w : -1;
 }
 
 /** Takes the pictures and the sound as they are decoded, keeping only what the verdict needs. */
@@ -114,6 +113,7 @@ export class Watcher {
     #marks: Mark[] = [];
 
     picture(t: number, p: Uint8Array): void {
+        if (!(t < MAX_HOURS * 3600)) return;
         this.times.push(t);
         // How much of it changed, on every 4th pixel of the middle.
         const grid = new Uint8Array(38 * 84);
@@ -137,9 +137,8 @@ export class Watcher {
         for (let i = 0; i < FRAME_BYTES; i += 2) packed[i >> 1] = edges[i]! | (edges[i + 1]! << 4);
         this.#edges.push(Buffer.from(zlib.deflateRawSync(packed, { level: 1 }))); // a copy: no larger than what it holds
 
-        while (t >= this.#nextWindow) {
-            this.#open.push({ from: this.#nextWindow, samples: 0, last: -Infinity, x: new Float32Array(FRAME_BYTES), y: new Float32Array(FRAME_BYTES) });
-            this.#nextWindow += WINDOW_STEP;
+        for (; t >= this.#nextWindow; this.#nextWindow += WINDOW_STEP) {
+            if (t < this.#nextWindow + WINDOW_SEC) this.#open.push({ from: this.#nextWindow, samples: 0, last: -Infinity, x: new Float32Array(FRAME_BYTES), y: new Float32Array(FRAME_BYTES) });
         }
         this.#open = this.#open.filter(w => { if (t < w.from + WINDOW_SEC) return true; this.#learn(w); return false; });
         for (const w of this.#open) {
@@ -293,9 +292,12 @@ export function judge({ times, changed, black, shrunk, level }: Seen, marks: Uin
     }
     const shrinks = film ? [] : stretches.filter(s => s.told).map(({ a, b }) => ({ start: at(a), end: at(b) })).filter(({ start, end: stop }) =>
         stop - start >= MIN_SHRUNK && stop - start <= MAX_BREAK && busy(start, stop));
-    // The channel's way with adverts, not a few old clips: often, and most of them with several silences.
-    const sure = shrinks.filter(b => cuts.filter(c => c >= b.start - 3 && c <= b.end + 3).length >= MIN_CUT_POINTS).length;
-    if (sure >= MIN_SHRINKS && sure >= shrinks.length / 2) found.push(...shrinks);
+    // The channel's way with adverts, not a few old clips: often, and most of them with several silences. Each needs one at least.
+    const within = (b: Span, points: number[]): number => points.filter(c => c >= b.start - 3 && c <= b.end + 3).length;
+    // A silence of 0.2 s that begins between two readings fills only one of them: that is enough for the one.
+    const short = runs(level.length, i => level[i]! < usual - 22).filter(([a, b]) => b - a >= 2 && level.slice(a, b).some(l => l < usual - 35)).map(([a, b]) => (a + b) / 20);
+    const sure = shrinks.filter(b => within(b, cuts) >= MIN_CUT_POINTS).length;
+    if (sure >= MIN_SHRINKS && sure >= shrinks.length / 2) found.push(...shrinks.filter(b => within(b, cuts) + within(b, short) > 0));
 
     const breaks: Span[] = [];
     for (const f of found.sort((a, b) => a.start - b.start)) {
