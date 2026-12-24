@@ -401,6 +401,7 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   Six or more old clips of 1 to 11 minutes with sides as narrow as shrunk adverts have (5 to 16 of 384 columns, even on both sides), three full silences in each and full
   screens between them, look like shrunk adverts too.
   Two shrunk breaks with more than 30 s between them that is dark or an old clip are both left unmarked, and so is one with fewer than two full silences.
+  Shrunk breaks count only once 6 in the recording have three silences each: in 217 that takes over 2 hours, so a shorter recording of such a channel gets none.
   On a channel that shrinks its adverts, an interview or clip with even narrow sides and two full silences of 0.2 s looks like a break. A split screen beside or inside
   a break is known by a sharp edge that stays or moves slowly; one too dark for that is marked with the break, up to 30 s of it.
 - **Limits:** the thresholds were set on six recordings (24 Dec 2026), nearly all sport. Ordinary television is barely tried.
