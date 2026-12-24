@@ -82,7 +82,11 @@ Object.assign(RecordingsPage.prototype, {
             if (covering) this.takeStep(); // another was opened before the entry had gone
             return true;
         }
-        if (!covering) return false;
+        if (!covering) {
+            if (!state?.player) return false;
+            this.dropStep(); // Forward onto the entry of a player since closed: nothing is on it
+            return state.page === this.app.currentPage;
+        }
         this.closePlayer();
         return state?.page === this.app.currentPage;
     },

@@ -90,6 +90,7 @@ class App {
         // Navigate to the page from the URL hash, or Sport (also for an old #live or #home link); the entry is
         // replaced, so Back does not return to the old hash. The splash goes as soon as that page is shown.
         const route = this.parseHash(window.location.hash.slice(1)); // Remove #
+        this.pages.recordings?.dropStep?.(); // reloaded with a recording open: its history entry goes
         this.navigateTo(route.page, 'replace', route.sub);
         this.hideSplash();
         this.player.offerAfterReload();
