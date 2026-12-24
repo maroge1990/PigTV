@@ -22,7 +22,8 @@ export const WIDTH = 384;
 export const HEIGHT = 216;
 export const FRAME_BYTES = WIDTH * HEIGHT;
 export const SOUND_RATE = 8000;
-const SOUND_STEP = SOUND_RATE / 10; // one loudness reading per 0.1 s
+export const SOUND_STEP = SOUND_RATE / 10; // one loudness reading per 0.1 s
+const MAX_HOURS = 48; // a time past this is a broken stamp
 const DIRECTIONS = 15; // with "no edge", half a byte
 const BORDER = 4;
 const WINDOW_SEC = 1200, WINDOW_STEP = 600, SAMPLE_SEC = 11, MIN_SAMPLES = 40;
@@ -88,9 +89,6 @@ export class Watcher {
     #open: Window[] = [];
     #nextWindow = 0;
     #marks: Mark[] = [];
-    #sum = 0;
-    #count = 0;
-    #odd: number | null = null;
 
     picture(t: number, p: Uint8Array): void {
         this.times.push(t);
@@ -131,16 +129,14 @@ export class Watcher {
         }
     }
 
-    /** 16-bit mono samples at SOUND_RATE, in pieces of any size. */
-    sound(chunk: Buffer): void {
-        let i = 0;
-        const add = (s: number): void => {
-            this.#sum += s * s;
-            if (++this.#count === SOUND_STEP) { this.level.push(20 * Math.log10(Math.sqrt(this.#sum / SOUND_STEP) + 1)); this.#sum = this.#count = 0; }
-        };
-        if (this.#odd !== null && chunk.length) { add(((this.#odd | (chunk[0]! << 8)) << 16) >> 16); this.#odd = null; i = 1; }
-        for (; i + 1 < chunk.length; i += 2) add(chunk.readInt16LE(i));
-        if (i < chunk.length) this.#odd = chunk[i]!;
+    /** 16-bit mono samples at SOUND_RATE that begin at `t`. Placed by their time, never by counting: sound may start late, stop for a while or be cut anew. */
+    sound(t: number, samples: Buffer): void {
+        const n = samples.length >> 1, slot = Math.round(t * 10);
+        if (!n || !(slot >= 0) || slot > MAX_HOURS * 36000) return;
+        let sum = 0;
+        for (let i = 0; i < n; i++) sum += samples.readInt16LE(i * 2) ** 2;
+        while (this.level.length <= slot) this.level.push(0);
+        this.level[slot] = Math.max(this.level[slot]!, 20 * Math.log10(Math.sqrt(sum / n) + 1));
     }
 
     /** The marks of one stretch: groups of edges that stayed where they were. */
@@ -198,7 +194,7 @@ export interface Seen { times: number[]; changed: number[]; black: number[]; shr
 
 /** The breaks, from what was seen and heard; `marks[k][f]`: mark k shows in picture f. */
 export function judge({ times, changed, black, shrunk, level }: Seen, marks: Uint8Array[]): Verdict {
-    const n = times.length, end = level.length / 10;
+    const n = times.length, end = Math.max(level.length / 10, times.at(-1) ?? 0);
     const no = (why: string): Verdict => ({ judged: false, why, breaks: [] });
     if (n < 2) return no('no pictures');
     if (!level.length) return no('no sound');
