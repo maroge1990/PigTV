@@ -71,6 +71,8 @@ function listingOf(sourceId: number, itemId: string, stableId: string | null = n
     return at || (rows.length ? { itemId: rows[0]!.itemId, guideId: null } : null);
 }
 
+/** D-97: asked for at a time the guide has moved a booking from, where it has another episode now. */
+const OTHER_EPISODE = 'The guide has moved the episode you set to record at that time, and it still records at its new time. Another episode is on at that time now.';
 /** The slot a rule asks for is booked for another game (scheduleFromProgram). */
 class SlotTaken extends Error {}
 
@@ -123,9 +125,12 @@ async function scheduleFromProgram({
         const existing = scheduledDb.findByProgram(sourceId, String(channelItemId), programStart, stableId);
         // D-97: asked for where the guide has moved it from (sent twice, or from a guide read before): that booking, never a second one
         const followed = ruleId === null && !(existing && normTitle(existing.title) === normTitle(title))
-            ? followedFrom(getDb(), { sourceId: Number(sourceId), channelItemId: String(channelItemId), stableId, title, start: programStart }) : null;
-        const itsGame = followed && scheduledDb.gameOf(followed);
-        if (followed && !(validGameId(gameId) && itsGame && itsGame !== gameId)) return reused(linkGame(followed, gameId));
+            ? followedFrom(getDb(), { sourceId: Number(sourceId), channelItemId: String(channelItemId), stableId, title, description, start: programStart }) : null;
+        const itsGame = followed && scheduledDb.gameOf(followed.row);
+        if (followed && !(validGameId(gameId) && itsGame && itsGame !== gameId)) {
+            if (followed.unclear) throw refusal('programme_moved', followed.row, OTHER_EPISODE);
+            return reused(linkGame(followed.row, gameId));
+        }
         // Codex on 4.4.0 (round 2, high): the slot is another game's: a rule neither counts it as this game's booking nor gives
         // up the one it has. Thrown, so nothing of this transaction stays
         // (round 3: also one booked for a Test's day, whose game is in schedule_fixture alone, and one asked for by such a day: `fixtureId`)
@@ -368,7 +373,9 @@ function moveScheduled(id: number, target: MoveTarget = {}): Edited {
         const sameFeed = Number(row.source_id) === sourceId
             && (row.channel_stable_id ? row.channel_stable_id === identity : String(row.channel_item_id) === channelItemId);
         // D-97: or it was, and the guide has moved it on since
-        if (sameFeed && (Number(row.program_start) === programStart || wasAt(getDb(), row, programStart)?.listed === false)) return { same: row };
+        const was = sameFeed ? wasAt(getDb(), row, programStart)?.now : null;
+        if (sameFeed && (Number(row.program_start) === programStart || was === 'gone')) return { same: row };
+        if (was === 'other') return { status: 409, error: OTHER_EPISODE };
         const there = scheduledDb.findByProgram(sourceId, channelItemId, programStart, identity);
         if (there && there.id !== id) return { status: 409, error: `Something else is already set to record on ${there.channel_name || 'that channel'} at that time.` };
         // #347 (Codex sign-off): one game, one active schedule per airing, as POST /recordings/schedule: never moved onto an
