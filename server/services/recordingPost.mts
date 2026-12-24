@@ -57,6 +57,11 @@ async function detectAdsFor(rec: RecordingRow): Promise<void> {
     }
     console.log(`[Recordings] Break detection #${rec.id} (post): ${result.elapsedSec}s elapsed for a ${Math.round(rec.duration_sec || 0)}s recording`);
     asked.delete(rec.id);
+    // Without a verdict of our own, Comskip (which finds far fewer) never takes away what our look marked before. A look that
+    // broke off, with nothing from Comskip either, tells nothing: older marks stay, and it is tried again.
+    if (result.unsure && (recordingsDb.getMarkers(rec.id).some(m => m.source === 'pigtv') || (result.unsure.failed && !result.breaks.length))) {
+        result = { ...result, ok: false, error: `Could not tell the breaks apart (${result.unsure.why}); any marked before are kept` };
+    }
     if (!result.ok) {
         const tries = result.retry === 'never' ? MAX_TRIES : result.retry === 'free' ? before : before + 1;
         recordingsDb.setAdDetectTries(rec.id, tries, Date.now() + (RETRY_AFTER_MS[Math.max(tries, 1) - 1] ?? 0));
