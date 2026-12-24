@@ -173,7 +173,7 @@ export function oldGuideChannels(sourceId: number, listed: Set<string>): { id: s
 }
 
 export async function dropGuideChannels(unused: { id: string; item_id: string }[]): Promise<void> {
-    const db: Db = getDb(), drop = db.prepare('DELETE FROM playlist_items WHERE id = ?');
+    const db: Db = getDb(), drop = db.prepare("DELETE FROM playlist_items WHERE id = ? AND type = 'epg_channel'");
     for (let i = 0; i < unused.length; i += 1000) {
         await new Promise(resolve => setImmediate(resolve));
         db.transaction(() => {
