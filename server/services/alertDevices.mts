@@ -48,11 +48,14 @@ function register(r: Registration, now = Date.now()): 'ok' | 'newId' | Behind {
         const held = db.prepare<[string], PushDevice>('SELECT * FROM push_devices WHERE install_id = ?').get(r.installId);
         if (held && held.user_id !== user && held.token !== r.token) return 'newId';
         if (r.seq !== undefined) {
+            // one stored before such numbers were refused counts for nothing
+            const kept = (seq = 0): number => (tooFarAhead(seq, now) ? 0 : seq);
             const gone = db.prepare<[string, string], { seq: number }>('SELECT seq FROM push_retired WHERE install_id = ? AND user_id = ?').get(r.installId, user);
             const row = db.prepare<[string, string], { seq: number }>('SELECT COALESCE(MAX(seq), 0) AS seq FROM push_devices WHERE install_id = ? OR token = ?').get(r.installId, r.token)!.seq;
             // the address's highest number outlives its rows: the next account may have come and gone
             const seen = db.prepare<[string], { seq: number }>('SELECT seq FROM push_seen WHERE digest = ?').get(digest(r.token));
-            if ((gone && gone.seq >= r.seq) || row > r.seq || (seen && seen.seq > r.seq)) return { after: Math.max(gone?.seq ?? 0, row, seen?.seq ?? 0) };
+            const goneAt = gone && !tooFarAhead(gone.seq, now) ? gone.seq : undefined;
+            if ((goneAt !== undefined && goneAt >= r.seq) || kept(row) > r.seq || kept(seen?.seq) > r.seq) return { after: Math.max(kept(goneAt), kept(row), kept(seen?.seq)) };
             db.prepare(`INSERT INTO push_seen (digest, user_id, seq, at) VALUES (?, ?, ?, ?)
                 ON CONFLICT (digest) DO UPDATE SET user_id = excluded.user_id, seq = excluded.seq, at = excluded.at`).run(digest(r.token), user, r.seq, now);
         }

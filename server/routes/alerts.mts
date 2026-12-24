@@ -100,8 +100,8 @@ router.delete('/devices/:installId', (req, res) => {
     if (!installId) return;
     const seq = seqOf(typeof req.query.seq === 'string' && /^\d{1,16}$/.test(req.query.seq) ? Number(req.query.seq) : req.query.seq);
     if (seq === null) return bad(res, 'seq must be a whole number');
-    if (seq !== undefined && alertDevices.tooFarAhead(seq)) return bad(res, FAR);
-    alertDevices.remove(installId, req.user!.id, seq); // already gone is as good
+    // already gone is as good. A number too far ahead is not kept, but signing out still stops the alerts.
+    alertDevices.remove(installId, req.user!.id, seq !== undefined && alertDevices.tooFarAhead(seq) ? undefined : seq);
     res.json({ success: true });
 });
 
