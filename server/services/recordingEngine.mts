@@ -1139,8 +1139,7 @@ function followGuide({ now = Date.now() }: { now?: number } = {}): GuideMove[] {
         return [];
     }
     for (const change of changes) {
-        if (change.start) movedInGuide(change.id);
-        const entry = active.get(change.id);
+        const entry = active.get(change.id); if (change.start) movedInGuide(change.id);
         if (entry) armHardStop(change.id, entry);
     }
     return changes;
