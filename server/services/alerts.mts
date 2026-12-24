@@ -231,6 +231,7 @@ async function paired(now = Date.now()): Promise<void> {
 }
 
 async function look(clock: () => number): Promise<void> {
+    alertDevices.prune(clock()); // with or without a key, and with nobody listening
     if (!available()) return;
     const store = sqlite.getDb(), now = clock(), listening = alertDevices.listening();
     if (!listening.size) {

@@ -9,6 +9,7 @@
  * Each write carries the app's `seq`, higher than its last: one that arrives late (a registration overtaken by a
  * sign-out, or by the next account on the phone) is refused, so it cannot take the address back.
  */
+import { createHash } from 'node:crypto';
 import * as sqlite from '../db/sqlite.mts';
 import type { Db } from '../db/types.mts';
 
@@ -26,7 +27,13 @@ const MAX_DEVICES = 20;
 const RETIRED_MS = 30 * 24 * 60 * 60 * 1000;
 const QUIET: QuietHours = { on: false, from: '22:00', to: '07:00' };
 
+/** Further ahead of this server's clock than any app's clock would put its count: such a number would hold the phone for good. */
+const FAR_AHEAD_MS = 10 * 365 * 24 * 60 * 60 * 1000;
+
 const getDb = (): Db => sqlite.getDb();
+const tooFarAhead = (seq: number, now = Date.now()): boolean => seq > now + FAR_AHEAD_MS;
+/** What is kept of an address once its row has gone: enough to know it again, not to send to it. */
+const digest = (token: string): string => createHash('sha256').update(token).digest('hex');
 
 /** A write that is behind, and the highest number seen: an app whose own count has fallen behind goes on from there. */
 export interface Behind { after: number }
@@ -43,11 +50,11 @@ function register(r: Registration, now = Date.now()): 'ok' | 'newId' | Behind {
         if (r.seq !== undefined) {
             const gone = db.prepare<[string, string], { seq: number }>('SELECT seq FROM push_retired WHERE install_id = ? AND user_id = ?').get(r.installId, user);
             const row = db.prepare<[string, string], { seq: number }>('SELECT COALESCE(MAX(seq), 0) AS seq FROM push_devices WHERE install_id = ? OR token = ?').get(r.installId, r.token)!.seq;
-            db.prepare('DELETE FROM push_seen WHERE at < ? AND token NOT IN (SELECT token FROM push_devices)').run(now - RETIRED_MS);
             // the address's highest number outlives its rows: the next account may have come and gone
-            const seen = db.prepare<[string], { seq: number }>('SELECT seq FROM push_seen WHERE token = ?').get(r.token);
+            const seen = db.prepare<[string], { seq: number }>('SELECT seq FROM push_seen WHERE digest = ?').get(digest(r.token));
             if ((gone && gone.seq >= r.seq) || row > r.seq || (seen && seen.seq > r.seq)) return { after: Math.max(gone?.seq ?? 0, row, seen?.seq ?? 0) };
-            db.prepare('INSERT INTO push_seen (token, seq, at) VALUES (?, ?, ?) ON CONFLICT (token) DO UPDATE SET seq = excluded.seq, at = excluded.at').run(r.token, r.seq, now);
+            db.prepare(`INSERT INTO push_seen (digest, user_id, seq, at) VALUES (?, ?, ?, ?)
+                ON CONFLICT (digest) DO UPDATE SET user_id = excluded.user_id, seq = excluded.seq, at = excluded.at`).run(digest(r.token), user, r.seq, now);
         }
         db.prepare('DELETE FROM push_devices WHERE install_id = ? OR token = ?').run(r.installId, r.token);
         // another account's: what was waiting for the last one is not for whoever holds the phone now
@@ -69,11 +76,18 @@ function remove(installId: string, userId: number | string, seq?: number, now = 
             db.prepare('DELETE FROM push_retired WHERE at < ?').run(now - RETIRED_MS);
             db.prepare(`INSERT INTO push_retired (install_id, user_id, seq, at) VALUES (?, ?, ?, ?)
                 ON CONFLICT (install_id, user_id) DO UPDATE SET seq = MAX(seq, excluded.seq), at = excluded.at`).run(installId, user, seq, now);
-            db.prepare('UPDATE push_seen SET seq = MAX(seq, ?), at = ? WHERE token IN (SELECT token FROM push_devices WHERE install_id = ? AND user_id = ?)')
-                .run(seq, now, installId, user);
+            const held = db.prepare<[string, string], { token: string }>('SELECT token FROM push_devices WHERE install_id = ? AND user_id = ?').get(installId, user);
+            if (held) db.prepare('UPDATE push_seen SET seq = MAX(seq, ?), at = ? WHERE digest = ?').run(seq, now, digest(held.token));
         }
         return db.prepare('DELETE FROM push_devices WHERE install_id = ? AND user_id = ?').run(installId, user).changes > 0;
     })();
+}
+/** What is remembered of ids and addresses with no registration goes after `RETIRED_MS`, whether or not a phone registers again. */
+function prune(now = Date.now()): void {
+    const db = getDb(), old = now - RETIRED_MS;
+    const kept = db.prepare<[], { token: string }>('SELECT token FROM push_devices').all().map(r => digest(r.token));
+    db.prepare('DELETE FROM push_seen WHERE at < ? AND digest NOT IN (SELECT value FROM json_each(?))').run(old, JSON.stringify(kept));
+    db.prepare('DELETE FROM push_retired WHERE at < ?').run(old);
 }
 /** Apple says this address is dead: gone, unless the app has registered another since. */
 function removeToken(installId: string, token: string): void {
@@ -100,6 +114,8 @@ function forgetUser(userId: number | string, { account = false }: { account?: bo
     db.prepare('DELETE FROM push_devices WHERE user_id = ?').run(user);
     db.prepare('DELETE FROM alert_sends WHERE alert_id IN (SELECT id FROM alerts WHERE user_id = ?)').run(user);
     if (!account) return;
+    db.prepare('DELETE FROM push_seen WHERE user_id = ?').run(user);
+    db.prepare('DELETE FROM push_retired WHERE user_id = ?').run(user);
     db.prepare('DELETE FROM alert_prefs WHERE user_id = ?').run(user);
     db.prepare('DELETE FROM alerts WHERE user_id = ?').run(user);
     db.prepare('DELETE FROM game_reminders WHERE user_id = ?').run(user);
@@ -165,4 +181,4 @@ function afterQuiet(quiet: QuietHours, now: number): number {
     return now;
 }
 
-export { register, remove, removeToken, list, get, listening, owners, forgetPaired, forgetUser, prefs, setPrefs, isTime, afterQuiet, MAX_DEVICES };
+export { register, remove, removeToken, list, get, listening, owners, forgetPaired, forgetUser, prefs, setPrefs, isTime, afterQuiet, prune, tooFarAhead, MAX_DEVICES };
