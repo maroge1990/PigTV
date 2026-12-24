@@ -56,6 +56,7 @@ let gen = 0, latest = [];
 function guide(rows) {
     const d = sqlite.getDb();
     latest = rows;
+    rows = [...rows, other(T - 11 * H)]; // what takes a programme's place is known from elsewhere in the guide
     d.prepare('DELETE FROM epg_programs').run();
     d.prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, ?)').run(A.id, ++gen);
     const ins = d.prepare('INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, description, data, gen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
@@ -221,7 +222,7 @@ test('one moved by hand to another airing follows that one', async () => {
     guide([airing(T), airing(T + 3 * H)]);
     const s = await book();
     engine.moveScheduled(s.id, { sourceId: A.id, channelItemId: 'pos_1', channelName: 'Fox Cricket 501', programStart: T + 3 * H, programEnd: T + 4 * H });
-    guide([airing(T + 3 * H)]);
+    guide([airing(T + 3 * H), other(T + H)]);
     follow();
     guide([other(T + 3 * H), airing(T + 4 * H)]);
     follow();
@@ -340,4 +341,39 @@ test('a move that cannot be written whole is not written at all, and is made at 
     guide([airing(T), other(T + H)]);
     follow();
     assert.equal(times(s.id)[0], 0, 'and back');
+});
+
+test('a programme the guide only renamed is not taken for one that moved to its repeat', async () => {
+    const clean = () => sqlite.getDb().prepare('DELETE FROM scheduled_recordings').run();
+    const repeat = airing(T + 4 * H);
+    for (const name of [`${SHOW} Live`, `Live Cricket: ${SHOW}`, `${SHOW} - Day 1`, 'Cricket: AUS v SA', 'South Africa Tour']) {
+        assert.equal(await after1([airing(T)], [other(T, T + H, name), repeat]), 0, name);
+        clean();
+        assert.equal(await after1([airing(T)], [other(T - H, T + 10 * MIN), other(T + 10 * MIN, T + H, name), repeat]), 0, `${name}, and a little later`);
+        clean();
+    }
+    // listed elsewhere before, so known, but with a word of its name; and the other guide's name for it
+    assert.equal(await after1([airing(T), other(T + 8 * H, T + 9 * H, 'Africa Today')], [other(T, T + H, 'Africa Today'), repeat]), 0);
+    clean();
+    assert.equal(await after1([airing(T), other(T, T + H, 'Test Match Special'), other(T + 8 * H, T + 9 * H, 'Test Match Special')], [other(T, T + H, 'Test Match Special'), repeat]), 0);
+    clean();
+    assert.equal(await after1([airing(T)], [other(T), repeat]), 4 * H, 'something else took its place');
+});
+
+test("a game's booking moves only when the game has", async () => {
+    const dashboard = load('services/sportsDashboard.mts'), real = dashboard.store().catalog, games = [];
+    const store = dashboard.store();
+    store.catalog = () => games;
+    try {
+        const start = async (at) => {
+            sqlite.getDb().prepare('DELETE FROM scheduled_recordings').run();
+            games.length = 0;
+            if (at !== null) games.push({ id: 'espn:cricket:1', start: at });
+            return after1([airing(T)], [other(T), airing(T + 2 * H)], { gameId: 'espn:cricket:1' });
+        };
+        assert.equal(await start(T + 10 * MIN), 0, 'it has not');
+        assert.equal(await start(null), 0, 'not known');
+        assert.equal(await start(T + 5 * H), 0, 'to another time than the guide says');
+        assert.equal(await start(T + 2 * H + 10 * MIN), 2 * H);
+    } finally { store.catalog = real; }
 });
