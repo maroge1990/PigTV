@@ -8,6 +8,7 @@ A schedule (made by hand or by a rule) is started by the engine, captured in pie
 | The timer, a start, what an exit means | `services/recordingEngine.mts` |
 | Making, moving, cancelling a schedule | `services/recordingSchedules.mts`, `services/recordingRemoval.mts` |
 | File names | `services/recordingNames.mts` |
+| A rule's booking goes to the home broadcast (D-101) | `services/recordingHome.mts` |
 | Clashes, and which one wins | `services/recordingClash.mts` |
 | "Record my team", "record this series" | `services/recordingRules.mts` (its parts: `ruleShared`, `ruleCandidates`, `rulePairing`), `services/gameRuleLife.mts` |
 | When it stops (guide end, game over) | `services/recordingGuideEnd.mts`, `services/recordingWindow.mts`, `services/sportOverrun.mts` |
@@ -27,7 +28,7 @@ A schedule (made by hand or by a rule) is started by the engine, captured in pie
 
 **Tests** (`node --test test/<name>`):
 - Schedules, clashes, names: `recording-schedule-edit*`, `recording-clashes*`, `recording-cancel*`, `recording-names*`, `recording-window*`
-- Rules: `recording-rule*`, `sport-stop-cancels*`, `sport-card-recording*`
+- Rules: `home-broadcast*`, `recording-rule*`, `sport-stop-cancels*`, `sport-card-recording*`
 - Capture and joining: `recording-segments*`, `recording-failover*`, `recording-move*`, `segmented-always*`, `ingest-recordings*`, `recording-ffmpeg-stop*`, `recording-stop-timers*`, `recording-placeholder-file*`
 - Ends: `recording-guide-end*`, `recording-event-end*`, `recording-game-*`
 - Files and share: `recording-parts*`, `recording-prepare*`, `recordings-async-io*`, `share-*`, `recording-download*`, `recording-thumbnails*`, `recording-mp4-audio-joins*`, `recording-codec-probe*`, `recording-artwork*`, `ad-detect*`, `ad-breaks*`

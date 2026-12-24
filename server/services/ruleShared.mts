@@ -10,6 +10,7 @@ import * as eventList from './sportsEvents.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
 import type { Flag } from '../db/types.mts';
 import type { ScoreStore } from './recordingGuideEnd.mts';
+import type { HomeAsk } from './recordingHome.mts';
 
 /** A recording_rules row (kinds: the header). */
 export interface Rule {
@@ -40,7 +41,9 @@ export interface AiringCandidate { identity: string; title: string; titles?: (st
     /** Of a broadcast already on air (ruleCandidates.onAir): `held` asks again, as it is booked, whether the game has a booking by now. */
     joins?: { held: () => boolean; cut: boolean };
     /** Of a game whose time the fixtures have not set: whether the guide still has a booking's listing, which is then left where it is. */
-    listed?: (s: OldSchedule) => boolean }
+    listed?: (s: OldSchedule) => boolean;
+    /** D-101: of a game with a home broadcast to come (recordingHome.mts). */
+    home?: Pick<HomeAsk, 'homes' | 'plain'> & { country: string } }
 /** The columns SCHEDULE_COLUMNS reads (a whole row where the schedule was read by its id). */
 /** `joined`: a join (recordingsDb.isJoin). */
 export type OldSchedule = { joined?: number } & Pick<ScheduledRow, 'id' | 'source_id' | 'channel_item_id' | 'channel_stable_id' | 'title' | 'program_start' | 'program_end' | 'status' | 'rule_id' | 'sport_game_id'>
@@ -53,7 +56,8 @@ export interface Episodes { resolved: Map<AiringCandidate, OldSchedule>; taken: 
 export interface Made { ruleId: number; scheduleId: number; title: string; start: number }
 export interface PriorHit { get(ruleId: number, identity: string): { schedule_id: number } | undefined }
 // What this module asks of modules not converted yet.
-export interface EventChannel { id: string | number; sourceId: number; stableId?: string | null; name: string; logo?: string | null; start?: number; end?: number }
+export interface EventChannel { id: string | number; sourceId: number; stableId?: string | null; name: string; logo?: string | null; start?: number; end?: number;
+    quality?: string | null; measured?: { label: string; fps?: number | null } | null; region?: string | null; homeFor?: string | null }
 export interface SportEvent { id: string; kind?: string; league?: string | null; title: string; aliases?: string[]; start: number; end: number; channels?: EventChannel[] }
 interface Dashboard {
     store(): ScoreStore;

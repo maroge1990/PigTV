@@ -40,6 +40,8 @@ import * as recordingRows from './recordingRows.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
 import type { Flag } from '../db/types.mts';
 import type { ScoreStore } from './recordingGuideEnd.mts';
+import { settleHomes, move, countryOf } from './recordingHome.mts';
+import type { HomeAsk } from './recordingHome.mts';
 import { NO_TITLE } from './programmeFields.mts';
 import { sportCandidates, recordingLeagues, gameCandidates, sharedIds, teamMatcher, teamLeagues, teamCandidates, seriesCandidates, joinRefused } from './ruleCandidates.mts';
 import type { Pass } from './ruleCandidates.mts';
@@ -649,6 +651,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
         let rules: Rule[] = [];
         let guide: string | null = null;
         const failed = new Set<number>(), found = new Set<number>(); // rules whose guide could not be read; bookings where the guide has them
+        const homes: HomeAsk[] = [], refused: number[] = []; // (refused: broadcasts on air not joined, by when each would have ended)
         try { restorePostponed(); releaseHits(now); guide = settledGuide(); } catch (e) { /* no table (a partial test db) */ }
         try { rules = db().prepare<[], Rule>('SELECT * FROM recording_rules WHERE enabled = 1 ORDER BY id').all(); } catch (e) { return made; }
         // #234: a game rule is spent once its game is long over (or gone from the catalogue a week on): removed, its
@@ -761,6 +764,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                     }
                     if (still && Math.abs(at - c.start) <= NEAR_MS) { found.add(existing.id); noteFixture(existing.id, c); }
                     hit(rule.id, c.identity, existing.id);
+                    if (still && c.home) homes.push({ id: existing.id, ruleId: rule.id, ...c.home });
                     continue;
                 }
                 // R5-F1: a hit holds unless it names a cancelled schedule this pairing found unsure for c,
@@ -781,6 +785,14 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                 // nor is one booked whose join a viewer cancelled before this rule had noted it, in this pass or since
                 const wanted = (): boolean => eligible(c) && !((!prior || joined) && joinRefused(rule, c));
                 if (!wanted()) continue;
+                // D-101: off a home broadcast the guide has taken away: the same booking, so it keeps its place
+                const gone = c.home?.plain && replaces?.has(c) ? scheduledDb.getById(replaces.get(c)!) : null;
+                if (gone && countryOf(gone) === c.home!.country && move(gone, c.home!.plain!, rule.id)) {
+                    hit(rule.id, c.identity, gone.id);
+                    found.add(gone.id);
+                    homes.push({ id: gone.id, ruleId: rule.id, ...c.home! });
+                    continue;
+                }
                 try {
                     const schedule = await engine.scheduleFromProgram({
                         sourceId: c.sourceId, channelItemId: c.channelId, channelName: c.channelName, channelLogo: c.channelLogo,
@@ -789,7 +801,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                         createdBy: rule.created_by, exclude, gameId: c.gameId || null, fixtureId: c.fixtureId ?? null, notOf: notOfGame, guard: wanted, ruleId: rule.id, joined: c.joins ?? null,
                         ...(replaces?.has(c) ? { replaces: replaces.get(c)!, listedAs: c.stableId } : {}) // its new channel must still be there
                     });
-                    if (schedule.refused) continue;
+                    if (schedule.refused) { if (c.joins) refused.push(c.end + (rule.post_buffer_min ?? 0) * 60e3); continue; }
                     // #377: cancelled before this pass resumed, its game being off: no hit, so the new date is booked
                     if (c.gameId && scheduledDb.getById(schedule.id)?.status === 'cancelled') continue;
                     // #329: the game already records on another schedule (a viewer's, or another rule's): that one is the
@@ -812,6 +824,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                     hit(rule.id, c.identity, schedule.id);
                     if (leaves?.has(c)) letGo(leaves.get(c)!, rule.id, schedule.id);
                     noteFixture(schedule.id, c);
+                    if (c.home) homes.push({ id: schedule.id, ruleId: rule.id, ...c.home });
                     made.push({ ruleId: rule.id, scheduleId: schedule.id, title: c.title, start: c.start });
                     console.log(`[Rules] Rule #${rule.id} scheduled "${c.title}" (${c.channelName}) #${schedule.id}`);
                 } catch (err) {
@@ -820,11 +833,13 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
             }
         }
         shareJoins(pass);
+        let soon = false;
+        try { soon = await settleHomes(homes, refused, now, pause); } catch (err) { console.warn(`[Rules] home broadcasts not looked at: ${(err as Error).message}`); }
         // Codex on 4.4.0 (round 3, high): a rule whose guide could not be read (a game rule's is built apart from the shared
         // list, so that one being there says nothing) is tried again within a minute, a few times, not a quarter of an hour on
         cancelMoved(now, guide, found, failed);
         retries = failed.size ? retries + 1 : 0;
-        lastRun = Date.now() - (failed.size && retries <= RETRIES ? EVALUATE_EVERY_MS - RETRY_MS : 0);
+        lastRun = Date.now() - (soon || (failed.size && retries <= RETRIES) ? EVALUATE_EVERY_MS - RETRY_MS : 0);
         return made;
     })().finally(() => { running = null; });
     return running;

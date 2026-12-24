@@ -352,6 +352,10 @@ work is in `docs/architecture/sports.md` › Recognition; the shape the client r
   - `live`: on now. `quality`: `"UHD"` | `"FHD"` | `"HD"` | `"SD"` | null from the channel name (C-X's rule; `"FHD"` since
     #265, an older client reads it as no label).
   - `channels`: best first (quality UHD, FHD, HD, untagged, SD; health ok, favourite, guide order). `channels[0]` plays through the ordinary resolve.
+    Since D-101 a home broadcast in HD or better comes before all of these: a channel of the country the competition is played in, where
+    both are known (order only, no new field), listed at most 45 min after the event's first and past the middle of the longest. Cards and pages (C-O/C-R, C-Q, C-S, C-T) join a
+    game's listings and put its home broadcast first by the game's own start, as rules do; while the game is on air, a channel that
+    has it goes before one still to begin, and a listing that has ended goes last. Clients keep the server's order.
     Since #348 a measured channel (`measured`, below) ranks by its measured `label` (4K as UHD, 1080 as FHD, 720 as HD, SD)
     instead of its name's tag; `quality` stays the name's. Health ranks ok, untried, then flaky or (#348) a channel whose
     latest judged attempt in the last 6 h was a blank or placeholder picture (C-G's `health` never says so).
@@ -647,6 +651,9 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   schedule's `program_start` is then in the past as it is made, and it starts at once, as one a viewer makes on a programme on air.
   Only while nothing else is recorded or due before its end, one at a time: taken back (`cancelled`) if something is booked in its time before it starts, stopped shortly before another
   schedule is due (`completed`, `error` "Stopped early: “<title>” was due to record."); asked for while it is being stopped, `POST /recordings/schedule` answers 409 `cancelling`. A showing listed later is still booked beside it.
+  Since D-101 a rule takes a game's home broadcast (C-I `channels`) where one shows it live, in HD or better and without a clash, else the listing
+  that starts nearest the game, as before. The booking itself moves (same id, new channel and times), also when that is listed later, or back when
+  a booking made since would otherwise be lost.
 - **Since 0444 (#49): "Change recording".** `PUT /api/recordings/scheduled/:id` `{preBufferMin?, postBufferMin?}` (any
   signed-in user or paired device, as `DELETE`; whole minutes, 0-60 and 0-180 as a rule's, else 400; a field left out
   is unchanged) → 200 the row as `GET /recordings/scheduled` lists it (with its new `stopsAt`). Not started (`scheduled`,
