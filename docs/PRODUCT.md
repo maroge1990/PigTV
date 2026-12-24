@@ -28,7 +28,7 @@ exists, not built).
 | Shared provider connection | One connection per stream, shared by viewers, recordings, the probe, relay legs and standbys | — | — | — | shipped (always on, D-92) |
 | In-stream recovery and hot standby | A relay that splices a new leg or a ready standby into a play when the feed stops | — | ✓ | ✓ | gated (Settings → Playback) |
 | Relay timeline renewal | A fresh leg after a shared-connection reconnect | — | — | — | on whenever in-stream recovery is (D-92) |
-| Recordings | Scheduled from the guide, made on the server, ad-break detection (Comskip), playback with break skipping; on the web, Recorded (Continue watching, the Library with a filter), Scheduled and Recurring, watched marks, choosing several, and delete or cancel with a 10-second Undo | ✓ | ✓ | ✓ | shipped |
+| Recordings | Scheduled from the guide, made on the server, ad-break detection, playback with break skipping; on the web, Recorded (Continue watching, the Library with a filter), Scheduled and Recurring, watched marks, choosing several, and delete or cancel with a 10-second Undo | ✓ | ✓ | ✓ | shipped |
 | Segmented recordings | Watch a recording from the start while it records; survives restarts and failover | — | ✓ | ✓ | always on (D-48) |
 | Offline downloads | A finished recording downloaded to the iPad or iPhone over Wi-Fi, in the background (resumes after an interruption), to play with no connection, also from the Offline screen; Sign out deletes them (#374) | — | — | ✓ | implemented |
 | Recording rules | Sport follow and series rules, de-duplicated | ✓ | ✓ | ✓ | shipped |
@@ -227,7 +227,8 @@ Problems a user would notice. Technical limits are on each area's page under ARC
 - When ESPN lists a day's second game hours too late, with a time it calls certain, a team's or one-game recording rule waits
   until ESPN corrects it; "Record every game" records it by its listing (#458).
 - Segmented recordings (R3) need room in appdata for the longest recording (twice that while someone watches an HEVC one
-  from the start). Ad breaks are detected after the recording finishes, from its MP4.
+  from the start). Ad breaks are detected after the recording finishes, from its MP4,
+  while nothing records. A recording under about 10 minutes, or a channel whose marks never change, is left to Comskip, which finds fewer.
 - A rule that finds a game's broadcast already on air records it from that moment, until the game ends (Mark, 24 Dec 2026), when
   the guide lists no later showing. A later one is recorded instead, even one that joins the game part way.
   Only while nothing else is recording or due before its end, one such game at a time; it stops, with what it has, just before another recording is due.
