@@ -68,6 +68,25 @@ test('a folder that is a link is not written to, and nothing behind it is remove
     assert.deepEqual(names(other), ['pigtv-2020-01-01.log']);
 });
 
+test('a folder swapped for a link between two lines is not written to', posix, () => {
+    const dir = path.join(folder(), 'logs'), other = folder(), write = writer(dir);
+    write('first', T);
+    fs.renameSync(dir, `${dir}-old`);
+    fs.symlinkSync(other, dir);
+    write('second', T + 1000);
+    assert.deepEqual(names(other), []);
+});
+
+test('a provider\'s own values go whatever their capitals', () => {
+    const values = providerValues([{ url: 'http://MyShow.sh:8080', username: 'View.er+7', password: 'x(y' }]);
+    const text = scrub(keptText(['no answer from MyShow.sh, myshow.SH or VIEW.ER+7 X(Y']), values);
+    assert.ok(!/myshow|view\.er|x\(y/i.test(text), text);
+});
+
+test('a paired device is logged by its account\'s number, not its name', () => {
+    assert.ok(!/console\.\w+\([^\n]*username/.test(fs.readFileSync(path.join(SERVER, 'routes/devices.mts'), 'utf8')));
+});
+
 test('a file that is a link is not written through; an open file is closed to others', posix, () => {
     const dir = folder(), target = path.join(folder(), 'theirs'), file = path.join(dir, 'pigtv-2026-12-23.log');
     fs.writeFileSync(target, 'theirs');

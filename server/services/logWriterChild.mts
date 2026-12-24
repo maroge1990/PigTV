@@ -68,8 +68,8 @@ export function writer(dir: string, limits: Limits = {}): (line: string, now?: n
         try {
             const at = new Date(now).toISOString(), today = at.slice(0, 10), file = path.join(dir, `pigtv-${today}.log`);
             if (full === today) return;
+            folder(dir); // at every line: it may have been swapped for a link since
             if (pruned !== today) {
-                folder(dir);
                 prune(dir, today, limits);
                 pruned = today;
             }

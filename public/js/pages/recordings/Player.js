@@ -83,9 +83,9 @@ Object.assign(RecordingsPage.prototype, {
             return true;
         }
         if (!covering) {
-            if (!state?.player) return false;
-            this.dropStep(); // Forward onto the entry of a player since closed: nothing is on it
-            return state.page === this.app.currentPage;
+            // The entry of a player since closed, come to by Back or Forward: from now on its page's own, so both go on past it
+            if (state?.player) window.history.replaceState({ ...state, player: false }, '', window.location.href);
+            return Boolean(state?.player) && state.page === this.app.currentPage;
         }
         this.closePlayer();
         return state?.page === this.app.currentPage;

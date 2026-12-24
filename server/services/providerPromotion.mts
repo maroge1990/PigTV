@@ -538,8 +538,6 @@ function merge(db: Db, b: Booking, into: Booking) {
     // What a viewer chose (the later choice wins a clash) or changed on either stays kept: no rule cancels it for its game's new time (recordingsDb.isKept).
     db.prepare('UPDATE scheduled_recordings SET chosen_at = NULLIF(MAX(COALESCE(chosen_at, 0), COALESCE((SELECT chosen_at FROM scheduled_recordings WHERE id = ?), 0)), 0) WHERE id = ?').run(b.id, into.id);
     db.prepare('UPDATE schedule_rule_made SET changed = 1 WHERE schedule_id = ? AND EXISTS (SELECT 1 FROM schedule_rule_made WHERE schedule_id = ? AND changed = 1)').run(into.id, b.id);
-    // a join (recordingsDb.joins) only when both were
-    if (tableExists(db, 'schedule_joined')) db.prepare('DELETE FROM schedule_joined WHERE schedule_id = ? AND NOT EXISTS (SELECT 1 FROM schedule_joined WHERE schedule_id = ?)').run(into.id, b.id);
     db.prepare('UPDATE recording_rule_hits SET schedule_id = ? WHERE schedule_id = ?').run(into.id, b.id);
     // a Test's day: its game is in schedule_fixture alone, and goes with the row deleted below (#547)
     if (tableExists(db, 'schedule_fixture')) db.prepare('INSERT OR IGNORE INTO schedule_fixture (schedule_id, game_id) SELECT ?, game_id FROM schedule_fixture WHERE schedule_id = ?').run(into.id, b.id);

@@ -113,6 +113,19 @@ test('a game stays unless its own start left the old time and is in the new airi
     assert.equal(await moved(T + 2 * H, [other(T), airing(T + 2 * H), airing(T + 4 * H)]), 2 * H, 'a repeat after it is no matter');
 });
 
+test('a game now in a listing too long to be recorded whole keeps its time', async () => {
+    for (const [before, moves] of [[90 * MIN, true], [5 * H + 45 * MIN, false]]) {
+        clean();
+        guide([airing(T, { end: T + 2 * H })]);
+        const s = await bookGame({ programEnd: T + 2 * H });
+        plays(T - 14 * MIN); // begins 4 minutes before the time it was booked for
+        guide([airing(T - before, { end: T + 2 * H })]);
+        engine.followGuide();
+        engine.followGuide();
+        assert.deepEqual(times(s.id), moves ? [-before, 2 * H] : [0, 2 * H]);
+    }
+});
+
 test('one booked from the guide is a game too, when its title names one', async () => {
     const guideEnd = load('services/recordingGuideEnd.mts');
     const title = 'AFL: Geelong v Hawthorn', at = (start) => ({ id: GAME, league: 'AFL', start: start + 10 * MIN, title: 'Geelong v Hawthorn', end: null, session: null, circuit: null, format: null,
@@ -195,6 +208,19 @@ test('a game moved away and then to a little after its first time is recorded at
     }
 });
 
+test('before an older server is put back, a moved booking still to come is put at the time it was made for', async () => {
+    guide([airing(T)]);
+    const s = await bookGame(), untouched = bookOther(T + 5 * H);
+    plays(T + 2 * H);
+    guide([other(T), airing(T + 2 * H)]);
+    engine.followGuide();
+    assert.equal(times(s.id)[0], 2 * H);
+    const { execFileSync } = require('node:child_process');
+    const said = execFileSync(process.execPath, [path.join(__dirname, '..', 'server', 'tools', 'unmoveBookings.mts'), sqlite.getDb().name], { encoding: 'utf8' });
+    assert.match(said, /\n1 booking\(s\)/);
+    assert.deepEqual([times(s.id), times(untouched.id)], [[0, H], [5 * H, 6 * H]]);
+});
+
 test('it is recorded at its new time', async () => {
     guide([airing(T), other(T + H)]);
     const s = await bookGame();
@@ -243,9 +269,7 @@ test("a rule's booking is left to its rule, one being cancelled stays, and neith
     stays('being cancelled');
     d.prepare('UPDATE scheduled_recordings SET cancelling = NULL WHERE id = ?').run(s.id);
     const there = await book({ programStart: T + H, programEnd: T + 2 * H });
-    d.prepare('INSERT INTO schedule_joined (schedule_id) VALUES (?)').run(there.id);
     stays('another has it');
-    assert.equal(scheduled.joins().size, 0, 'a rule\'s that joined it on air gives way no more: it is the only one with the game');
     scheduled.setStatus(there.id, 'cancelled');
     engine.followGuide();
     assert.equal(times(s.id)[0], H);

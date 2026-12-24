@@ -26,7 +26,7 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   schedules share one connection; with it off each needs its own (#135). A running one counts where it is, so it may warn of one that
   frees itself. `POST /recordings/schedule` answers with it too; the web guide's toast and
   Recordings list say it.
-  **Who wins (0410, D-42):** at each overloaded moment connections are given out in rank order (`outranks()`: a join last of all, see below; then running,
+  **Who wins (0410, D-42):** at each overloaded moment connections are given out in rank order (`outranks()`: running,
   then chosen (`chosen_at`), then earliest made); a schedule on one that does not fit gets `beatenBy` and, when due,
   waits whole with the winner named (`clashReason()`), even if a connection is free then, so it never holds the
   connection the winner needs later. `chooseScheduled()` ("Record this one instead") never stops a running recording.
@@ -34,10 +34,6 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   keeps its winner (`clash_winner`) until that is cancelled, deleted or missed, so it never records the part after it,
   and once that winner has recorded or failed it holds nobody back itself (`waitsNow`, #575);
   a choice made while another start is under way makes that start re-check (`choiceEpoch`, `startStillWanted()`).
-  **A join (24 Dec 2026):** a rule's booking of a broadcast already on air (`ruleCandidates.onAir`), marked in `schedule_joined`. PigTV must
-  record what it would have without it, so it ranks last, running or not, costs no other booking anything, holds back no showing still to
-  come (`findActiveByGame`, the rules' pairing) and is stopped for one that comes due (`recordingMakeWay.mts`). A viewer's choice, or
-  asking for it themselves, makes it a booking like any other.
   **Where it starts (D-93):** `placeFor()` takes, of a shared connection open for its channel and the free providers, the first that costs no
   other booking (`costsOf()`; one waiting for a winner it lost to counts only in choosing between providers, never to wait or ask), then the first that costs only later ones; at each of the two a copy with wrong sound (#549) comes last (D-98); else it asks a viewer where that costs no earlier one; else it waits with
   `clashReason()` and no `clash_winner`, so it starts once such a provider is free; the list gives it `beatenBy` (`sparing`, from the engine's last look), so it can be chosen instead. A recording going on after a break picks the same way but
@@ -249,7 +245,7 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
 - **A game's booking made by hand follows the game** (D-97, `recordingGuideStart.mts`). No other does: a guide alone proves no move, as it
   can be wrong, rename a programme or list a repeat. After a guide update, with its programme gone from its time and before it has begun, one for a game
   (linked, or named by its title as for its end) whose official start was inside its time goes, up to 6 h, to the airing of its title that has that
-  start now. Anything else keeps its start; a later end is followed as before. It goes back at once when the guide has the programme at
+  start now, unless that listing is over 3 h longer than the booking (its end could not be followed that far). Anything else keeps its start; a later end is followed as before. It goes back at once when the guide has the programme at
   the time it was made for again. `schedule_airing` keeps what this needs, written with the move. A request for a time it was moved
   from (sent twice, or from a guide read before) gets this booking, not a second one; with another episode there now it is refused, unless its
   description is that episode's.

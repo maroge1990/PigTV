@@ -39,7 +39,6 @@ import { soundClockFor, beginAgain } from './recordingSound.mts'; // #549
 import * as sharedIngest from './ingest.mts'; // Wave 5: shared ingest (docs/SHARED-INGEST.md)
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
 // (capture), and what a restart does (startup).
-import { recordingConnections, runningJoins, poolOfJoin, makeWay } from './recordingMakeWay.mts'; // joins (rules, on air) give way
 import { bookingWaits, resolveStreamUrl, routeFor, nextWay, noteRead, onFailed, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider, keyToJoin,
     announceProviderFor, finiteAnswers, noteStream, waitsForChannel, ruledOut, sparedBy, CHANNEL_GONE, lookForChannels, noChannel } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
@@ -141,14 +140,23 @@ function hasFreeSpace(dir: string, minGB: number, factor = 1): { ok: boolean; fr
 const SLOT_REASON = 'Another recording is using the recording slot.';
 const SLOT_MISSED = 'Other recordings used the connections for recording for the whole programme.';
 
+/** #12: how many provider connections the active recordings hold (recordings on one shared ingest are one). */
+function recordingConnections(): number {
+    const keys = new Set();
+    let own = 0;
+    for (const entry of active.values()) {
+        if (entry.ingestKey) keys.add(entry.ingestKey); else own++;
+    }
+    return keys.size + own;
+}
+
 /** #12, #133: the ingest key of an active recording this schedule would join at no cost (keyToJoin), else null. */
 const sharedRecordingKey = (schedule: ScheduledRow, settings: Settings): Promise<string | null> =>
     keyToJoin(schedule, settings, new Set([...active.values()].map(entry => entry.ingestKey).filter(Boolean)));
 
-/** When the last of the running recordings on this shared ingest ends. Joins aside: one gives way, so its connection is no other's to count on. */
+/** When the last of the running recordings on this shared ingest ends. */
 function sharedUntil(key: string): number {
-    const joins = scheduledDb.joins();
-    return Math.max(0, ...[...active.values()].filter(entry => entry.ingestKey === key && !joins.has(entry.schedule.id)).map(entry => currentStopTime(entry.schedule)));
+    return Math.max(0, ...[...active.values()].filter(entry => entry.ingestKey === key).map(entry => currentStopTime(entry.schedule)));
 }
 
 function listActive() {
@@ -1012,7 +1020,6 @@ async function tick(): Promise<void> {
                     const winnerId = (outcome.get(schedule.id) || [])[0];
                     winner = winnerId ? scheduledDb.getById(winnerId) : null;
                 }
-                if (!winner && !joins && !noChannel(schedule)) await makeWay(schedule, settings, stopRecording);
                 const atCap = recordingConnections() >= recordingSlots(settings);
                 if (winner || (!joins && atCap)) {
                     // #582: one with no channel left waits for that, not for a connection, and remembers what it lost to
@@ -1060,7 +1067,6 @@ async function tick(): Promise<void> {
 
         moveToCopies(currentStopTime); // #558. Then 0177: a part whose provider died and that waits for a free one.
         for (const scheduleId of [...continuations.keys()]) {
-            if (runningJoins().length) await makeWay(continuations.get(scheduleId)?.schedule ?? scheduledDb.getById(scheduleId)!, await getSettings(), stopRecording);
             await continuePart(scheduleId, now).catch((err: Error) => console.error(`[Recordings] Could not continue schedule #${scheduleId}:`, err.message));
         }
         followEvents(now); // #217
@@ -1076,8 +1082,7 @@ async function tick(): Promise<void> {
             if (startsAt - now <= leadMs && startsAt > now) {
                 // 0177: no warning when a provider has a free connection for it.
                 const providerId = await announceProviderFor(schedule, settingsForLead);
-                // nor when a join holds the connection it will get
-                if (providerId !== undefined && (scheduledDb.isJoin(schedule.id) || !runningJoins().some(id => poolOfJoin(id) === coordinator.poolOf(providerId)))) coordinator.announceUpcoming(schedule, settingsForLead, providerId);
+                if (providerId !== undefined) coordinator.announceUpcoming(schedule, settingsForLead, providerId);
             }
         }
 
