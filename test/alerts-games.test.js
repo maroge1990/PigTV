@@ -74,6 +74,8 @@ beforeEach(() => {
     sqlite.getDb().exec(`DELETE FROM push_devices; DELETE FROM alert_prefs; DELETE FROM alert_facts; DELETE FROM alerts; DELETE FROM alert_sends;
         DELETE FROM alert_games; DELETE FROM sport_season_reads; DELETE FROM sport_games; DELETE FROM game_reminders; DELETE FROM recordings; DELETE FROM scheduled_recordings;`);
     follow(mark, AFL(['Geelong Cats'])); follow(anna, []);
+    // quiet hours are off until asked for; most of what is here is about them on
+    for (const u of [mark, anna]) alertDevices.setPrefs(u.id, { quietHours: { on: true } });
 });
 const device = (user, n = 1) => alertDevices.register({ installId: `i${n}`, userId: user.id, epoch: 0, deviceId: null, token: `${n}`.padStart(4, '0'), name: null, platform: 'iPhone', on: true });
 async function listen(at = NOW) { device(mark, 1); await pass(at); assert.deepEqual(asked, []); }
@@ -97,7 +99,7 @@ test('a followed team’s game is told ten minutes before, once, with its badges
     assert.equal(body.aps.category, 'GAME_WATCH_RECORD');
     assert.equal(body.aps['mutable-content'], 1);
     assert.equal(body.aps['interruption-level'], 'active');
-    assert.deepEqual(body.pigtv, { kind: 'gameStarting', gameId: id(1), badges: [crest('10'), crest('11')] });
+    assert.deepEqual(body.pigtv, { kind: 'gameStarting', gameId: id(1), badges: [crest('10'), crest('11')], to: 'i1' });
     assert.equal(Number(headers['apns-expiration']), t(23, 19, 50) / 1000); // Apple drops it once the game has begun
     assert.ok(!JSON.stringify(body).includes('Secret'));
 });
@@ -131,7 +133,7 @@ test('games within a quarter of an hour share one alert; the next is its own', a
     for (let m = 0; m < 20; m++) await pass(t(23, 19, m));
     assert.deepEqual(texts(), [{ title: '2 games starting soon', body: 'Geelong Cats v Carlton at 7:00 pm and Collingwood v Essendon at 7:15 pm.' },
         { title: 'Richmond v Melbourne', body: 'Starts at 7:20 pm.' }]);
-    assert.deepEqual(asked[0].body.pigtv, { kind: 'gameStarting', count: 2 });
+    assert.deepEqual(asked[0].body.pigtv, { kind: 'gameStarting', count: 2, to: 'i1' });
 });
 
 test('a game that moves is told at its new time, not its old one', async () => {
@@ -575,7 +577,7 @@ test('Friday at 6 pm: the favourites’ games to the end of Sunday, once; nothin
     await pass(t(25, 17, 59)); assert.deepEqual(asked, []);
     await pass(t(25, 18)); await pass(t(25, 18, 1)); await pass(t(25, 21));
     assert.deepEqual(texts(), [{ title: 'Your sports this weekend', body: 'Geelong Cats v Carlton, Sat 2:00 pm and Geelong Cats v Sydney Swans, Sun 11:30 pm.' }]);
-    assert.deepEqual(asked[0].body.pigtv, { kind: 'sportWeekend', count: 2 });
+    assert.deepEqual(asked[0].body.pigtv, { kind: 'sportWeekend', count: 2, to: 'i1' });
 });
 
 // ---------------------------------------------------------------- the real Sport page

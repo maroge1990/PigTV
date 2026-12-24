@@ -726,9 +726,14 @@ export function initSchema(): void {
             platform TEXT NOT NULL,
             enabled INTEGER NOT NULL,
             created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL
+            updated_at INTEGER NOT NULL,
+            seq INTEGER NOT NULL DEFAULT 0  -- the app's number for that write
         );
         CREATE INDEX IF NOT EXISTS idx_push_devices_user ON push_devices(user_id);
+        -- an app's id it has removed, and the number it did so with: a registration from before it is refused
+        CREATE TABLE IF NOT EXISTS push_retired (install_id TEXT NOT NULL, user_id TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (install_id, user_id));
+        -- the highest number each address has registered with, kept after its row has gone: a digest, not the address
+        CREATE TABLE IF NOT EXISTS push_seen (digest TEXT PRIMARY KEY, user_id TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS alert_prefs (user_id TEXT PRIMARY KEY, data TEXT NOT NULL);
         -- "Remind me": a game an account asked to be told of, by its ESPN id
         CREATE TABLE IF NOT EXISTS game_reminders (user_id TEXT NOT NULL, game_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (user_id, game_id));
@@ -762,6 +767,7 @@ export function initSchema(): void {
         );
         CREATE INDEX IF NOT EXISTS idx_alert_sends_due ON alert_sends(state, next_at);
     `);
+    try { db.exec('ALTER TABLE push_devices ADD COLUMN seq INTEGER NOT NULL DEFAULT 0'); } catch (e) { /* present */ }
 
     // User Favorites (per-user)
     db.exec(`
