@@ -289,7 +289,7 @@ async function resolve({ url, capabilities = {}, settings, ffprobePath, owner = 
     // provider's pool. Set here, not in sessionPlan, which plans the ffmpeg only.
     // R11: the connection lease the caller took when it admitted this start. It is checked just
     // before the session exists (it may have been reclaimed while the probe ran: a viewer
-    // arrived and took the connection a standby or warm start was holding) and bound to the
+    // arrived and took the connection a standby start was holding) and bound to the
     // session the moment it is registered. A start that fails before then never reaches the
     // bind; the caller releases the lease.
     const coordinator = lease ? streamCoordinator : null;
@@ -322,17 +322,14 @@ async function resolve({ url, capabilities = {}, settings, ffprobePath, owner = 
     try {
         await session.start();
     } catch (err: any) {
-        if (err.superseded) throw stoppedStart();
-        if (err.ingestJoinGone) {
-            // #371: the feed it was to join went before its session read it: the session goes, nothing else is opened.
-            try { await transcodeSession.removeSession(session.id); } catch (e) { /* already gone */ }
-            throw err;
-        }
-        if (!err.resolveDeadline) throw err;
-        // Codex (#348): the shared ingest had nothing by the deadline: a failed start for a provider reason; the
-        // registered session goes (after its teardown) before the walk gives the lease back.
-        console.warn(`[Playback] resolve on ${providerLabel(providerId)}: the shared ingest had nothing by the resolve's deadline`);
+        // #587: a start that failed leaves no session behind, whatever the reason; it goes (after its teardown) before the
+        // walk gives the lease back.
         try { await transcodeSession.removeSession(session.id); } catch (e) { /* already gone */ }
+        if (err.superseded) throw stoppedStart();
+        // #371 (ingestJoinGone): the feed it was to join went before its session read it: nothing else is opened.
+        if (!err.resolveDeadline) throw err;
+        // Codex (#348): the shared ingest had nothing by the deadline: a failed start for a provider reason.
+        console.warn(`[Playback] resolve on ${providerLabel(providerId)}: the shared ingest had nothing by the resolve's deadline`);
         throw deadlineSpentError();
     }
 

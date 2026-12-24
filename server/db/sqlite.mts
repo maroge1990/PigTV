@@ -604,8 +604,16 @@ export function initSchema(): void {
             data JSON
         );
         CREATE INDEX IF NOT EXISTS idx_epg_channel_time ON epg_programs(channel_id, start_time, end_time);
-        CREATE INDEX IF NOT EXISTS idx_epg_cleanup ON epg_programs(end_time); -- For deleting old programs
     `);
+
+    // #595: an index on end_time alone, gone. Nearly every programme ends later than now, so it only slowed the searches that
+    // took it, and the guide is not stored in its order: removing an old guide wrote five times as much. Best-effort, since
+    // it changes no answer: another connection may be writing, and the next start tries again. (An older build makes it again.)
+    try {
+        db.exec('DROP INDEX IF EXISTS idx_epg_cleanup');
+    } catch (e) {
+        console.warn('[SQLite] An index no longer used was not removed; the next start tries again:', (e as Error).message);
+    }
 
     // Atomic EPG swaps. A sync used to DELETE the source's programmes and then
     // stream the new feed in, so the guide was empty (and, if the feed failed
@@ -823,9 +831,12 @@ const UNUSED_COLUMNS: Record<string, string[]> = {
 // The admin keyword list D-57 retired, and the plays noted for "recently watched" (its last reader went in 1161; Mark
 // chose "Drop it", 21 Dec). A release before 1162 makes channel_history again, empty, and works.
 const UNUSED_TABLES = ['sports_follow', 'channel_history'];
+// #597: only while it is empty: what an older server left out of a list counts as part of it at that list's next sync
+// (syncChecks.storedLines, which works without the table).
+const UNUSED_WHEN_EMPTY = ['import_exclusion_stats'];
 
 /**
- * Drop UNUSED_COLUMNS and UNUSED_TABLES from a database that still has them. Looks at the schema on every start instead of a done mark, so it finds nothing on a new database and works again
+ * Drop UNUSED_COLUMNS and UNUSED_TABLES (and what #597 found) from a database that still has them. Looks at the schema on every start instead of a done mark, so it finds nothing on a new database and works again
  * after a rollback and a return. The previous releases never name the columns, so they run on the result. All or nothing, and
  * a failure (a full disk) only leaves them there: it never stops the database opening.
  *
@@ -838,8 +849,12 @@ export function dropUnused(): string[] {
         const present = new Set(db.prepare<[string], { name: string }>('SELECT name FROM pragma_table_info(?)').all(table).map(c => c.name));
         return unused.filter(c => present.has(c)).map((column): [string, string] => [table, column]);
     });
-    const tables = UNUSED_TABLES.filter(name => db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name));
-    const dropped = [...columns.map(c => c.join('.')), ...tables];
+    const has = (name: string) => !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name);
+    const tables = [...UNUSED_TABLES.filter(has), ...UNUSED_WHEN_EMPTY.filter(name => has(name) && !db.prepare(`SELECT 1 FROM ${name} LIMIT 1`).get())];
+    // #597: the ad markers of recordings deleted before a deletion took them along. A recording's number is never given again.
+    const lost = 'FROM recording_markers WHERE recording_id NOT IN (SELECT id FROM recordings)';
+    const markers = has('recording_markers') && has('recordings') ? db.prepare<[], { n: number }>(`SELECT COUNT(*) AS n ${lost}`).get()!.n : 0;
+    const dropped = [...columns.map(c => c.join('.')), ...tables, ...(markers ? [`${markers} ad markers of deleted recordings`] : [])];
     if (!dropped.length) return dropped;
     if (!copied) {
         console.log(`[SQLite] Kept, though nothing uses them, because this start made no copy of the database: ${dropped.join(', ')}`);
@@ -849,6 +864,7 @@ export function dropUnused(): string[] {
         db.transaction(() => {
             for (const [table, column] of columns) db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
             for (const table of tables) db.exec(`DROP TABLE ${table}`);
+            if (markers) db.exec(`DELETE ${lost}`);
         })();
     } catch (err) {
         console.warn('[SQLite] Could not drop what nothing uses; they stay for now:', (err as Error).message);

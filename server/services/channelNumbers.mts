@@ -41,8 +41,7 @@ export const NUMBER_JOIN = `LEFT JOIN channel_numbers n
 
 // A provider's own "(Backup)" feed that is linked to the channel it backs up (a *sibling*,
 // channelLinks.mts): failover plays it when the main one fails, so listing it as well only
-// doubles the channel - and channel warming would warm the backup instead of the next
-// channel. One without a usable link stays visible (it is the only way to reach it).
+// doubles the channel. One without a usable link stays visible (it is the only way to reach it).
 export const LINKED_SIBLING_SQL = `EXISTS (
     SELECT 1 FROM channel_links l
     WHERE l.backup_source_id = p.source_id AND l.primary_source_id = p.source_id

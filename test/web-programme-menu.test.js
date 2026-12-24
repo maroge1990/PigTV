@@ -315,6 +315,7 @@ test('a cancel after its Undo goes by a fresh answer; without one, by the start 
     };
     const MIN = 60000, now = Date.now();
     assert.equal(await run({ start: now - 5 * MIN, pre: 1, status: 'waiting' }), 1, 'still waiting for a connection past its start: cancelled');
+    assert.equal(await run({ start: now - 5 * MIN, pre: 1, status: 'waiting', ctl: { keepalive: true } }), 1, 'waiting, the page going: the server says if it has begun since');
     assert.equal(await run({ start: now + 2 * MIN, pre: 5, fail: true }), 0, 'no answer, and its lead-in has begun');
     assert.equal(await run({ start: now + 10 * MIN, pre: 5, fail: true }), 1, 'no answer, not begun');
     assert.equal(await run({ start: now + 2 * MIN, pre: 5, ctl: { keepalive: true } }), 0, 'the page going, its lead-in begun');
@@ -549,4 +550,159 @@ test('while something is sent nothing else is, and Extra time stays as it was se
     answer({ scheduled: 1 });
     await sent;
     assert.equal(dialogEl(document), undefined);
+});
+
+// #582: the Undo of a rule's booking ran out, its cancel was still checking (or ran out while the rule was being asked
+// for): the cancel went out during the request, a no to that episode which the new rule then counted as booked.
+test('#582 a rule\'s cancel cannot go out while a new series rule is being added; without a rule it still does', async () => {
+    for (const fails of [false, true]) {
+        const { document, guide, calls, context } = browser();
+        context.API.recordings.nothingToCancel = () => false;
+        const p = programme({ ...SOON, stableId: 's1' });
+        const row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', channel_stable_id: 's1', title: p.title, program_start: Date.parse(p.start), rule_id: 3 };
+        guide.schedules = [row];
+        context.API.recordings.getScheduledWithRecent = async () => [row];
+        let held;
+        context.API.recordings.addRule = async () => {
+            calls.push(['addRule']);
+            held.onEnd('timeout'); // the Undo runs out while the rule is being asked for
+            await new Promise((r) => setTimeout(r, 5));
+            if (fails) throw Object.assign(new Error('No.'), { status: 400 });
+            return { scheduled: 1 };
+        };
+        await guide.showProgramDetails(p);
+        await button(document, 'modal-cancel-recording').onclick({});
+        held = context.toasts.at(-1)[1];
+        await guide.showProgramDetails(p);
+        await button(document, 'modal-record-series-new').onclick({});
+        await new Promise((r) => setTimeout(r, 10));
+        assert.deepEqual(calls.map(c => c[0]), fails ? ['addRule', 'cancel'] : ['addRule'], fails ? 'no rule: cancelled after all' : 'no cancel');
+    }
+});
+
+test('#576 Escape on the Extra time page goes back to the menu, keeping the minutes', async () => {
+    const { document, guide, calls } = browser();
+    await guide.showProgramDetails(programme(SOON));
+    await new Promise((r) => setImmediate(r));
+    press(document, { 'data-act': 'r-screen', 'data-to': 'extra' });
+    step(document, 'post', 1);
+    dialogEl(document).escape();
+    assert.equal(shown(document, 'modal-extra-value'), '1 min early, 6 min late');
+    await button(document, 'modal-record').onclick({});
+    assert.equal(calls[0][1].postBufferMin, 6);
+});
+
+test('#576 a programme that could not be saved keeps its window and the minutes chosen', async () => {
+    for (const id of ['modal-record', 'modal-record-series']) {
+        const { document, guide, context } = browser();
+        context.API.recordings.schedule = async () => { throw new Error('No.'); };
+        context.API.recordings.addRule = async () => { throw new Error('No.'); };
+        context.console.error = () => {};
+        await guide.showProgramDetails(programme(SOON));
+        await new Promise((r) => setImmediate(r));
+        press(document, { 'data-act': 'r-screen', 'data-to': 'extra' });
+        step(document, 'post', 1);
+        press(document, { 'data-act': 'r-screen', 'data-to': 'main' });
+        await button(document, id).onclick({});
+        assert.ok(dialogEl(document), `${id}: still open`);
+        assert.equal(shown(document, 'modal-extra-value'), '1 min early, 6 min late');
+    }
+});
+
+test('#564 Cancel says it is cancelling while the server is slow to answer', async () => {
+    const { document, guide, context } = browser();
+    const p = programme(SOON), row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start) };
+    guide.schedules = [row];
+    let answer;
+    context.API.recordings.getScheduledWithRecent = () => new Promise((r) => { answer = r; });
+    context.UI.undoable = () => {};
+    await guide.showProgramDetails(p);
+    const pressed = button(document, 'modal-cancel-recording').onclick({});
+    assert.match(button(document, 'modal-cancel-recording').innerHTML, /Cancelling…/);
+    answer([row]);
+    await pressed;
+});
+
+// #582: the answer to a new rule can be lost after the server saved it: a cancel sent then is a no to that episode.
+test('#582 a series rule with no clear refusal: the held cancel goes only if the rules say it is not there', async () => {
+    const run = async (failure, rules) => {
+        const { document, guide, calls, context } = browser();
+        context.API.recordings.nothingToCancel = () => false;
+        const p = programme({ ...SOON, stableId: 's1' });
+        const row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', channel_stable_id: 's1', title: p.title, program_start: Date.parse(p.start), rule_id: 3 };
+        guide.schedules = [row];
+        context.API.recordings.getScheduledWithRecent = async () => [row];
+        context.API.recordings.addRule = async () => { calls.push(['addRule']); throw failure; };
+        context.API.recordings.getRules = rules;
+        await guide.showProgramDetails(p);
+        await button(document, 'modal-cancel-recording').onclick({});
+        const notice = context.toasts.at(-1)[1];
+        await guide.showProgramDetails(p);
+        await button(document, 'modal-record-series-new').onclick({});
+        await new Promise((r) => setTimeout(r, 10));
+        const said = context.toasts.at(-1)[0];
+        notice.onEnd('timeout'); // whatever still waits for its Undo goes now
+        await new Promise((r) => setTimeout(r, 10));
+        return { sent: calls.map(c => c[0]), said, open: !!dialogEl(document) };
+    };
+    const rule = { id: 3, kind: 'series', match: 'evening news', sourceId: 1, channelId: 'pos_9', stableId: 's1', enabled: true };
+    const other = { ...rule, stableId: 's2' };
+    const lost = new TypeError('Failed to fetch'), broke = Object.assign(new Error('boom'), { status: 500 });
+    for (const failure of [lost, broke]) {
+        let got = await run(failure, async () => [rule]);
+        assert.deepEqual(got.sent, ['addRule'], 'the rule is there: nothing cancelled');
+        assert.equal(got.said, 'Series rule added: Evening News (new episodes only)');
+        assert.equal(got.open, false);
+        got = await run(failure, async () => [other, { ...rule, enabled: false }]);
+        assert.deepEqual(got.sent, ['addRule', 'cancel'], 'no such rule: cancelled after all');
+        got = await run(failure, async () => { throw new Error('offline'); });
+        assert.deepEqual(got.sent, ['addRule'], 'not known: nothing cancelled');
+        assert.equal(got.said, 'Could not check whether the series rule was added, so Evening News was not cancelled.');
+    }
+    const got = await run(Object.assign(new Error('At most 100 rules.'), { status: 400 }), async () => assert.fail('a refusal needs no read'));
+    assert.deepEqual(got.sent, ['addRule', 'cancel']);
+});
+
+test('#564 a channel without a stable id: the programme that starts under a minute from the booked one is not offered its Cancel', async () => {
+    const { document, guide } = browser();
+    const p = programme(SOON), at = Date.parse(p.start);
+    const next = programme({ title: 'Weather', start: new Date(at + 30000).toISOString(), stop: p.stop });
+    guide.schedules = [{ id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', program_start: at + 30000 }];
+    guide.rows = [{ id: 'pos_4', sourceId: 2, programmes: [] }, { id: 'pos_4', sourceId: 1, programmes: [{ startMs: at }, { startMs: at + 30000 }] }];
+    assert.equal(guide.scheduleFor('1', 'pos_4', at), null, 'the neighbour is not booked');
+    assert.equal(guide.scheduleFor('1', 'pos_4', at + 30000).id, 41);
+    await guide.showProgramDetails(p);
+    assert.equal(button(document, 'modal-cancel-recording'), null);
+    dialogEl(document).escape();
+    await guide.showProgramDetails(next);
+    assert.ok(button(document, 'modal-cancel-recording'));
+});
+
+// #582: a refused rule used to send the cancel at once, and a page closed while the rule was asked for never sent it.
+test('#582 a refused rule leaves the cancel its Undo; a page that goes meanwhile sends it', async () => {
+    for (const leaves of [false, true]) {
+        const { document, guide, calls, context } = browser();
+        context.API.recordings.nothingToCancel = () => false;
+        const p = programme({ ...SOON, stableId: 's1' });
+        const row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', channel_stable_id: 's1', title: p.title, program_start: Date.parse(p.start), rule_id: 3 };
+        guide.schedules = [row];
+        context.API.recordings.getScheduledWithRecent = async () => [row];
+        context.API.recordings.addRule = async () => {
+            calls.push(['addRule']);
+            if (leaves) context.UI.flushPending();
+            throw Object.assign(new Error('No.'), { status: 400 });
+        };
+        await guide.showProgramDetails(p);
+        await button(document, 'modal-cancel-recording').onclick({});
+        const notice = context.toasts.at(-1)[1];
+        await guide.showProgramDetails(p);
+        await button(document, 'modal-record-series-new').onclick({});
+        await new Promise((r) => setTimeout(r, 10));
+        assert.deepEqual(calls.map(c => c[0]), leaves ? ['addRule', 'cancel'] : ['addRule'], leaves ? 'sent as the page goes' : 'not yet: its Undo is still there');
+        if (leaves) continue;
+        assert.ok(context.UI.waitingCancel(guide.airingOf(p)), 'and can still be put back');
+        notice.onEnd('timeout');
+        await new Promise((r) => setTimeout(r, 10));
+        assert.deepEqual(calls.map(c => c[0]), ['addRule', 'cancel'], 'sent when its time is up');
+    }
 });

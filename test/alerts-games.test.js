@@ -521,10 +521,10 @@ test('a Sport page that takes too long is not waited for', async () => {
 });
 
 test('what is on screen: the account’s own players, not one that is paused, idle, or another’s', () => {
-    const one = { owner: `user:${mark.id}`, warm: false, standby: false, paused: false, idleMs: 1000 };
+    const one = { owner: `user:${mark.id}`, standby: false, paused: false, idleMs: 1000 };
     const on = more => alertGames.playing(String(mark.id), [{ ...one, ...more }]);
     assert.equal(on({}).length, 1);
-    for (const more of [{ paused: true }, { idleMs: 2 * MIN }, { warm: true }, { standby: true }, { owner: `user:${anna.id}` }, { owner: null }]) assert.equal(on(more).length, 0, JSON.stringify(more));
+    for (const more of [{ paused: true }, { idleMs: 2 * MIN }, { standby: true }, { owner: `user:${anna.id}` }, { owner: null }]) assert.equal(on(more).length, 0, JSON.stringify(more));
 });
 
 test('Remind me: two hundred games at most', async () => {
@@ -546,6 +546,27 @@ test('a reminder for a game that is over is forgotten; one for a game put off is
     assert.deepEqual(alertGames.reminders(mark.id), [id(200), id(202)]);
     for (let n = 1; n <= 197; n++) put.run(String(mark.id), `espn:x:${n}`, now);
     game(203, now + DAY); assert.equal(alertGames.remind(mark.id, id(203), true), 'full');
+});
+
+test('#565: a reminder is still there for a game ESPN puts off hours after it was due', () => {
+    const now = Date.now();
+    game(1, now + HOUR);
+    assert.equal(alertGames.remind(mark.id, id(1), true), 'ok');
+    game(1, now - 4 * HOUR); // the start as ESPN still had it
+    assert.deepEqual(alertGames.reminders(mark.id), [], 'begun, as far as anyone knows');
+    game(1, now + 2 * HOUR, { at: now });
+    assert.deepEqual(alertGames.reminders(mark.id), [id(1)]);
+});
+
+test('#561: quiet hours that begin while an alert is being written hold it', async () => {
+    await listen();
+    alertDevices.setPrefs(mark.id, { quietHours: { on: true, from: '22:00', to: '07:00' } });
+    game(1, t(23, 22, 5)); on(1);
+    let at = t(23, 21, 59);
+    alertGames.stubs.cardsFor = async () => { at = t(23, 22, 1); return [...cards].map(([cardId, c]) => ({ id: cardId, ...c })); };
+    await alerts.pass(() => at);
+    assert.equal(at, t(23, 22, 1), 'its words were being made as the hours began');
+    assert.deepEqual(asked, []);
 });
 
 // ---------------------------------------------------------------- the weekend

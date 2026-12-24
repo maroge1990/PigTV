@@ -66,12 +66,17 @@ const SportView = (() => {
     /** Swift's `capitalized`: "FINAL" -> "Final", "STATUS UNAVAILABLE" -> "Status Unavailable" (a row's or a line's words). */
     const capitalized = (s) => String(s).toLowerCase().replace(/(^|[\s-])(\p{L})/gu, (m, a, c) => a + c.toUpperCase());
 
-    /** A football shoot-out reveals a draw: with scores hidden its period is never named, whatever the server sent. */
+    /** The last period of regular time. Anything after it (extra time, overtime, a shoot-out, an extra inning) says it was level. */
+    const REGULAR_PERIODS = { football: 2, basketball: 4, americanFootball: 4, australianFootball: 4, baseball: 9 };
+    /** With scores hidden, a game past regular time: neither its period nor its clock ("105'") is named (#564, #573). */
+    function givesAway(g, hide) { return !!hide && !!g.progress && g.progress.period > (REGULAR_PERIODS[family(g)] || Infinity); }
+    /** The period to name; 0 when there is none, or it would give the score away, whatever the server sent. */
     function period(g, hide) {
         const n = g.progress && g.progress.period;
-        if (!(n > 0)) return 0;
-        return hide && family(g) === 'football' && n >= 5 ? 0 : n;
+        return n > 0 && !givesAway(g, hide) ? n : 0;
     }
+    /** The clock to show, or ''. */
+    function clockOf(g, hide) { const c = g.progress && g.progress.clock; return c && !givesAway(g, hide) ? String(c) : ''; }
 
     /** Neutral progress: "Second half · 67'", "Quarter 2 · 5:00", cricket's format, day and overs. */
     function progressLabel(g, hide) {
@@ -83,7 +88,7 @@ const SportView = (() => {
             else if (f === 'football') parts.push({ 1: 'First half', 2: 'Second half', 3: 'Extra time · first half', 4: 'Extra time · second half', 5: 'Penalties' }[n] || `Period ${n}`);
             else if (f === 'baseball') parts.push(`${p.half ? p.half[0].toUpperCase() + p.half.slice(1) : 'Inning'} ${n}`);
         }
-        if (p.clock) parts.push(String(p.clock));
+        if (clockOf(g, hide)) parts.push(clockOf(g, hide));
         if (f === 'cricket') {
             if (g.format) parts.push(String(g.format).toUpperCase());
             if (p.day) parts.push(String(p.day));
@@ -157,7 +162,7 @@ const SportView = (() => {
             else if (f === 'baseball') { const h = (g.progress && g.progress.half) || 'Inn'; parts.push(`${h[0].toUpperCase()}${h.slice(1)} ${n}`); }
         }
         if (f === 'cricket') return situation(g, front, hide) || statusWord(g);
-        if (g.progress && g.progress.clock) parts.push(String(g.progress.clock));
+        if (clockOf(g, hide)) parts.push(clockOf(g, hide));
         return parts.length ? parts.join(' ') : statusWord(g);
     }
 
@@ -237,7 +242,6 @@ const SportView = (() => {
         return `<span class="lbadge ${tone(league)}" aria-hidden="true">${e(text)}</span>`;
     }
     const star = (word = 'Your team') => `<span class="star" aria-hidden="true">★</span><span class="visually-hidden">${e(word)}, </span>`;
-    const dot = () => '<span class="dot" aria-hidden="true"></span>';
 
     /** Rule 17: a clock in lower case, "7:15 pm" (UI.clock gives the locale's "7:15 PM"). */
     function lowClock(ms) { return String(UI.clock(ms)).replace(/[  ]/g, ' ').replace(/\b([AaPp])\.?\s?[Mm]\.?/g, (_, x) => `${x.toLowerCase()}m`); }
@@ -245,7 +249,7 @@ const SportView = (() => {
     return {
         e, hidden, family, terminal, isOnAir, showsLive, isNextRound, twoSided, logo, statusWord, capitalized, scores, splitScore,
         sameDay, weekday, cardClock, event, action, followedSides, followedSide, label, sportOf, game, badge, leagueBadge, star,
-        lowClock, fastRefresh
+        lowClock, fastRefresh, givesAway
     };
 })();
 

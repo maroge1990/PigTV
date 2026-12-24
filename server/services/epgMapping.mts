@@ -109,6 +109,15 @@ function playlistTvgId(row: Pick<TvgRow, 'tvg_id' | 'data'>): string | null {
     try { const d = JSON.parse(row.data || '{}'); return d.tvgId || d.epg_channel_id || null; } catch (e) { return null; }
 }
 
+/** Every guide id chosen or inherited for a channel. */
+const chosenGuideIds = (): string[] => getDb().prepare<[], { tvg_id: string }>('SELECT tvg_id FROM epg_mappings UNION SELECT tvg_id FROM epg_inherited').all().map(r => r.tvg_id);
+
+/** Every guide id a channel has: its own, or one chosen or inherited for it. */
+function guideIdsInUse(): Set<string> {
+    const own = getDb().prepare<[], Pick<TvgRow, 'tvg_id' | 'data'>>(`SELECT tvg_id, CASE WHEN COALESCE(tvg_id, '') = '' THEN data END AS data FROM playlist_items WHERE type = 'live'`).all().map(playlistTvgId);
+    return new Set([...own, ...chosenGuideIds()].filter((id): id is string => !!id));
+}
+
 // ---- name similarity --------------------------------------------------------
 
 const TAGS = /\b(?:hd|fhd|uhd|sd|4k|8k|hevc|h265|h264|1080[pi]?|720p|576[pi]?|50fps|60fps|raw|backup|vip)\b/g;
@@ -466,6 +475,7 @@ function mirror(now = Date.now()): void {
 function reset() { cache = null; }
 
 export {
+    chosenGuideIds, guideIdsInUse,
     effectiveTvgId, rowTvgId, overrideFor, unmatched, searchEpgChannels, listMappings, setMapping, mirror,
     normaliseName, similarity, reset, MAX_TVG_ID,
     // R10

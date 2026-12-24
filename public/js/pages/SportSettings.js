@@ -651,8 +651,9 @@ class SportFollowSettings {
      * A team's pop-up opened from Search (C-Y's `{ id, name, league }`), followed or not; followed from there, its id goes
      * with it and its league is followed too, as from Add favourite.
      */
-    async openTeam({ id, name, league }) {
+    async openTeam({ id, name, league }, still = () => true) {
         await this.load(); // what is followed now
+        if (!still()) return; // left, or something else pressed, while it loaded
         const sport = this.sportOf(league);
         if (this.loadFailed || !sport) { UI.toast(this.loadFailed ? 'What you follow could not be loaded.' : `${name} can’t be followed.`, { kind: 'error' }); return; }
         const M = SportFollowModel, entry = this.state.sports.find(s => s.sport === sport), kept = entry?.teams.find(t => M.same(t, name));

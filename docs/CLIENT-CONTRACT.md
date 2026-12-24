@@ -73,7 +73,7 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 | `scheduleHistory` | 0156 | `recordings/scheduled?include=recent` adds missed/failed of the last 7 days | Asks `include=recent` |
 | `providerReminders` | 0168 | `GET /api/providers/reminders` (C-K) | Daily reminder popup |
 | `providers` | 0174 | Resolve carries `provider` (C-J) | Shown in Stream info |
-| `warming` | R12 (0198) | `POST /api/playback/warm`; `warmingEnabled` beside `features` says whether it is on: always false since D-92 | Warms the likely next channel when both are true |
+| `warming` | R12 (0198) | `POST /api/playback/warm` exists. Nothing is started ahead since D-96: it always answers 204, and `warmingEnabled` beside `features` is always false | Asks only when both are true, so never |
 | `recordingPositions` | 0207 | `GET/PUT /api/recordings/:id/position`; recording rows carry `position_sec`, `watched` | Per-login resume |
 | `recordingWatchedFlag` | 1046 | `PUT /api/recordings/:id/position` with `{ watched: bool }` alone (no `position_sec`) sets only this login's flag, keeping its stored position (0 when none), and answers the row, whichever boolean (shipped Apple 1.6.1 sends `{ watched: false }` alone and relies on it) | Watched / Unwatched (1.5.0); from Apple 1.6.2 Unwatched sends `{ position_sec: 0, watched: false }`, so Resume starts again from the beginning |
 | `recordingMoveStableId` | 1083 | `POST /api/recordings/scheduled/:id/move` takes an optional `stableId` (resolved to the channel's current position inside the move; 409 when it is no longer listed), refuses an airing already over (409), and a move onto where the schedule already is writes nothing (200, the row) | Apple 1.6.2: Record on another channel or quality moves the schedule only when listed; without it the Record pop-up says "Already set to record on X" as before |
@@ -189,7 +189,7 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   Status uses relay reason `reconnected`. From 0904 a planned renewal that cannot land (no playlist from its new leg, or its feed
   not settled by the deadline) no longer ends the play: the relay recovers as from a stall (the client sees the usual
   `EXT-X-DISCONTINUITY` join), renewal is blocked for the rest of that play, and the relay's reason reads
-  `renewal-failed`. Since 0924 the setting is on by default (D-81). Recordings, probes, warm/standby readers, sessions without a relay, the 0191
+  `renewal-failed`. Since 0924 the setting is on by default (D-81). Recordings, probes, standby readers, sessions without a relay, the 0191
   direct-read guard, ffmpeg flags and Apple 30 s live hold are unchanged. A promoted standby becomes a viewer. This has
   synthetic/local tests and the fake provider only; on by default from 0924 by Mark's choice (D-81).
 - **0307** prepares a container upgrade to a pinned FFmpeg/ffprobe **9.0.2** pair, matching Linux CI's release/feature
@@ -627,7 +627,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   on <channel>."), nothing changed.
 - C-M since 0439 (#207): a keyword `sport` rule records the best channel whose own airing (C-I channel `start`/`end`)
   is still to start, on that airing's times (as `team` rules since 0417), not the event's merged bounds.
-  Since the release after 4.17.2 (additive) a `sport`, `team` or `game` rule also records an airing already on air, before its game begins and until it ends: the
+  Since the release after 4.17.2 (additive) a `sport`, `team` or `game` rule also records an airing already on air, before its game begins and until it ends, but only where it would book nothing else (no airing still to come, no booking there before): the
   schedule's `program_start` is then in the past as it is made, and it starts at once, as one a viewer makes on a programme on air.
 - **Since 0444 (#49): "Change recording".** `PUT /api/recordings/scheduled/:id` `{preBufferMin?, postBufferMin?}` (any
   signed-in user or paired device, as `DELETE`; whole minutes, 0-60 and 0-180 as a rule's, else 400; a field left out
@@ -1953,7 +1953,7 @@ client that gets 404 keeps building Upcoming from `/front` as before.
   `abbreviation`, `logo`, `homeAway`), `venue` or null, `followed`, `followedSides`, `competitionLogo`,
   `channels: []`, `listed: false`; no `scores`, `situation`, `recording` or `will`. `timeValid: false` when ESPN gives
   only the day (time to be decided): show the date only; absent when the time is known. Clients show date and time,
-  nothing else, until listings exist. Only games in a league the account follows in that sport (the near window holds
+  and whether it is set to record (below), until listings exist. Only games in a league the account follows in that sport (the near window holds
   only those).
 - With `scope=all` the International groups keep C-R's rule past `horizon`: with a followed nation, its games and the
   tournaments only. These games come from what the server stores about once a day, so they never make `complete` false. A
@@ -1967,7 +1967,10 @@ client that gets 404 keeps building Upcoming from `/front` as before.
   `listed: false`. Once inside the horizon the near window's own cards (sessions, rounds) replace it; a race weekend
   whose first session is inside the horizon has only those, so a race just past it appears as the horizon reaches it.
 - A postponed or cancelled game leaves at the next daily read; until then it can show at its old time.
-- Recording from a `schedule` or `calendar` card is not offered in 3.14.0: the client waits for listings (`listed`).
+- Recording a `schedule` card: `POST /api/recordings/rules` `{kind:"game", gameId}` with the card's `id` (accepted since
+  1.4.3). The rule waits and books at the real start once the game is near, never at the stand-in time of a
+  `timeValid: false` card. The card carries no `recording` or `recordWhenListed`, so the client marks it from the rules
+  and schedules. A `calendar` card's id is refused: the client waits for listings (`listed`) and says so (#540).
 
 ### C-AD. App alerts. Flag: `alerts`
 

@@ -147,7 +147,7 @@ test('#309: a key-frame backlog over half the slow-reader limit but within it ge
     // over half and within the limit whenever the reader comes.
     await openAndWait('/bigkey', { minFrame: GOP + 20 });
     {
-        T.slowBytes = 100 * 1024;
+        Object.assign(T, { slowBytes: 100 * 1024, slowMs: 0 }); // no time to catch up (#585): the limit itself is what is tested
         const sub = await ingest.subscribe({ pool: 'j', url: `${base}/bigkey`, purpose: 'viewer' });
         assert.equal(sub.endReason, null);
         const backlog = sub.readableLength;

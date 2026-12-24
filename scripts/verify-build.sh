@@ -1146,7 +1146,7 @@ if not m:
 print(f"  ✓ version.js has a well-formed build ({m.group(1)}); the next build is one more")
 PY
 
-echo "=== R12: channel warming (off by default) ==="
+echo "=== relay rig ==="
 check scripts/relay-rig.js "relay-rig.js standby stall" "and a real-ffmpeg rig"
 
 echo "=== 0191: reconnect timestamp loop, blank pictures, raw captures ==="

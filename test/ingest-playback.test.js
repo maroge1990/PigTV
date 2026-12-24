@@ -20,6 +20,12 @@ const sandbox = serverSandbox('ingest-play');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
+// #587: the server takes `spawn` as it loads: a test may put another in its place.
+const childProcess = require('node:child_process');
+const realSpawn = childProcess.spawn;
+let spawnNow = realSpawn;
+childProcess.spawn = (...args) => spawnNow(...args);
+
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db.mts');
 const sqlite = load('db/sqlite.mts');
@@ -182,6 +188,40 @@ test('a cold play: the probe and the session both read the ingest - one provider
     assert.ok(!ff.args.includes('-user_agent') && !ff.args.includes('-reconnect'), 'the ingest faces the provider');
     assert.ok(ff.args.includes('-dts_delta_threshold') && ff.args.includes('-probesize'), 'the classification flags are kept');
     assert.equal(connections['/1.ts'], 1, 'one connection for the probe and the session');
+});
+
+test('#587: an ffmpeg or ffprobe that cannot be launched fails that one play and leaves nothing behind; the server and the play beside it go on', async () => {
+    db.settings._fixedForTests({ sharedIngestEnabled: true }); await db.settings.update({ relayEnabled: false });
+    assert.equal((await play('pos_1', 'tv')).status, 200);
+    const uncaught = [];
+    const onUncaught = (err) => { uncaught.push(err.message); };
+    process.on('uncaughtException', onUncaught);
+    try {
+        for (const tool of [FFMPEG, FFPROBE]) for (const [what, fail] of [
+            ['no such file', (...rest) => realSpawn(path.join(sandbox, 'no-such-tool'), ...rest)],
+            // Node's own answer to EMFILE: a process with no pipes, whose 'error' comes in the next tick.
+            ['no file handles', () => {
+                const proc = new (require('node:events').EventEmitter)();
+                process.nextTick(() => proc.emit('error', new Error('spawn EMFILE')));
+                return proc;
+            }],
+            ['no memory', () => { throw new Error('spawn ENOMEM'); }]
+        ]) {
+            const which = `${path.basename(tool)}, ${what}`;
+            spawnNow = (cmd, ...rest) => (cmd === tool ? fail(...rest) : realSpawn(cmd, ...rest));
+            probeCache.clear();
+            const failed = await play('pos_1', 'ipad');
+            await sleep(50);
+            assert.deepEqual(uncaught, [], which);
+            assert.ok(failed.status >= 500, `${which}: ${failed.status}`);
+            if (tool === FFMPEG) assert.match(failed.body.error, /^This channel is not available right now/, which);
+            assert.equal(sessionsNow().length, 1, `${which}: only the TV's session is left`);
+            assert.deepEqual(ingest.list()[0].subscribers.map(x => x.purpose), ['viewer'], `${which}: and only the TV reads the feed`);
+            assert.deepEqual(fs.readdirSync(transcodeSession.CACHE_DIR), [sessionsNow()[0].id], `${which}: its folder is gone`);
+        }
+    } finally { spawnNow = realSpawn; process.off('uncaughtException', onUncaught); }
+    assert.equal((await play('pos_1', 'ipad')).status, 200, 'and the next try plays');
+    assert.equal(connections['/1.ts'], 1, 'the TV\'s connection was never dropped');
 });
 
 test('two devices on one channel at a limit of 1: one connection, nobody asked; a different channel is a 409', async () => {
@@ -421,14 +461,14 @@ test('FR-22: a reconnect while the replacement is starting is absorbed before pu
     } finally { replaceExport(strategy, 'resolve', resolve); }
 });
 
-test('FR-22: bare, warm and standby sessions carry on when a managed viewer renews', async () => {
+test('FR-22: bare and standby sessions carry on when a managed viewer renews', async () => {
     db.settings._fixedForTests({ ingestReconnectRenewal: true }); await db.settings.update({ relayEnabled: true });
     relay.tuning.reconnectSettleMs = 100;
     Object.assign(ingest.tuning, { backoffMs: [40] });
     const r = await play('pos_1', 'tv');
     const followed = relay.get(r.body.sessionId);
     const others = [];
-    for (const mode of [{}, { warm: true }, { standby: true }]) {
+    for (const mode of [{}, { standby: true }]) {
         const s = await transcodeSession.createSession(`${base}/1.ts`, { ffmpegPath: FFMPEG, live: true, ...mode,
             ingestSource: { pool: coordinator.poolOf(A.id), url: `${base}/1.ts`, providerId: A.id } });
         await s.start();

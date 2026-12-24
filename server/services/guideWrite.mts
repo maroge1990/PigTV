@@ -6,6 +6,7 @@ import type * as epgParser from './epgParser.mts';
 import * as feedCheck from './feedCheck.mts';
 import * as programmeSearch from './programmeSearch.mts';
 import * as epgMapping from './epgMapping.mts';
+import { normaliseName } from './epgLogoFallback.mts';
 import { SHRINK, heldError, debugSync, logMemory } from './syncChecks.mts';
 import { createRequire } from 'node:module';
 
@@ -98,39 +99,89 @@ export function primaryGuideIsIn(): boolean {
     return getDb().prepare<[], { id: number }>('SELECT source_id AS id FROM epg_state WHERE active_gen >= 0').all().some(r => guideIsTheMains(r.id));
 }
 
-/** 0182: remove a provider's guide (it became a backup, or its guide address was removed). */
-export async function dropGuide(sourceId: number) {
+/**
+ * The guides guideGoesLive() took off the screen, removed. The provider can have become the primary since (the main one was
+ * deleted) with a new guide of its own on screen or being read: that one stays. A sync of its own ends the removal, and
+ * removes the old rows itself before it writes (loadEpgFile). It is never waited for: a coming primary waits for this one.
+ */
+export async function dropRetired(ids: number[]) {
+    const state = getDb().prepare<[number], { active_gen: number }>('SELECT active_gen FROM epg_state WHERE source_id = ?');
+    const { default: sync } = lazyRequire('./syncService.mts');
+    for (const id of ids) await dropGuide(id, () => state.get(id)?.active_gen === -1 && !sync.isSyncing(id));
+}
+
+/** 0182: remove a provider's guide (it became a backup, or its guide address was removed). `wanted` is asked before every step: once it is not, what is left stays. */
+export async function dropGuide(sourceId: number, wanted: () => boolean = () => true) {
+    if (!wanted()) return;
     const db: Db = getDb();
     const had = db.prepare('SELECT 1 FROM epg_programs WHERE source_id = ? LIMIT 1').get(sourceId);
     db.prepare(`DELETE FROM sync_status WHERE source_id = ? AND type = 'epg'`).run(sourceId);
     feedCheck.forget(sourceId, 'guide');
     if (!had) { db.prepare('DELETE FROM epg_state WHERE source_id = ?').run(sourceId); return; }
     withGuideMatches(() => db.prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, -1)').run(sourceId)); // off the lists at once
-    const removed = await purgeEpgRows(sourceId, '<>', -1);
+    const removed = await purgeEpgRows(sourceId, '<>', -1, wanted);
+    if (!wanted()) return;
     db.prepare('DELETE FROM epg_state WHERE source_id = ?').run(sourceId);
     epgMapping.reset();
     console.log(`[Sync] Removed ${removed} guide programmes of source ${sourceId}`);
     try { lazyRequire('./sportsEvents.mts').scheduleRebuild(); } catch (e) { /* best-effort */ }
 }
 
+/** #595: the most programmes one slice deletes. At 20,000 a slice held the event loop for about 0.8 s on production's disk; far fewer take longer in all. */
+const PURGE_SLICE = 3000;
+
 /**
  * Delete a source's programmes whose generation is (op '=') or is not
  * (op '<>') the given one, in slices that yield between them.
+ * #595: "not" is done as below, then above: both are ranges of idx_epg_source_gen, where `gen <> ?` read past every
+ * programme of the live generation once a slice. Ends early once `wanted` (asked before each slice) says no.
  */
-export async function purgeEpgRows(sourceId: number, op: string, gen: number) {
+export async function purgeEpgRows(sourceId: number, op: string, gen: number, wanted: () => boolean = () => true) {
     const db: Db = getDb();
-    const stmt = db.prepare(`
-        DELETE FROM epg_programs WHERE id IN (
-            SELECT id FROM epg_programs WHERE source_id = ? AND gen ${op === '=' ? '=' : '<>'} ? LIMIT 20000
-        )
-    `);
     let total = 0;
-    for (;;) {
-        const { changes } = stmt.run(sourceId, gen);
-        if (!changes) return total;
-        total += changes;
-        await new Promise(resolve => setImmediate(resolve));
+    for (const side of op === '=' ? ['='] : ['<', '>']) {
+        const stmt = db.prepare(`
+            DELETE FROM epg_programs WHERE id IN (
+                SELECT id FROM epg_programs WHERE source_id = ? AND gen ${side} ? LIMIT ${PURGE_SLICE}
+            )
+        `);
+        while (wanted()) {
+            const { changes } = stmt.run(sourceId, gen);
+            if (!changes) break;
+            total += changes;
+            await new Promise(resolve => setImmediate(resolve));
+        }
     }
+    return total;
+}
+
+/**
+ * #597: the guide channels an earlier guide of this source listed and the one just written (`listed`) does not. One stays
+ * while anything can use it: it has programmes, or a channel has its guide id, own or chosen, or its name (its logo stands in
+ * for a missing one, epgLogoFallback.mts). Looked for before the guide this one replaces is deleted, so one that had programmes
+ * in that guide stays too: a guide that leaves a few out once takes none away. Deleted (dropGuideChannels) once the new ones are saved.
+ */
+export function oldGuideChannels(sourceId: number, listed: Set<string>): { id: string; item_id: string }[] {
+    const db: Db = getDb();
+    const old = db.prepare<[number], { id: string; item_id: string; name: string | null }>(`SELECT id, item_id, name FROM playlist_items WHERE source_id = ? AND type = 'epg_channel'`)
+        .all(sourceId).filter(r => !listed.has(r.item_id));
+    if (!old.length) return [];
+    const ids = epgMapping.guideIdsInUse();
+    const names = new Set(db.prepare<[], { name: string | null }>(`SELECT name FROM playlist_items WHERE type = 'live'`).all().map(r => normaliseName(r.name)));
+    const airs = db.prepare('SELECT 1 FROM epg_programs WHERE channel_id = ? LIMIT 1');
+    return old.filter(r => !ids.has(r.item_id) && !names.has(normaliseName(r.name)) && !airs.get(r.item_id));
+}
+
+export async function dropGuideChannels(unused: { id: string; item_id: string }[]): Promise<void> {
+    const db: Db = getDb(), drop = db.prepare("DELETE FROM playlist_items WHERE id = ? AND type = 'epg_channel'");
+    for (let i = 0; i < unused.length; i += 1000) {
+        await new Promise(resolve => setImmediate(resolve));
+        db.transaction(() => {
+            const chosen = new Set(epgMapping.chosenGuideIds()); // read again: one may have been chosen in the pause
+            for (const r of unused.slice(i, i + 1000)) if (!chosen.has(r.item_id)) drop.run(r.id);
+        })();
+    }
+    if (unused.length) console.log(`[Sync] Removed ${unused.length} guide channels no longer in the guide`);
 }
 
 /** The guide `feed` (downloaded by feedCheck) written as the next generation, then swapped in. */
@@ -257,11 +308,13 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
         throw err;
     }
 
+    const unused = !allChannels.length ? [] : oldGuideChannels(sourceId, new Set(allChannels.map(ch => String(ch.id))));
+
     // The previous generation is now unreachable. Delete it in slices so a
     // large guide does not hold the event loop (and every stream) hostage.
     const purged = await purgeEpgRows(sourceId, '<>', newGen);
     if (purged > 0) console.log(`[Sync] Removed ${purged} superseded programmes`);
-    for (const id of retired) await dropGuide(id);
+    await dropRetired(retired);
 
     // Save EPG Channels
     if (allChannels.length > 0) {
@@ -275,6 +328,7 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
                 name = excluded.name,
                 stream_icon = excluded.stream_icon,
                 data = excluded.data
+            WHERE playlist_items.type = 'epg_channel' -- never a live channel whose number the guide uses as an id
         `);
 
         const insertChannels = db.transaction((chanList: any[]) => {
@@ -285,7 +339,7 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
                     sourceId,
                     ch.id,
                     'epg_channel',
-                    ch.name,
+                    ch.name || ch.id, // the column needs one
                     ch.icon || null,
                     null,
                     null,
@@ -296,6 +350,7 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
 
         insertChannels(allChannels);
         console.log(`[Sync] Saved ${allChannels.length} EPG channels`);
+        await dropGuideChannels(unused);
     }
 
     console.log(`[Sync] Saved ${totalProgrammes} programmes`);

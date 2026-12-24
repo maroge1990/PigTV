@@ -17,7 +17,6 @@ import * as providerRouting from './providerRouting.mts';
 import * as coordinator from './streamCoordinator.mts';
 import * as recordingEngine from './recordingEngine.mts';
 import * as ingest from './ingest.mts';
-import * as warming from './channelWarming.mts';
 import * as transcodeSession from './transcodeSession.mts';
 import * as interruptions from './playbackInterruptions.mts';
 import * as streamRelay from './streamRelay.mts';
@@ -38,7 +37,7 @@ type LiveEvent = NonNullable<ReturnType<typeof sportsEvents.liveEventFor>>;
 type ListedChannel = LiveEvent['channels'][number];
 /** The answer to a resolve; the route adds who served it and, for #348, what was played instead. */
 type Decided = playbackStrategy.Decision & {
-    warm?: boolean; provider?: { id: number; name: string; role: string; via: string; failover: boolean }; fallback?: object;
+    provider?: { id: number; name: string; role: string; via: string; failover: boolean }; fallback?: object;
 };
 /** The requested channel as it was planned. */
 interface Identity { sourceId: number; key: string | null; stableId: string | null; name: string | null }
@@ -202,25 +201,6 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
         let failedOver = false;
         let lastError: PlaybackError | null = null;
         let placeTaken = false;
-        // R12: this owner warmed this very channel earlier and the session is still running (and
-        // is not needed by anybody else): it becomes the viewer's session, with no new start.
-        // Otherwise a warm session for something else ends first.
-        const warmKey = routing && live ? warming.keyFor({ sourceId, channelId, capabilities, upscale, audioEncode }) : null;
-        if (warmKey) {
-            const entry = await warming.forResolve(owner, warmKey, settings);
-            if (entry && warming.claim(owner!)) {
-                const verdict = await coordinator.admitViewer({ force: false, settings, owner, providerId: entry.candidate.providerId, adopt: entry.sessionId });
-                const adopted = verdict.allowed ? warming.adopt(owner!) : null;
-                if (adopted) {
-                    const { candidate: warmCandidate, ...warmDecision } = adopted;
-                    decision = warmDecision;
-                    chosen = warmCandidate;
-                } else {
-                    warming.unclaim(owner!);
-                }
-            }
-        }
-
         // D-7: the walk itself (admit without disturbing, admit, start on the lease, give back an
         // unbound lease on every way out) is services/playbackStart.mts; what is the route's own is here.
         // -> { decision, chosen, failedOver, lastError, placeholderOnly } (placeholderOnly: every start that failed was the
@@ -472,9 +452,6 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
             return null;
         }
 
-        // R12: what this owner is watching now, so a warm request for it is ignored (not when another channel plays).
-        if (warmKey && decision.sessionId && !fallback) warming.noteWatching(owner, warmKey, decision.sessionId);
-
         // #348: the requested channel's start failed as the placeholder; the game's next channel is what was watched.
         if (fallback) {
             channelHealth.recordResolve({ sourceId, channelId, identity: requestedIdentity, ok: false, reason: clientSafe(lastError!.message),
@@ -494,7 +471,7 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
         channelHealth.recordResolve({ sourceId: playedRef ? playedRef.sourceId : sourceId, channelId: playedRef ? playedRef.channelId : channelId,
             identity: playedIdentity, ok: true, owner, providerId: chosen!.providerId });
 
-        console.log(`[Playback] ${decision.strategy} — ${decision.reason}${decision.warm ? ' (warm: adopted a session started ahead)' : ''}`);
+        console.log(`[Playback] ${decision.strategy} — ${decision.reason}`);
         playbackEvents.noteResolve(owner, { channel: playedLabel || eventChannel, strategy: decision.strategy, videoMode: decision.videoMode || null,
             provider: (fallback ? fallback.walk.showProvider : showProvider) ? chosen!.providerName : null });
         // Codex r8 fix: asked for by identity: the bare id the server played (the client's may be from before a reorder)

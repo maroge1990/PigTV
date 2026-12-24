@@ -707,7 +707,8 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
             const aired = new Set(candidates.map(gameIdOfAiring)), soon = pass.soon?.get(rule.id)?.filter(id => !aired.has(id));
             if (soon?.length) lacking.set(rule.id, soon);
             // An airing of a provider disabled since the lists were read neither pairs with a booking nor moves it.
-            candidates = candidates.filter(c => !notListed(c.sourceId));
+            // One already on air comes last: it never stands before one still to come in a clash.
+            candidates = candidates.filter(c => !notListed(c.sourceId)).sort((a, b) => Number(a.start <= now) - Number(b.start <= now));
             // Episodes first (their identity), then everything else by instance (pairInstances).
             const episodes: Episodes = rule.kind === 'series' ? resolveEpisodes(rule.id, candidates, now) : { resolved: new Map(), taken: new Set(), ownerOf: new Map(), namedBy: new Map() };
             // 1.16.0 (Codex 1096 fix check, high): a rule switched off or removed while this pass awaited its reads makes

@@ -7,6 +7,17 @@ const path = require('node:path');
 const { createFakeSegmentFfmpeg, stubNativeTools, drainSegmentQueue, until: untilWith } = require('./helpers/fakeSegmentFfmpeg');
 const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
+// #587: with `noHandles` set, every program gets Node's answer to EMFILE: a process with no pipes, its 'error' in the next tick.
+const childProcess = require('node:child_process');
+const realSpawn = childProcess.spawn;
+let noHandles = false;
+childProcess.spawn = (...args) => {
+    if (!noHandles) return realSpawn(...args);
+    const proc = new (require('node:events').EventEmitter)();
+    process.nextTick(() => proc.emit('error', new Error('spawn EMFILE')));
+    return proc;
+};
+
 // 0177 (multi-provider P7): recordings choose a provider with a free connection, move to the next provider when ffmpeg
 // cannot start on one, and continue when their provider dies (or stalls) mid-recording. #271 (D-48): every recording is
 // segmented, so a move is a new epoch of the same recording (one row, one work folder), never a part 2. The real engine,
@@ -144,6 +155,41 @@ const noUrl = (text, label) => {
 };
 
 // ------------------------------------------------------------------ choosing --
+
+test('#587: with no file handles left a capture does not start, the server goes on, and the recording starts once there are some', async () => {
+    const uncaught = [], onUncaught = (err) => { uncaught.push(err.message); };
+    process.on('uncaughtException', onUncaught);
+    try {
+        const s = due();
+        noHandles = true;
+        await engine.tick();
+        await sleep(50);
+        assert.deepEqual(uncaught, [], 'at its start');
+        assert.equal(activeFor(s.id), false, 'nothing is held as if it recorded');
+        await engine.tick();
+        await sleep(50);
+        assert.deepEqual(uncaught, [], 'as it goes on');
+        assert.equal(coordinator._leases.size, 0, 'no connection is kept for it');
+        noHandles = false;
+        await until(() => activeFor(s.id) && fs.existsSync(rowsOf(s.id)[0]?.work_dir ?? ''), 'it records');
+        assert.equal(rowsOf(s.id).length, 1, 'the same recording');
+        const [rec] = rowsOf(s.id);
+        await until(() => segments.archiveSegmentCount(rec.work_dir) > 0, 'its first segment');
+        noHandles = true;
+        await segments.ensureView(rec); // its watch copy
+        await sleep(50);
+        assert.deepEqual(uncaught, [], 'the watch copy');
+        const [follower] = segments._followers.values();
+        for (let i = 0; i < 4; i++) { follower.retryAt = 0; await segments.ensureView(rec); }
+        assert.ok(follower.retryAt > Date.now() + 5000, 'tried again after a while');
+        noHandles = false;
+        await segments.ensureView(rec);
+        assert.equal(follower.proc, null, 'not before');
+        follower.retryAt = 0;
+        await segments.ensureView(rec);
+        assert.ok(follower.proc, 'and it can be watched, however often that was');
+    } finally { noHandles = false; process.off('uncaughtException', onUncaught); }
+});
 
 test('primary busy with a viewer, backup free: records on the backup, nobody is asked', async () => {
     await viewerOn(A.id);
@@ -1191,6 +1237,11 @@ test('#558: only a full or read-only disk is no provider\'s fault; another write
     }
     for (const line of ['av_interleaved_write_frame(): No space left on device', 'Disk quota exceeded', 'Read-only file system']) assert.equal(held(entry(line, 'Connection reset by peer')), null, line);
     assert.equal(held({ ...entry('Connection reset by peer'), moveTo: {} }), null, 'nor is a move');
+    for (const stalled of [false, true]) {
+        const slow = { ...entry('Error writing trailer: Input/output error'), stalled, feedLost: { reason: 'slow-consumer', providerReason: false } };
+        assert.equal(localFault(slow), true, '#586: nor a capture too slow for its feed');
+        assert.equal(held(slow), null);
+    }
 });
 
 test('#558: a viewer who wants the copy\'s connection gets it during the trial, and the copy is tried again after them; a stop or delete ends the trial', async () => {

@@ -12,8 +12,6 @@
  */
 
 import { isStreamUrl, NOT_A_STREAM_URL } from './streamUrl.mts';
-import childProcess from 'node:child_process';
-const { spawn } = childProcess;
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { stripUrls } from '../redact.mts';
@@ -22,6 +20,7 @@ import crypto from 'node:crypto';
 import EventEmitter from 'node:events';
 import { createStallWatchdog, STALL_TIMEOUT_MS, STARTUP_GRACE_MS } from './stallWatchdog.mts';
 import { ffmpegArgs, paceArgs, readrateBurstSec, SEGMENT_DURATION, DTS_DELTA_THRESHOLD_SEC, HLS_LIST_SIZE, HLS_DELETE_THRESHOLD, ANALYZE_US } from './ffmpegArgs.mts';
+import { spawn } from './childSpawn.mts';
 import { classifyInputFailure, localDiskFull, providerFailureIn } from './ffmpegFailure.mts';
 import { buildMasterPlaylist } from './masterPlaylist.mts';
 import type { ChildProcess } from 'node:child_process';
@@ -39,7 +38,7 @@ export interface SessionOptions {
     videoCodec?: string | undefined; audioCodec?: string | undefined; audioChannels?: number | undefined; audioProfile?: string | null | undefined;
     isHeAac?: boolean | undefined; aacLabelBlocked?: boolean; heaacCopy?: boolean; analysisWindow?: string;
     // Whose it is, and which connection it holds.
-    owner?: string | null | undefined; providerId?: number | null | undefined; channelName?: any; standby?: boolean; warm?: boolean;
+    owner?: string | null | undefined; providerId?: number | null | undefined; channelName?: any; standby?: boolean;
     relay?: string; relayTimeline?: boolean; ingestSource?: IngestSource | null; startDeadlineAt?: number | null; refusedRetryDelaysMs?: number[];
     // The clocks (tests set them).
     stallMs?: number; startupMs?: number; watchdogIntervalMs?: number; pictureCheckMs?: number;
@@ -169,7 +168,9 @@ class TranscodeSession extends EventEmitter {
     declare feed: Subscription | null;
     declare ingestKey: string | null;
     declare feedLost: EndReason | null;
-    /** Never set either: the Status page asks for it, and falls back to warm, standby or viewer. */
+    /** #38: it was lost because the transcode folder was full. */
+    declare diskFull?: boolean;
+    /** Never set either: the Status page asks for it, and falls back to standby or viewer. */
     declare purpose?: string;
     declare plannedRestart?: ReconnectInfo;
     declare stopRequested?: boolean;
@@ -277,7 +278,7 @@ class TranscodeSession extends EventEmitter {
             let settled!: () => void;
             this._pendingSubscribe = new Promise<void>((resolve) => { settled = resolve; });
             try {
-                feed = await ingest.subscribe({ ...src, purpose: this.options.standby ? 'standby' : this.options.warm ? 'warm' : 'viewer', owner: this.options.owner || null,
+                feed = await ingest.subscribe({ ...src, purpose: this.options.standby ? 'standby' : 'viewer', owner: this.options.owner || null,
                     height: this.options.height || null, signal: abort.signal,
                     // Codex (#348): a resolve's start (a cached analysis or a profile: no probe went first) waits on the
                     // ingest no longer than the resolve's deadline; a later restart is not bound by it.
@@ -337,6 +338,10 @@ class TranscodeSession extends EventEmitter {
                 cwd: this.dir,
                 windowsHide: true
             });
+
+            // #587: never emitted on as the session's own 'error': nothing listens, and an EventEmitter then throws, which
+            // ended the server.
+            this.process.on('error', (err) => this.launchFailed(err));
 
             this.status = 'running';
             this.timings.spawned = Date.now();
@@ -408,29 +413,35 @@ class TranscodeSession extends EventEmitter {
                 this.handleExit(code, signal);
             });
 
-            // Handle spawn errors
-            this.process.on('error', (err) => {
-                console.error(`[TranscodeSession ${this.id}] FFmpeg error: ${stripUrls(err.message, this.url)}`);
-                this.stopWatchdog();
-                this.status = 'error';
-                this.error = err.message;
-                this.emit('error', err);
-            });
-
         } catch (err: any) {
-            this.status = 'error';
-            this.error = err.message;
-            throw err;
+            this.launchFailed(err);
         }
     }
 
+    /**
+     * #587: ffmpeg could not be launched (or not be signalled). However that was reported, the feed is let go at once and
+     * the start's wait for the first segment sees the status, fails this one play and removes the session.
+     */
+    launchFailed(err: Error): void {
+        console.error(`[TranscodeSession ${this.id}] FFmpeg error: ${stripUrls(err.message, this.url)}`);
+        this.stopWatchdog();
+        this.leaveFeed();
+        this.status = 'error';
+        this.error = err.message;
+    }
+
+    leaveFeed(): void {
+        this.feed?.leave();
+        this.feed = null;
+    }
+
     /** FR-22: only relay viewer legs opt in. Stop before any new-connection bytes arrive.
-     * This is a planned boundary, never `lost`; recordings, warm/standby and bare sessions carry on.
+     * This is a planned boundary, never `lost`; recordings, standby and bare sessions carry on.
      * A replacement can reconnect while resolve is waiting for its first segment: latch the reason
      * then too, so the relay can discard that attempt and wait for the same ingest to settle again.
      */
     handleIngestReconnect(info: ReconnectInfo): void {
-        if (!this.options.relayTimeline || this.options.standby || this.options.warm || this.plannedRestart || this.stopRequested) return;
+        if (!this.options.relayTimeline || this.options.standby || this.plannedRestart || this.stopRequested) return;
         this.plannedRestart = info;
         this.feed!.unpipe(this.process!.stdin!);
         if (!this.timings.playlistReady) {
@@ -450,7 +461,7 @@ class TranscodeSession extends EventEmitter {
      */
     handleExit(code: number | null, signal: NodeJS.Signals | null): void {
         this.stopWatchdog();
-        if (this.feed) { this.feed.leave(); this.feed = null; } // Wave 5
+        this.leaveFeed(); // Wave 5
         // stop() marks the session 'stopped' before it signals ffmpeg, so
         // this tells "we ended it" apart from "it ended".
         const requested = this.status === 'stopped' || !!this.plannedRestart;
@@ -598,14 +609,20 @@ class TranscodeSession extends EventEmitter {
         if (this._lostNoted) return;
         this._lostNoted = true;
         // #38: a full local disk also stops the segments (a stall to the watchdog): never the provider's fault.
-        const diskFull = localDiskFull(this.stderrTail);
-        if (diskFull) console.warn(`[TranscodeSession ${this.id}] Ended: the transcode folder is full (no space left on device)`);
-        const providerReason = !diskFull && (how === 'stall' || how === 'timestamps' || !!providerFailureIn(this.stderrTail) || this.feedLost?.providerReason === true);
+        const own = this.ownFault();
+        if (this.diskFull) console.warn(`[TranscodeSession ${this.id}] Ended: the transcode folder is full (no space left on device)`);
+        const providerReason = !own && (how === 'stall' || how === 'timestamps' || !!providerFailureIn(this.stderrTail) || this.feedLost?.providerReason === true);
         try {
             this.emit('lost', { how, providerReason });
         } catch (err: any) {
             console.warn(`[TranscodeSession ${this.id}] A lost-session listener failed:`, err.message);
         }
+    }
+
+    /** #586: did it stop for a reason of this server's own: a full disk, or an ffmpeg too slow to read its feed? */
+    ownFault(): boolean {
+        this.diskFull ||= localDiskFull(this.stderrTail);
+        return this.diskFull || this.feedLost?.reason === 'slow-consumer';
     }
 
     /**
@@ -1154,6 +1171,7 @@ class TranscodeSession extends EventEmitter {
         // above), so by the time rm() runs below nothing is still writing
         // into this.dir.
         await this.stop();
+        this.leaveFeed(); // ffmpeg's exit does it, where there was one
 
         // 0189: a relay leg's segments are still listed in the relay's playlist after its
         // ffmpeg has gone; the relay (services/streamRelay.mts) removes the folder itself.
@@ -1303,7 +1321,6 @@ function getAllSessions(): (Omit<ActiveStream, 'type' | 'url'> & { url: string; 
         // 0189: a relay's hot standby: nobody watches it, and anybody may take its connection.
         standby: s.options.standby === true,
         // R12: started ahead for the channel its owner may play next; reclaimed before a standby.
-        warm: s.options.warm === true,
         ...(s.ingestKey ? { ingestKey: s.ingestKey } : {})
     }));
 }

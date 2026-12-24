@@ -15,6 +15,7 @@
  * So was the pilot's list of groups a sync never imports (`importExclusions`): hiding a group does the job,
  * and a stored list is turned into hidden groups at the next sync (services/hiddenChannels.mts).
  * So was `maxConcurrentRecordings`: the providers' connections decide it (D-93, streamCoordinator.recordingSlots).
+ * So was `warmNextChannel`: nothing starts the next channel ahead any more (D-96).
  */
 const RETIRED: readonly string[] = Object.freeze(['autoPlayNextEpisode', 'autoTranscode', 'forceProxy', 'forceRemux', 'forceTranscode',
     'forceVideoTranscode', 'probeCacheTTL', 'requireStreamAuth', 'seriesProbeCacheDays', 'showMovies', 'showSeries',
@@ -24,5 +25,5 @@ const RETIRED: readonly string[] = Object.freeze(['autoPlayNextEpisode', 'autoTr
     'overlayDuration', 'defaultVolume', 'rememberVolume',
     'comskipIniPath',
     'postRecordCodec', 'postRecordBitrateKbps', 'postRecordKeepOriginal', 'arrowKeysChangeChannel', 'importExclusions',
-    'maxConcurrentRecordings']);
+    'maxConcurrentRecordings', 'warmNextChannel']);
 export default RETIRED;

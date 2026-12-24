@@ -35,6 +35,10 @@
   .sh-cards .gcard-image { width: 60px; }
   .sh-cards > .sh-none { grid-column: 1 / -1; }
 }
+/* Three across by touch, where the menu's dots are always there: the time stays clear of them, on two lines if it must (#573). */
+@media (min-width: 768px) and (max-width: 1024px) and (hover: none) {
+  .sh-cards .gcard:has(.gcard-more) .gcard-corner { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; min-width: 0; margin-right: var(--space-2xl); }
+}
 /* The phone (the iPhone design): one long page. */
 @media (max-width: 767px) {
   .sport-home { padding-inline: var(--space-md); }

@@ -922,7 +922,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Keep a channel's stream warm for a quick start */
+        /** Does nothing since D-96 (kept for installed apps) */
         post: operations["postPlaybackWarm"];
         delete?: never;
         options?: never;
@@ -5400,7 +5400,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description OK */
+            /** @description Older servers only; this server never sends it */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5409,7 +5409,7 @@ export interface operations {
                     "application/json": components["schemas"]["WarmResult"];
                 };
             };
-            /** @description Warming is off or did not start */
+            /** @description Always, nothing is started ahead (D-96) */
             204: {
                 headers: {
                     [name: string]: unknown;

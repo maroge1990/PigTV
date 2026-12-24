@@ -15,6 +15,7 @@ import * as media from './recordingMedia.mts';
 import { markedEnded } from './recordingPieces.mts';
 import { APPDATA_WAIT } from './recordingsFolder.mts';
 import * as segments from './recordingSegments.mts';
+import type { Fate } from './recordingSegments.mts';
 import * as owners from './recordingOwners.mts';
 import { failoverTuning } from './recordingCapture.mts';
 import * as recordingThumbs from './recordingThumbs.mts';
@@ -59,6 +60,7 @@ function failedForAppdata(schedule: ScheduledRow): boolean {
  */
 function reconcileOnStartup(): Promise<void[]> {
     const finishing: Promise<void>[] = [];
+    const fates = segments.keepStrangersApart(); // #580: first, so nothing below touches another recording's footage
     // #347 (Codex, high): a cancel the restart interrupted (still marked) is finished first, before anything resumes: the
     // person asked for it (and may have recorded the programme again meanwhile). What it recorded is kept; then every mark
     // is cleared.
@@ -76,7 +78,7 @@ function reconcileOnStartup(): Promise<void[]> {
     scheduledDb.clearCancelling();
     const orphans = scheduledDb.findOrphanedRecording();
     for (const schedule of orphans) {
-        if (resumeSegmentedOnStartup(schedule)) continue;
+        if (resumeSegmentedOnStartup(schedule, fates)) continue;
         console.warn(`[Recordings] Schedule #${schedule.id} was mid-recording when the server last stopped; marking as failed (partial file, if any, was left on disk).`);
         if (schedule.recording_id && recordingsDb.getById(schedule.recording_id)?.status === 'recording') {
             // 0177: only a part still marked as recording. One between parts (its
@@ -139,9 +141,10 @@ function spawnedAt(workDir: string): number { try { return fs.statSync(path.join
  * while its window is still open it continues in a new epoch of the same recording as soon as a
  * provider connection is free (a restart has ended every viewer's session, so usually at the
  * first tick), with the gap noted; after its window it is finished into its MP4. True when the
- * schedule was one of these.
+ * schedule was one of these. `fates` (#580): `aside`, its folder was another's, so all it had recorded is missing;
+ * `unsure`, that cannot be told yet: nothing in the folder is changed or believed, and its next part waits until it can (nextEpoch).
  */
-function resumeSegmentedOnStartup(schedule: ScheduledRow): boolean {
+function resumeSegmentedOnStartup(schedule: ScheduledRow, fates: Map<number, Fate>): boolean {
     const rec = schedule.recording_id ? recordingsDb.getById(schedule.recording_id) : null;
     if (!rec || !rec.work_dir || rec.segment_state !== 'capturing') return false;
     // #302 (Opus L2): where the gap starts, read before sealing (a seal appends to the playlist, moving its mtime). The
@@ -154,6 +157,8 @@ function resumeSegmentedOnStartup(schedule: ScheduledRow): boolean {
         if (last && segments.epochSegmentCount(last.dir) > 0) lostAt = fs.statSync(path.join(last.dir, 'archive.m3u8')).mtimeMs;
         else if (last) { lostAt = Math.max(fs.statSync(last.dir).mtimeMs, spawnedAt(rec.work_dir)); newGap = false; }
     } catch (e) { lostAt = null; newGap = true; /* the restart time, then */ }
+    const fate = fates.get(rec.id);
+    if (fate === 'aside') lostAt = rec.started_at;
     // #288 (Opus L4): an outage the restart fell in goes on from the last growth before it (the back-off's clock).
     let outageSince: number | null = null;
     if (!newGap) {
@@ -162,8 +167,8 @@ function resumeSegmentedOnStartup(schedule: ScheduledRow): boolean {
             outageSince = grown ? fs.statSync(path.join(grown.dir, 'archive.m3u8')).mtimeMs : lostAt;
         } catch (e) { outageSince = lostAt; }
     }
-    segments.sealAll(rec.work_dir);
-    const ended = markedEnded(rec.work_dir);
+    if (fate !== 'unsure') segments.sealAll(rec.work_dir);
+    const ended = fate === 'unsure' ? null : markedEnded(rec.work_dir);
     if (ended) { // it was stopped, or its time was over, and only the database did not know
         console.warn(`[Recordings] Schedule #${schedule.id} had ended when the server stopped; making the MP4 of what it recorded`);
         endSegmentCapture(schedule.id, rec.id, { ...(ended.why ? { why: ended.why } : {}), missing: ended.missing as CaptureEnd['missing'] });
@@ -177,7 +182,7 @@ function resumeSegmentedOnStartup(schedule: ScheduledRow): boolean {
         engine!.continuations.set(schedule.id, {
             schedule, lostAt: Math.min(now, lostAt ?? now), starting: false, waitingLogged: false, newGap,
             outageSince: outageSince === null ? null : Math.min(now, outageSince),
-            notStarted: segments.epochs(rec.work_dir).every(e => isEmpty(e.dir)),
+            notStarted: fate !== 'unsure' && segments.epochs(rec.work_dir).every(e => isEmpty(e.dir)),
             resume: { recordingId: rec.id, workDir: rec.work_dir, resumes: 0, why: 'the server restarted' }
         });
         return true;

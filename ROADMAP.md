@@ -7,14 +7,15 @@ train up to 1.7.0 is in [`ROADMAP-2026-12-14.md`](docs/archive/ROADMAP-2026-12-1
 
 ## Current state
 
-*Overwritten whenever the plan changes. 23 Dec 2026, morning Sydney.*
+*Overwritten whenever the plan changes. App lines: 24 Dec 2026, morning Sydney; server lines: 23 Dec.*
 
 - **The platform is being restructured, and new features are frozen until it is done** (Mark, 21 Dec). The plan and its decisions:
   [`docs/specs/restructure-plan.md`](docs/specs/restructure-plan.md). A move keeps behaviour the same; a fix or an
   improvement is its own later commit.
 - **Server:** main is 4.3.7 (build 1183), converted to TypeScript. It has been live since 23 Dec, installed by its exact
   image ID; `:latest` comes back when the restructure ends (plan, decision 9).
-- **App:** main is 1.22.0 (build 784), the move into the `PigKit` package.
+- **App:** main is 1.26.0 (build 826). The move, the split into areas, the quicker tests, the page data split and the shared look
+  are done.
 - **The Mac is one lane:** one job on it at a time, in the order below.
 
 ## Order of work
@@ -25,14 +26,10 @@ protection, bugs found by the rewrite, web fixes, deleting a provider safely.
 
 **App,** each its own build:
 
-1. **1.23.0:** every area becomes its own part of the package, with no change in behaviour.
-2. **Quicker tests:** fast tests take over from the slow screen suites. One full run per TestFlight instead of three. Once the quick
-   tests are proven, a fixes-only version (0.0.1) runs the changed area plus a short smoke check (for shared code, every area
-   that uses it), with a full run each night; features keep the full run.
-3. **The shared page data** (`BrowseModel`) is split by area.
-4. **Then what people see:** queued fixes, look and ease-of-use fixes, Sport home's columns (#489). Mark, 22 Dec: "I don't
-   want to implement any UI or superficial improvements until we're comfortable we can move to the new testing setup - we
-   should prioritise saving time before spending it".
+1. **What people see, one area per build:** 1.27.0 Recordings · 1.28.0 Player · 1.29.0 TV Guide and Search · 1.30.0 Settings
+   and setup · then the new iPhone Sport home and the other new iPhone screens.
+2. **Tests:** one full run per TestFlight. Once the short level is proven, a fixes-only version (0.0.1) runs the changed area plus
+   a smoke check (for shared code, every area that uses it), with a full run each night; features keep the full run.
 
 **After the restructure:** the iPhone and web designs Mark picked on 22 Dec, then app notifications.
 

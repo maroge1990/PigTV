@@ -69,16 +69,16 @@ async function used() {
     const r = await fetch(`${apiBase}/api/status`, { headers: { Authorization: `Bearer ${token}` } }); assert.equal(r.status, 200);
     const body = await r.json(); return body.providers.find(p => p.id === A.id).connections.used;
 }
-test('R1-M1: real viewers and mixed warm/standby readers share one counted connection and force closes every member', { skip: !available }, async () => {
+test('R1-M1: real viewers and a standby reader share one counted connection and force closes every member', { skip: !available }, async () => {
     const one = await viewer(); const two = await viewer();
-    const warm = await viewer({ warm: true }), standby = await viewer({ standby: true });
-    for (const s of [one, two, warm, standby]) assert.equal(await s.waitForPlaylist(15000), true, 'real ffmpeg produced a playlist');
+    const standby = await viewer({ standby: true });
+    for (const s of [one, two, standby]) assert.equal(await s.waitForPlaylist(15000), true, 'real ffmpeg produced a playlist');
     assert.equal(connections, 1);
-    assert.equal(sessions.getAllSessions().filter(s => s.ingestKey === one.ingestKey).length, 4);
+    assert.equal(sessions.getAllSessions().filter(s => s.ingestKey === one.ingestKey).length, 3);
     assert.equal(await used(), 1, 'Status counts physical connections');
     const ask = { owner: 'device:other', settings, providerId: A.id };
     const v = c.requestForViewer(ask);
-    assert.equal(v.allowed, false, 'mixed group is not reclaimable as warm/standby');
+    assert.equal(v.allowed, false, 'mixed group is not reclaimable as a standby');
     assert.equal(v.conflict.type, 'viewer-in-progress');
     const forced = await c.admitViewer({ ...ask, force: true }); c.releaseUnbound(forced.lease);
     await until(() => sessions.getAllSessions().length === 0 && ingest.list().length === 0);

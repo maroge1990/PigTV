@@ -7,7 +7,7 @@
  */
 Object.assign(SportView, (() => {
     const { e, showsLive, isOnAir, isNextRound, terminal, twoSided, followedSides, family, scores, splitScore, sportOf, label, logo, capitalized,
-        lowClock, sameDay, weekday, event, action } = SportView;
+        lowClock, sameDay, weekday, event, action, givesAway } = SportView;
     const DAY = 24 * 3600000;
 
     /** The places of the sports in the account's order. */
@@ -51,16 +51,16 @@ Object.assign(SportView, (() => {
         return rows.sort((a, b) => part(a) - part(b) || a.g.start - b.g.start);
     }
 
-    /** "67'", "Q3 · 4:12", "Half-time", "Day 2": where a live game is; "Live" when nothing says. A penalty shoot-out is not named with scores hidden. */
+    /** "67'", "Q3 · 4:12", "Half-time", "Day 2": where a live game is; "Live" when nothing says. With scores hidden, nothing past regular time is named. */
     function liveWord(g, hide) {
         if (isOnAir(g)) return `Starts ${lowClock(g.start)}`;
         if (g.status === 'break') return g.breakLabel || 'Break';
         if (g.status === 'suspended') return 'Suspended';
-        if (g.freshness !== 'fresh') return 'Live';
+        if (g.freshness !== 'fresh' || givesAway(g, hide)) return 'Live';
         const p = g.progress || {}, n = Number(p.period) || 0, f = family(g);
         if (f === 'cricket') return p.day ? String(p.day) : 'Live';
         if (f === 'motorsport') return 'Live';
-        if (f === 'football') return n >= 5 ? (hide ? 'Live' : 'Penalties') : p.clock ? String(p.clock) : { 1: 'First half', 2: 'Second half', 3: 'Extra time', 4: 'Extra time' }[n] || 'Live';
+        if (f === 'football') return n >= 5 ? 'Penalties' : p.clock ? String(p.clock) : { 1: 'First half', 2: 'Second half', 3: 'Extra time', 4: 'Extra time' }[n] || 'Live';
         const part = n <= 0 ? '' : f === 'baseball' ? `${p.half ? capitalized(p.half) : 'Inning'} ${n}`
             : f === 'basketball' || f === 'americanFootball' ? (n <= 4 ? `Q${n}` : n === 5 ? 'Overtime' : `Overtime ${n - 4}`)
                 : f === 'australianFootball' ? (n <= 4 ? `Q${n}` : 'Extra time') : '';

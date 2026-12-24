@@ -194,6 +194,106 @@ test('#567: a kept link is never used once the backup gives its stream number to
     } finally { rename('Fox Sports 505'); relist(); tvg.main.run(null); tvg.copy.run(null); await noBackup(); }
 });
 
+test('#581: a missing channel\'s copy that was only renamed is still recorded from; one that may be another is not', async () => {
+    const links = load('services/channelLinks.mts');
+    const copy = d().prepare("UPDATE backup_channels SET name = ?, tvg_id = ? WHERE stream_id = '5001'");
+    const count = () => d().prepare("SELECT count(*) n FROM channel_links WHERE primary_key = 's101'").get().n;
+    await linkedBackup();
+    const s = due({ windowMs: 7200000, startedAgoMs: -3600000 }), relist = unlist();
+    const ways = async (was, now, tvg = 'fs505.au', tvgNow = tvg) => {
+        d().prepare('DELETE FROM channel_links').run();
+        await linkedBackup();
+        d().prepare('UPDATE channel_links SET backup_identity = ?').run(`${was}\n${tvg}`);
+        copy.run(now, tvgNow);
+        const before = await engine._routeFor(scheduled.getById(s.id)).then(r => r.candidates.length, () => 0);
+        await links.relinkAll();
+        assert.equal(count(), before, `${was} -> ${now}: the relink agrees`);
+        return before;
+    };
+    try {
+        for (const now of ['AU: Fox Sports 505 HD', 'FOX SPORTS 505 FHD', '|AU| Fox-Sports 505 [4K]', 'FoxSports 505 HD', 'FoxSports505']) assert.equal(await ways('Fox Sports 505', now), 1, now);
+        for (const [was, now, ...tvg] of [['Fox Sports 505', 'Fox Sports 506'], ['Event 1 12', 'Event 11 2'], ['News ١ ١٢', 'News ١١ ٢'], ['Fox Sports 505', 'NZ: Fox Sports 505'], ['Nine Sydney', 'Nine Melbourne'], ['Seven NSW', 'Seven QLD'],
+            ['BT Sport (English)', 'BT Sport (Spanish)'], ['Sky Sports', 'Sky Sports +1'], ['ɴᴇᴡꜱ 1', 'ꜱᴘᴏʀᴛ 1'], ['HD', '4K'],
+            ['Fox Sports 505', 'AU: Fox Sports 505', ''], ['Fox Sports 505', 'AU: Fox Sports 505', 'fs505.au', 'other.au']]) assert.equal(await ways(was, now, ...tvg), 0, now);
+    } finally { copy.run('Fox Sports 505', null); relist(); scheduled.setStatus(s.id, 'cancelled'); await noBackup(); }
+});
+
+test('#581: a guide id alone does not say that a stream whose name changed is still the channel', async () => {
+    const links = load('services/channelLinks.mts');
+    const guide = d().prepare("UPDATE playlist_items SET tvg_id = ? WHERE item_id = 'pos_1'"), copy = d().prepare("UPDATE backup_channels SET name = ?, tvg_id = ? WHERE stream_id = '5001'");
+    const noted = () => d().prepare("SELECT status, backup_identity AS i FROM channel_links WHERE primary_key = 's101' AND rank = 1").get();
+    const ways = async (s) => { const relist = unlist(); try { return (await engine._routeFor(scheduled.getById(s.id))).candidates.length; } catch { return 0; } finally { relist(); } };
+    const s = due({ windowMs: 7200000, startedAgoMs: -3600000 });
+    try {
+        await linkedBackup();
+        guide.run('fs.au');
+        copy.run('Fox Sports 505', 'fs.au');
+        d().prepare('UPDATE channel_links SET backup_identity = NULL').run();
+        await links.relinkAll();
+        assert.equal(noted().i, 'Fox Sports 505\nfs.au');
+        // its number goes to another channel, the old guide id still on it; the digits agree, so it goes on matching by that id
+        copy.run('Racing 505', 'fs.au');
+        await links.relinkAll();
+        await links.relinkAll();
+        assert.equal(noted().status, 'auto', 'the link itself is as it was');
+        assert.equal(noted().i, 'Fox Sports 505\nfs.au');
+        assert.equal(await ways(s), 0, 'not recorded from while the channel is missing');
+        // named as the channel again, in other words: noted as it is now
+        copy.run('AU: Fox Sports 505 HD', 'fs.au');
+        await links.relinkAll();
+        assert.equal(noted().i, 'AU: Fox Sports 505 HD\nfs.au');
+        assert.equal(await ways(s), 1);
+    } finally { guide.run(null); copy.run('Fox Sports 505', null); scheduled.setStatus(s.id, 'cancelled'); await noBackup(); }
+});
+
+test('#581: nor does a name that differs only in its city, with the guide id left on it', async () => {
+    const links = load('services/channelLinks.mts');
+    const main = d().prepare("UPDATE playlist_items SET name = ?, tvg_id = ? WHERE item_id = 'pos_1'"), copy = d().prepare("UPDATE backup_channels SET name = ?, tvg_id = ? WHERE stream_id = '5001'");
+    const was = d().prepare("SELECT name, tvg_id FROM playlist_items WHERE item_id = 'pos_1'").get();
+    const noted = () => d().prepare("SELECT backup_identity AS i FROM channel_links WHERE primary_key = 's101' AND rank = 1").get().i;
+    try {
+        await linkedBackup();
+        main.run('Nine Sydney', 'nine.au');
+        copy.run('Nine Sydney', 'nine.au');
+        d().prepare('UPDATE channel_links SET backup_identity = NULL').run();
+        await links.relinkAll();
+        assert.equal(noted(), 'Nine Sydney\nnine.au');
+        copy.run('Nine Melbourne', 'nine.au');
+        await links.relinkAll();
+        await links.relinkAll();
+        assert.equal(noted(), 'Nine Sydney\nnine.au');
+        const relist = unlist();
+        try { assert.deepEqual(links.linksWhileMissing(A.id, 's101'), []); } finally { relist(); }
+    } finally { main.run(was.name, was.tvg_id); copy.run('Fox Sports 505', null); await noBackup(); }
+});
+
+for (const [status, method] of [['auto', 'exact'], ['approved', 'exact'], ['manual', 'manual']]) test(`#581: a copy renamed in other words (${status}) is refused, and listed for approval with both names until it is approved`, async () => {
+    const links = load('services/channelLinks.mts');
+    const main = d().prepare("UPDATE playlist_items SET name = ?, tvg_id = ? WHERE item_id = 'pos_1'"), copy = d().prepare("UPDATE backup_channels SET name = ?, tvg_id = ? WHERE stream_id = '5001'");
+    const was = d().prepare("SELECT name, tvg_id FROM playlist_items WHERE item_id = 'pos_1'").get();
+    const asked = () => links.list({ status: 'pending' }).channels.flatMap(c => c.links).filter(l => l.changedFrom);
+    const count = () => links.summary().providers.reduce((n, p) => n + p.changed, 0);
+    const usable = () => { const relist = unlist(); try { return links.linksWhileMissing(A.id, 's101').length; } finally { relist(); } };
+    try {
+        await linkedBackup();
+        main.run('FS 505', 'fs.au');
+        copy.run('FS 505', 'fs.au');
+        d().prepare('UPDATE channel_links SET backup_identity = NULL, status = ?, method = ?').run(status, method);
+        await links.relinkAll();
+        assert.deepEqual([asked().length, count(), usable()], [0, 0, 1]);
+        copy.run('FOX505', 'fs.au');
+        await links.relinkAll();
+        assert.equal(usable(), 0);
+        const [l] = asked();
+        assert.deepEqual([l.name, l.tvgId, l.changedFrom], ['FOX505', 'fs.au', { name: 'FS 505', tvgId: 'fs.au' }]);
+        assert.equal(l.status, status, 'plays go on as they were');
+        assert.equal(count(), 1);
+        links.setStatus(l.id, 'approved');
+        await links.relinkAll();
+        assert.deepEqual([asked().length, count(), usable()], [0, 0, 1]);
+    } finally { main.run(was.name, was.tvg_id); copy.run('Fox Sports 505', null); await noBackup(); }
+});
+
 test('#567: nor is a link a person approved or made, however many syncs come between, until it is approved again', async () => {
     const links = load('services/channelLinks.mts');
     await linkedBackup();
@@ -540,6 +640,435 @@ test('#569: the copy names the side that failed', async () => {
     assert.equal(await run(path.join(sandbox, 'no-such-folder', 'out2'), __filename), 'ENOENT');
 });
 
+// ---- #580, #581, #582 ----------------------------------------------------------------------------
+/** A second channel of the main provider, one recording at a time; the returned `book` makes a booking from `from` to `to` ms from now. */
+async function oneConnection() {
+    d().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
+        VALUES (?, ?, 'pos_2', 'live', 'Fox League', 'Sport', 0, 2, 's102', 'http://strong.invalid/live/u/p/102.ts'),
+               (?, ?, 'pos_3', 'live', 'Fox Footy', 'Sport', 0, 3, 's103', 'http://strong.invalid/live/u/p/103.ts')`).run(`${A.id}:pos_2`, A.id, `${A.id}:pos_3`, A.id);
+    await db.settings.update({ maxConcurrentRecordings: 1 });
+    const now = Date.now();
+    let made = 0;
+    return {
+        book: (channel, from, to) => scheduled.create({ title: `Channel ${channel}`, description: null, source_id: A.id, channel_item_id: `pos_${channel}`, channel_stable_id: `s10${channel}`,
+            channel_name: `Channel ${channel}`, channel_logo: null, program_start: now + from, program_end: now + to, pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: now + made++ }),
+        done: async () => {
+            d().prepare("DELETE FROM playlist_items WHERE item_id IN ('pos_2', 'pos_3')").run();
+            await db.settings.update({ maxConcurrentRecordings: 5 });
+        }
+    };
+}
+
+test('#582: one that would wait for another booking, but has no channel left, holds nobody back', async () => {
+    const { book, done } = await oneConnection();
+    const relist = unlist(); // the channel of the middle booking
+    try {
+        book(2, 30000, 120000);                  // made first, starts later
+        const gone = book(1, -1000, 60000);      // loses to it
+        const third = book(3, -500, 20000);      // over before the first starts
+        await until(() => scheduled.getById(third.id).status === 'recording', 'the third records');
+        assert.equal(scheduled.getById(gone.id).error, "The channel is missing from the provider's list.");
+    } finally { relist(); await done(); }
+});
+
+test('#582: a channel that has just come back keeps its provider from a later booking due in the same tick', async () => {
+    const { book, done } = await oneConnection();
+    try {
+        const first = book(1, -1000, 60000);
+        const later = book(2, -2000, 60000); // looked at first
+        scheduled.setStatus(first.id, 'waiting', { error: "The channel is missing from the provider's list." });
+        await until(() => captures().length === 1, 'a capture');
+        await waited();
+        assert.deepEqual([scheduled.getById(first.id).status, scheduled.getById(later.id).status], ['recording', 'waiting']);
+    } finally { await done(); }
+});
+
+test('#581: a link rejected before the feed is opened makes no connection to that provider', async () => {
+    await linkedBackup();
+    due();
+    const relist = unlist();
+    const ingest = load('services/ingest.mts');
+    const realSubscribe = ingest.subscribe, decided = coordinator.takeoverDecided;
+    const asked = [];
+    replaceExport(ingest, 'subscribe', (ask) => { asked.push(new URL(ask.url).hostname); return realSubscribe(ask); });
+    replaceExport(coordinator, 'takeoverDecided', async (lease) => {
+        d().prepare("UPDATE channel_links SET status = 'rejected' WHERE primary_key = 's101'").run();
+        return decided(lease);
+    });
+    try {
+        await waited();
+        assert.deepEqual(asked.filter(h => h === 'trex.invalid'), []);
+    } finally { replaceExport(ingest, 'subscribe', realSubscribe); replaceExport(coordinator, 'takeoverDecided', decided); relist(); await noBackup(); }
+});
+
+test('#581: after a restore, a folder holding only a piece still being written is kept', async () => {
+    const id = recordings.lastId() + 60;
+    const dir = path.join(workRoot, `rec-${id}`, 'e1');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'a000000.ts.tmp'), 'ANOTHER PROGRAMME');
+    const old = new Date(Date.now() - 3600e3);
+    fs.utimesSync(path.dirname(dir), old, old);
+    await segments.removeOrphanWork(Date.now());
+    assert.equal(keptOf(id).length, 1);
+});
+
+test('#580: a folder with footage and no mark, or an empty one, is kept, though its number was given out here', async () => {
+    const taken = () => { const r = recordings.create({ scheduled_id: null, title: 'x', channel_name: 'x', channel_logo: null, source_id: A.id, channel_item_id: 'pos_1', file_path: '', started_at: Date.now() }); recordings.delete(r.id); return r.id; };
+    const none = taken(), empty = taken();
+    strangersFolder(none);
+    strangersFolder(empty);
+    fs.writeFileSync(path.join(workRoot, `rec-${empty}`, 'identity'), '');
+    const old = new Date(Date.now() - 3600e3);
+    fs.utimesSync(path.join(workRoot, `rec-${empty}`), old, old);
+    await segments.removeOrphanWork(Date.now() + 3600e3);
+    assert.deepEqual([keptOf(none).length, keptOf(empty).length], [1, 1]);
+});
+
+/** B waits for A, which has been booked first; then B's channel leaves the list. */
+test('#582: a booking whose channel goes while it waits for another still remembers which', async () => {
+    const { book, done } = await oneConnection();
+    const first = book(2, -1000, 60000), second = book(1, -500, 120000);
+    let relist = null;
+    try {
+        await until(() => scheduled.getById(second.id).status === 'waiting', 'it waits');
+        assert.equal(scheduled.getById(second.id).clash_winner, first.id);
+        relist = unlist();
+        await waited();
+        assert.deepEqual([scheduled.getById(second.id).error, scheduled.getById(second.id).clash_winner], ["The channel is missing from the provider's list.", first.id]);
+        await engine.stopAllActive(3000);
+        scheduled.setStatus(first.id, 'completed');
+        relist(); relist = null;
+        await waited();
+        assert.equal(scheduled.getById(second.id).status, 'waiting', 'it lost: it does not start late');
+    } finally { relist?.(); await done(); }
+});
+
+test('#582: nobody waits, not for one check, for a due booking that has no channel', async () => {
+    const { book, done } = await oneConnection();
+    const relist = unlist();
+    try {
+        book(1, -900, 120000);  // made first
+        const other = book(3, -500, 60000);
+        await engine.tick();
+        await sleep(60);
+        assert.equal(scheduled.getById(other.id).status, 'recording', 'one check');
+    } finally { relist(); await done(); }
+});
+
+test('#582: a booking not yet due keeps its place while its channel is only just missing, not once it has been gone', async () => {
+    const real = Date.now;
+    for (const later of [0, 6 * 60000]) {
+        const { book, done } = await oneConnection();
+        const relist = unlist();
+        let back = false;
+        try {
+            const first = book(1, 20 * 60000, 40 * 60000);  // made first, not due
+            const other = book(3, -500, 30 * 60000);
+            await waited();
+            assert.equal(scheduled.getById(other.id).status, 'waiting', 'a list half written by a sync lacks it too');
+            if (later) {
+                for (let t = 50000; t <= later; t += 50000) { Date.now = () => real() + t; await waited(1); } // looked at all along
+                assert.equal(scheduled.getById(other.id).status, 'recording', 'gone for minutes: it holds nobody');
+            } else {
+                relist(); back = true;
+                await waited();
+                assert.equal(scheduled.getById(other.id).status, 'waiting', 'it is back, and kept its place');
+            }
+            Date.now = real;
+            await engine.stopAllActive(3000);
+            for (const s of [first, other]) scheduled.setStatus(s.id, 'cancelled');
+            await waited(1);
+        } finally { Date.now = real; if (!back) relist(); await done(); }
+    }
+});
+
+test('#582: a channel once missing hours ago is not counted as gone all the while since', async () => {
+    const real = Date.now;
+    const { book, done } = await oneConnection();
+    let relist = unlist(), now = 0;
+    Date.now = () => real() + now;
+    try {
+        const first = book(1, 3 * 3600000, 4 * 3600000);  // made first, hours away
+        const early = book(3, -500, 1000);                // due, so channels are looked at
+        await waited();
+        relist(); relist = null;
+        scheduled.setStatus(early.id, 'cancelled');
+        await engine.stopAllActive(3000);
+        await waited();                                   // nothing is due: nothing is looked at
+        now = 3 * 3600000 - 2000;
+        relist = unlist();                                // missing again, just before it starts
+        const other = book(3, now - 500, 3 * 3600000 + 1800000);
+        await waited();
+        assert.deepEqual([scheduled.getById(other.id).status, scheduled.getById(first.id).status], ['waiting', 'scheduled']);
+    } finally { Date.now = real; relist?.(); await done(); }
+});
+
+test('#582: moving a booking frees whatever waited for it', async () => {
+    const { book, done } = await oneConnection();
+    try {
+        const first = book(2, 30 * 60000, 50 * 60000), second = book(1, -500, 60 * 60000);
+        await until(() => scheduled.getById(second.id).status === 'waiting', 'it waits');
+        const moved = engine.moveScheduled(first.id, { sourceId: A.id, channelItemId: 'pos_3', stableId: 's103', programStart: first.program_start, programEnd: first.program_end, channelName: 'Fox Footy' });
+        assert.ok(!moved.error, moved.error);
+        assert.equal(scheduled.getById(second.id).clash_winner, null);
+    } finally { await done(); }
+});
+
+test('#582: how long a channel has been gone is not carried to the channel a booking is moved to', async () => {
+    const { book, done } = await oneConnection();
+    const relist = unlist(), real = Date.now;
+    try {
+        const first = book(1, 3 * 3600000, 4 * 3600000), other = book(2, -500, 3 * 3600000 + 1800000);
+        for (let t = 0; t <= 6 * 60000; t += 50000) { Date.now = () => real() + t; await waited(1); }
+        assert.equal(scheduled.getById(other.id).status, 'recording', 'gone for minutes');
+        await engine.cancelScheduled(other.id);
+        scheduled.setStatus(other.id, 'cancelled');
+        assert.ok(!engine.moveScheduled(first.id, { sourceId: A.id, channelItemId: 'pos_3', stableId: 's103', programStart: first.program_start, programEnd: first.program_end, channelName: 'Fox Footy' }).error);
+        d().prepare("DELETE FROM playlist_items WHERE item_id = 'pos_3'").run(); // and the new channel is missing at the next look
+        const third = book(2, -500, 3 * 3600000 + 1800000);
+        await waited(1);
+        assert.equal(scheduled.getById(third.id).status, 'waiting');
+    } finally { Date.now = real; relist(); await done(); }
+});
+
+test('#582: a booking moved away and back to a missing channel starts its time afresh', async () => {
+    const { book, done } = await oneConnection();
+    let relist = unlist(); const real = Date.now;
+    try {
+        const first = book(1, 3 * 3600000, 4 * 3600000), other = book(2, -500, 3 * 3600000 + 1800000);
+        for (let t = 0; t <= 6 * 60000; t += 50000) { Date.now = () => real() + t; await waited(1); }
+        assert.equal(scheduled.getById(other.id).status, 'recording', 'gone for minutes');
+        await engine.cancelScheduled(other.id);
+        scheduled.setStatus(other.id, 'cancelled');
+        const move = (to) => assert.ok(!engine.moveScheduled(first.id, { sourceId: A.id, programStart: first.program_start, programEnd: first.program_end, ...to }).error);
+        move({ channelItemId: 'pos_3', stableId: 's103', channelName: 'Fox Footy' });
+        await waited(1);
+        relist();
+        move({ channelItemId: first.channel_item_id, stableId: first.channel_stable_id, channelName: first.channel_name });
+        relist = unlist();
+        const third = book(2, -500, 3 * 3600000 + 1800000);
+        await waited(1);
+        assert.equal(scheduled.getById(third.id).status, 'waiting');
+    } finally { Date.now = real; relist(); await done(); }
+});
+
+test('#582: a fault in the look at one booking costs the others nothing', async () => {
+    const promotion = load('services/providerPromotion.mts'), realWaits = promotion.bookingWaits;
+    const { book, done } = await oneConnection();
+    const relist = unlist();
+    replaceExport(promotion, 'bookingWaits', () => { throw new Error('database is locked'); });
+    try {
+        book(1, 7200000, 7260000);   // the one that cannot be looked at, hours away
+        const other = book(3, -500, 60000);
+        await waited();
+        assert.equal(scheduled.getById(other.id).status, 'recording');
+    } finally { replaceExport(promotion, 'bookingWaits', realWaits); relist(); await done(); }
+});
+
+test('#582: a booking that lost to another still remembers it when both channels go', async () => {
+    const { book, done } = await oneConnection();
+    const first = book(2, 30 * 60000, 50 * 60000), second = book(1, -500, 60 * 60000), real = Date.now;
+    let relist = null;
+    try {
+        await until(() => scheduled.getById(second.id).status === 'waiting', 'it waits');
+        relist = unlist();
+        d().prepare("DELETE FROM playlist_items WHERE item_id = 'pos_2'").run();
+        await waited();
+        for (let t = 50000; t <= 6 * 60000; t += 50000) { Date.now = () => real() + t; await waited(1); } // both gone for minutes: neither is waited for
+        assert.equal(scheduled.getById(second.id).clash_winner, first.id);
+    } finally { Date.now = real; relist?.(); await done(); }
+});
+
+test('#580: a folder is its recording\'s by its identity, not its number alone', async () => {
+    const made = (title) => segments.newRecording({ scheduled_id: null, title, channel_name: 'x', channel_logo: null, source_id: A.id, channel_item_id: 'pos_1', file_path: '', started_at: Date.now() });
+    const footage = (dir) => {
+        fs.mkdirSync(path.join(dir, 'e1'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'e1', 'a000000.ts'), 'A PROGRAMME');
+        const old = new Date(Date.now() - 3600e3);
+        fs.utimesSync(dir, old, old);
+    };
+    const gone = made('deleted'), other = made('of another history');
+    for (const r of [gone, other]) { footage(r.workDir); recordings.delete(r.recording.id); }
+    // what a restored database holds of it: the number, but not this folder's identity
+    d().prepare('DELETE FROM recording_folders WHERE identity = ?').run(fs.readFileSync(path.join(other.workDir, 'identity'), 'utf8'));
+    await segments.removeOrphanWork(Date.now() + 3600e3);
+    assert.equal(fs.existsSync(gone.workDir), false, 'a deleted recording\'s folder still goes');
+    assert.equal(keptOf(gone.recording.id).length, 0);
+    assert.equal(fs.existsSync(other.workDir), false);
+    assert.equal(keptOf(other.recording.id).length, 1, 'kept for a person to look at');
+});
+
+// ---- #580: the folder a restart finds under a recording's number is of another history ----
+/** A recording as a server that stopped left it, one 4 s piece in its folder; `its` marks that folder. */
+function stopped({ state = 'capturing', windowMs = 60000, its = 'own' } = {}) {
+    const s = due({ windowMs, startedAgoMs: 60000 });
+    const { recording, workDir } = segments.newRecording({ scheduled_id: s.id, title: s.title, channel_name: s.channel_name, channel_logo: null, source_id: A.id,
+        channel_item_id: 'pos_1', file_path: '', started_at: Date.now() - 60000, part: 1 });
+    fs.mkdirSync(path.join(workDir, 'e1'));
+    fs.writeFileSync(path.join(workDir, 'e1', 'a000000.ts'), its === 'own' ? 'ITS OWN' : 'ANOTHER PROGRAMME');
+    fs.writeFileSync(path.join(workDir, 'e1', 'archive.m3u8'), '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:4.000000,\na000000.ts\n');
+    if (its === 'none') fs.rmSync(path.join(workDir, 'identity'));
+    else if (its !== 'own') fs.writeFileSync(path.join(workDir, 'identity'), its);
+    recordings.setSegmentFields(recording.id, { work_dir: workDir, file_path: path.join(workDir, state === 'moving' ? 'final.mp4' : 'recording.m3u8'), segment_state: state, segment_name: s.title, segment_folder: 'x' });
+    if (state === 'capturing') scheduled.setStatus(s.id, 'recording', { recording_id: recording.id });
+    else scheduled.setStatus(s.id, 'completed', { recording_id: recording.id });
+    return { s, id: recording.id, workDir };
+}
+const piece = (dir) => fs.readFileSync(path.join(dir, 'e1', 'a000000.ts'), 'utf8');
+
+for (const its of ['of-another-database', 'none']) test(`#580: a recording cut short never goes on in another's folder (its mark: ${its})`, async () => {
+    const { s, id, workDir } = stopped({ its });
+    await engine._reconcileOnStartup();
+    const [kept] = keptOf(id);
+    assert.ok(kept, 'kept aside');
+    assert.equal(piece(path.join(workRoot, kept)), 'ANOTHER PROGRAMME');
+    await until(() => captures().length === 1, 'it goes on');
+    assert.match(captures()[0].at(-1), new RegExp(`rec-${id}.e1.archive\\.m3u8$`), 'from the start of a folder of its own');
+    assert.match(recordings.getById(id).error, /^Gaps: 1, (?:6|7)\d s in all .*the server restarted/, 'what is missing is said');
+    await engine.stopAllActive(3000, { forRestart: true });
+    await engine._reconcileOnStartup(); // the next start finds it its own
+    assert.equal(keptOf(id).length, 1);
+    assert.ok(fs.existsSync(path.join(workDir, 'e1')));
+    await engine.deleteRecording(id);
+    assert.equal(fs.existsSync(path.join(workRoot, kept)), true, 'deleting the recording leaves it');
+    assert.equal(scheduled.getById(s.id).status === 'recording', false);
+});
+
+for (const state of ['finishing', 'moving', 'capturing']) test(`#580: nor is a recording made of another's footage (${state}, its time over)`, async () => {
+    const { id } = stopped({ state, its: 'of-another-database', windowMs: -1000 });
+    await engine._reconcileOnStartup();
+    await drainSegmentQueue(segments, recordings);
+    assert.deepEqual([recordings.getById(id).status, recordings.getById(id).segment_state], ['failed', 'failed']);
+    if (state !== 'capturing') assert.match(recordings.getById(id).error, /its folder held another recording, which was kept/);
+    assert.equal(piece(path.join(workRoot, keptOf(id)[0])), 'ANOTHER PROGRAMME');
+});
+
+test('#580: a folder that cannot be renamed is left alone, also when its recording is deleted', async () => {
+    const { s, id, workDir } = stopped({ its: 'of-another-database' });
+    const rename = fs.renameSync;
+    fs.renameSync = (from, ...a) => { if (String(from) === workDir) throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); return rename(from, ...a); };
+    try { await engine._reconcileOnStartup(); } finally { fs.renameSync = rename; }
+    assert.deepEqual([recordings.getById(id).status, recordings.getById(id).work_dir, scheduled.getById(s.id).status], ['failed', null, 'failed']);
+    await engine.deleteRecording(id);
+    assert.equal(piece(workDir), 'ANOTHER PROGRAMME');
+});
+
+for (const [what, its, change] of [
+    ['from before the marks', 'none', 'DELETE FROM recording_folders WHERE recording_id = ?'], // as 4.17.1 leaves one, also after a step back to it
+    ['marked before its number was noted beside the mark', 'own', 'UPDATE recording_folders SET recording_id = NULL WHERE recording_id = ?']
+]) test(`#580: a recording ${what} goes on in its folder`, async () => {
+    const { id, workDir } = stopped({ its });
+    d().prepare(change).run(id);
+    await engine._reconcileOnStartup();
+    assert.equal(keptOf(id).length, 0);
+    assert.ok(fs.existsSync(path.join(workDir, 'e1', 'a000000.ts')));
+    await until(() => captures().length === 1, 'it goes on');
+    assert.match(captures()[0].at(-1), /e2.archive\.m3u8$/);
+});
+
+test('#580: a recording whose folder is gone goes on in a new one that is its own at the next start', async () => {
+    const { id, workDir } = stopped();
+    fs.rmSync(workDir, { recursive: true });
+    await engine._reconcileOnStartup();
+    await until(() => captures().length === 1, 'it goes on');
+    await engine.stopAllActive(3000, { forRestart: true });
+    await engine._reconcileOnStartup();
+    assert.equal(keptOf(id).length, 0);
+});
+
+// Codex round 1 on the marks: what cannot be read or written now.
+/** Run `fn` with every read of this folder's mark refused. */
+async function unreadable(workDir, fn) {
+    const read = fs.readFileSync;
+    fs.readFileSync = (file, ...a) => { if (String(file) === path.join(workDir, 'identity')) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return read(file, ...a); };
+    try { return await fn(); } finally { fs.readFileSync = read; }
+}
+
+for (const state of ['finishing', 'capturing']) test(`#580: with a mark that cannot be read a recording is not finished, nor its folder deleted (${state}, its time over)`, async () => {
+    const { id, workDir } = stopped({ state, its: 'of-another-database', windowMs: -1000 });
+    const real = Date.now;
+    try {
+        await unreadable(workDir, async () => {
+            await engine._reconcileOnStartup();
+            for (let i = 0; i < 5; i++) await segments.processQueue();
+            assert.deepEqual([recordings.getById(id).status, recordings.getById(id).segment_state], ['recording', 'finishing']);
+            assert.equal(piece(workDir), 'ANOTHER PROGRAMME');
+        });
+        Date.now = () => real() + 3600e3; // it can be read again when it is next looked at
+        await drainSegmentQueue(segments, recordings);
+    } finally { Date.now = real; }
+    assert.equal(recordings.getById(id).status, 'failed');
+    assert.equal(piece(path.join(workRoot, keptOf(id)[0])), 'ANOTHER PROGRAMME');
+});
+
+test('#580: with a mark that cannot be read a recording does not go on until it can', async () => {
+    const { id, workDir } = stopped();
+    await unreadable(workDir, async () => {
+        await engine._reconcileOnStartup();
+        await waited();
+        assert.equal(captures().length, 0);
+        assert.equal(recordings.getById(id).segment_state, 'capturing');
+    });
+    await until(() => captures().length === 1, 'it goes on');
+    assert.match(captures()[0].at(-1), new RegExp(`rec-${id}.e2.archive\\.m3u8$`));
+    assert.equal(piece(workDir), 'ITS OWN');
+});
+
+test('#580: deleting a recording whose mark cannot be read leaves the folder until it can', async () => {
+    const { id, workDir } = stopped({ state: 'finishing', its: 'of-another-database' });
+    await unreadable(workDir, () => engine.deleteRecording(id));
+    assert.equal(recordings.getById(id), null);
+    assert.equal(piece(workDir), 'ANOTHER PROGRAMME');
+    assert.ok(fs.existsSync(path.join(workDir, 'e1', 'archive.m3u8')));
+    await segments.removeOrphanWork(Date.now() + 3600e3);
+    assert.equal(keptOf(id).length, 1);
+});
+
+test('#580: a database that refuses a write about one folder does not keep the recorder from starting', async () => {
+    const bad = stopped({ state: 'finishing', its: 'of-another-database' });
+    const good = stopped();
+    const set = recordings.setSegmentFields;
+    recordings.setSegmentFields = (id, ...a) => { if (id === bad.id) throw new Error('database or disk is full'); return set.call(recordings, id, ...a); };
+    try {
+        await engine._reconcileOnStartup();
+        await until(() => captures().length === 1, 'the other goes on');
+        assert.match(captures()[0].at(-1), new RegExp(`rec-${good.id}.e2`));
+        assert.equal(piece(bad.workDir), 'ANOTHER PROGRAMME');
+    } finally { recordings.setSegmentFields = set; }
+    await engine._reconcileOnStartup();
+    assert.equal(recordings.getById(bad.id).status, 'failed');
+    assert.equal(keptOf(bad.id).length, 1);
+});
+
+for (const [what, call] of [['written', 'writeFileSync'], ['given its name', 'renameSync']]) test(`#580: a folder whose mark could not be ${what} stays its recording's, and is marked with the next part`, async () => {
+    const real = fs[call];
+    let made;
+    fs[call] = (file, ...a) => {
+        if (/identity(\.new)?$/.test(String(file))) { if (call === 'writeFileSync') real(file, ''); throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); }
+        return real(file, ...a);
+    };
+    try { made = stopped(); } finally { fs[call] = real; }
+    assert.equal(fs.existsSync(path.join(made.workDir, 'identity')), false);
+    await engine._reconcileOnStartup();
+    assert.equal(keptOf(made.id).length, 0);
+    await until(() => captures().length === 1, 'it goes on');
+    assert.match(captures()[0].at(-1), /e2.archive\.m3u8$/);
+    assert.equal(piece(made.workDir), 'ITS OWN');
+    assert.equal(recordings.ownsFolder(made.id, fs.readFileSync(path.join(made.workDir, 'identity'), 'utf8')), true);
+    assert.equal(recordings.ownsFolder(made.id, null), false, 'noted');
+});
+
+for (const [when, ago] of [['before', 3 * 3600e3], ['after', -10 * 3600e3]]) test(`#580: a folder and a recording from before the marks: pieces written ${when} it ran are another's`, async () => {
+    const { id, workDir } = stopped({ state: 'finishing', its: 'none' });
+    d().prepare('DELETE FROM recording_folders WHERE recording_id = ?').run(id);
+    recordings.setSegmentFields(id, { ended_at: Date.now() });
+    const at = new Date(Date.now() - ago);
+    fs.utimesSync(path.join(workDir, 'e1', 'a000000.ts'), at, at);
+    await engine._reconcileOnStartup();
+    assert.equal(recordings.getById(id).status, 'failed');
+    assert.equal(piece(path.join(workRoot, keptOf(id)[0])), 'ANOTHER PROGRAMME');
+});
+
 // ---- #570: an older backup was restored: recordings-work holds what this database does not know ----
 function strangersFolder(id) {
     const dir = path.join(workRoot, `rec-${id}`, 'e1');
@@ -550,6 +1079,13 @@ function strangersFolder(id) {
     const old = new Date(Date.now() - 3600e3);
     fs.utimesSync(path.dirname(dir), old, old);
 }
+/** As this database marks a folder it makes (#580). */
+function mark(id) {
+    recordings.noteFolder(`own-${id}`);
+    fs.writeFileSync(path.join(workRoot, `rec-${id}`, 'identity'), `own-${id}`);
+    const old = new Date(Date.now() - 3600e3);
+    fs.utimesSync(path.join(workRoot, `rec-${id}`), old, old);
+}
 const keptOf = (id) => fs.readdirSync(workRoot).filter(n => n.startsWith(`kept-rec-${id}-`));
 
 test('#570: pieces of a recording newer than the restored backup are kept aside; a deleted recording\'s still go', async () => {
@@ -558,6 +1094,7 @@ test('#570: pieces of a recording newer than the restored backup are kept aside;
     const deleted = recordings.create({ scheduled_id: null, title: 'x', channel_name: 'x', channel_logo: null, source_id: A.id, channel_item_id: 'pos_1', file_path: '', started_at: Date.now() }).id;
     d().prepare('DELETE FROM recordings WHERE id = ?').run(deleted);
     strangersFolder(deleted);
+    mark(deleted);
     strangersFolder(deleted + 40);
     assert.equal(await segments.removeOrphanWork(Date.now()), 1);
     assert.equal(fs.existsSync(path.join(workRoot, `rec-${deleted}`)), false);
