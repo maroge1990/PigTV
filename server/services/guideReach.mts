@@ -34,7 +34,7 @@ export function muchLess(before: number[], after: number[], now: number): { from
     return { from: from / channels, to: to / channels };
 }
 
-/** Each source's guide on screen: its rows do not change, and reading them all holds the server for 0.2 s in production. */
+/** Each source's guide on screen: its rows do not change, and reading them all holds the server for about half a second. */
 const kept = new Map<number, { gen: number; ends: number[] }>();
 
 /** The generation just written and on screen, known without reading it back. */
