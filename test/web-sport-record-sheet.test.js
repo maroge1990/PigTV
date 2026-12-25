@@ -313,3 +313,13 @@ test('#576 focus never drops to the page: after a failed save it is back on Reco
     h.b.context.window.ExtraTime.refocus({ querySelectorAll: () => at }, 'r:pre:-1');
     assert.deepEqual(to, ['r:pre:1']);
 });
+
+test('#400: stepping one of Start early and Finish late leaves the other as it was chosen', async () => {
+    const h = await harness();
+    h.p.openRecord('nxt');
+    await h.settle();
+    const st = h.p.window.st;
+    st.post = h.p.recordUsual(st).post; // carried: a choice equal to the usual
+    assert.equal(h.p.stepPad(st, 'pre', 1), true);
+    assert.equal(st.post, h.p.recordUsual(st).post);
+});

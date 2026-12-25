@@ -84,7 +84,7 @@ Object.assign(SportsPage.prototype, {
         const p = this.recordPad(st), next = ExtraTime.step(p, field, delta);
         if (next === null) return false;
         st[field] = next;
-        SportsPage.dropUsual(st, p.usual);
+        SportsPage.dropUsual(st, p.usual, field);
         return true;
     },
 
@@ -353,6 +353,10 @@ Object.assign(SportsPage.prototype, {
         if (st.refused !== refused || !Array.isArray(rows)) return;
         if (rows.some(r => r && r.id === refused.scheduleId && r.status === 'cancelling')) return;
         st.refused = null;
+        // #400: nor does a card read while it was cancelling say so still (the next good refresh replaces the cards)
+        for (const g of [st.g, this.game(st.g.id)]) {
+            if (g?.recordingCancelling) g.recordingCancelling = g.recordingCancelling.filter(x => x.scheduleId !== refused.scheduleId);
+        }
         if (st.error === SportsPage.CANCELLING) st.error = null;
         if (this.window === w) w.redraw();
     },
@@ -570,9 +574,9 @@ Object.assign(SportsPage, {
      * Codex #358 (medium): a new recording keeps no change that equals the usual (back to it with + then −): it is
      * left unsent, so the server applies its own usual, never a copy of it.
      */
-    dropUsual(st, usual) {
+    dropUsual(st, usual, field) {
         if (st.rec) return;
-        for (const field of ['pre', 'post']) if (st[field] != null && st[field] === usual[field]) st[field] = null;
+        if (st[field] != null && st[field] === usual[field]) st[field] = null;
     },
 
     /** What Save changes sends (RecordPlan.change): only what changed, Start early not once it records; null when nothing has. */
