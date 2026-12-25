@@ -2054,7 +2054,7 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 | `diskLow` | Recordings will soon have no room, or have none; when there is room again | | `SERVER` |
 | `subscriptionEnding` | 7 days before a provider's subscription ends, and 1 day | | `SERVER` |
 | `dataStale` | The guide runs out within 36 hours, or fixtures a recording rule needs are a day old, and once more, as critical, at three days; when they update again | | `SERVER` |
-| `updates` | #679: a provider's channel list, or the guide, has been held back or has failed for a day; when it updates again. And at once: groups of channels on screen that are no longer in a provider's list, by name, with how many channels they had (not one renamed or put with another that is shown) | | `SERVER` |
+| `updates` | #679: a provider's channel list, or the guide, has been held back or has failed for a day (the main provider's list, its guide, a backup's list or a separate guide); when it updates again. And at once: groups of channels on screen that are no longer in a provider's list, by name, with how many channels they had (not one renamed or put with another that is shown) | | `SERVER` |
 | `newDevice` | A device was paired, by anyone; not to that device itself, whose own changes to the switches and quiet hours do not count for it | | `NEW_DEVICE` |
 | `backupFailed` | Two nights without a database backup; when there is one | | `SERVER` |
 | `recorderOff` | The recorder could not start and has been off for 10 minutes, booked recordings or not; when it runs again | | `SERVER` |

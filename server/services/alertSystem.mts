@@ -56,15 +56,17 @@ interface Episode { key: string; kind: string; since: number; text: string; good
 const providers = (): TvSource[] => db.sources.listParsed().filter(s => s.enabled !== false && s.type !== 'epg');
 const which = (s: Pick<TvSource, 'role'> | undefined): string => (s?.role === 'backup' ? 'A backup TV provider' : 'Your main TV provider');
 
-/** What is updated, by its episode's key, with its row in `sync_status` (source:type). A backup's guide is not read. */
-function updating(): { key: string; status: string; what: string }[] {
+/** What is updated and how that went, by its episode's key. Nothing for what is not read: a backup's guide, one whose address was taken away. */
+function updating(): { key: string; status: string }[] {
+    const rows = new Map(sqlite.getDb().prepare<[], { source_id: number; type: string; status: string }>('SELECT source_id, type, status FROM sync_status').all().map(r => [`${r.source_id}:${r.type}`, r.status]));
     return db.sources.listParsed().filter(s => s.enabled !== false).flatMap(s => {
-        const guide = { key: `updates:guide:${s.id}`, what: 'The TV guide has' };
-        if (s.type === 'epg') return [{ ...guide, status: `${s.id}:all` }];
-        const list = { key: `updates:list:${s.id}`, status: `${s.id}:all`, what: `${which(s)}’s channel list has` };
-        return s.role === 'backup' ? [list] : [list, { ...guide, status: `${s.id}:epg` }];
+        const part = (what: keyof typeof UPDATED, type: string) => ({ key: `updates:${what}:${s.id}`, status: rows.get(`${s.id}:${type}`) });
+        const parts = s.type === 'epg' ? [part('guide', 'all')] : s.role === 'backup' ? [part('backup', 'all')] : [part('list', 'all'), part('own-guide', 'epg')];
+        return parts.flatMap(({ key, status }) => (status ? [{ key, status }] : []));
     });
 }
+/** Told apart, so that one that updates again is not taken for another that still fails. */
+const UPDATED = { list: 'Your main TV provider’s channel list', 'own-guide': 'Your main TV provider’s guide', backup: 'A backup TV provider’s channel list', guide: 'A separate TV guide' };
 
 /** What each part says is wrong now; null: it cannot tell at the moment, so what was open stays open. By the start of the keys. */
 export const probes: Record<string, (now: number) => Problem[] | null> = {
@@ -99,13 +101,8 @@ export const probes: Record<string, (now: number) => Problem[] | null> = {
     },
     // #679 (Mark, 25 Dec 2026: told after a day). Most of these mend themselves at the next try.
     updates(): Problem[] {
-        const rows = new Map(sqlite.getDb().prepare<[], { source_id: number; type: string; status: string }>('SELECT source_id, type, status FROM sync_status').all().map(r => [`${r.source_id}:${r.type}`, r.status]));
-        return updating().flatMap(({ key, status, what }) => {
-            const now = rows.get(status);
-            if (now === undefined || now === 'success') return [];
-            return [{ key, kind: 'updates', after: DAY, once: true, unsure: now === 'syncing' ? 'lately' as const : undefined, // being tried
-                text: `${what} not updated for a day: ${now === 'held' ? 'new ones are held back' : 'every try has failed'}. See Settings, Providers.` }];
-        });
+        return updating().filter(u => u.status !== 'success').map(({ key, status }) => ({ key, kind: 'updates', after: DAY, once: true, unsure: status === 'syncing' ? 'lately' as const : undefined, // being tried
+            text: `${UPDATED[key.split(':')[1] as keyof typeof UPDATED]} has not updated for a day: ${status === 'held' ? 'new ones are held back' : 'every try has failed'}. See Settings, Providers.` }));
     },
     fixtures(now): Problem[] | null {
         if (uptime.ms() < TRIED_MS) return null;
@@ -158,7 +155,7 @@ function newestBackup(now: number): number | null {
 
 /** Said when it is over. None for a part of a problem that goes on. */
 const OVER: [start: string, text: string][] = [['provider:', 'The TV provider that was down works again.'], ['disk:low', 'The server’s disk has room again.'], ['disk:folder', 'The recordings folder has room again.'],
-    ['guide:', 'The TV guide is updating again.'], ['updates:guide:', 'The TV guide is updating again.'], ['updates:list:', 'The channel list is updating again.'], ['fixtures', 'Sport fixtures are updating again.'], ['backup', 'Backups are being made again.']];
+    ['guide:', 'The TV guide is updating again.'], ...Object.entries(UPDATED).map(([what, name]): [string, string] => [`updates:${what}:`, `${name} is updating again.`]), ['fixtures', 'Sport fixtures are updating again.'], ['backup', 'Backups are being made again.']];
 const overText = (key: string): string | null => OVER.find(([start]) => key.startsWith(start))?.[1] ?? null;
 
 // ---- episodes
@@ -232,11 +229,13 @@ function episodes(now: number, admins: string[]): Fact<Item>[] {
 
 // ---- the kinds
 const TITLES: Record<string, string> = { providerDown: 'TV provider', diskLow: 'Disk space', subscriptionEnding: 'Subscription ending', dataStale: 'Guide and fixtures', updates: 'Channels and guide', newDevice: 'New device', backupFailed: 'Backups' };
+/** Of groups that are gone, some may be back since. */
+const textNow = (i: Item, now: number): string => (i.key.startsWith('groups:') && groupsGone(now).find(g => g.key === i.key)?.text) || i.text;
 /** All of one shape: fixed sentences, one or several. */
 function kindOf(id: string, still: (i: Item, now: number) => boolean): Kind<Item> {
     return { id, group: 'system', adminOnly: true, mergeMs: 1 /* those of one look */, category: id === 'newDevice' ? 'NEW_DEVICE' : 'SERVER',
         still: (i, _user, now) => still(i, now),
-        words: items => ({ title: TITLES[id]!, body: [...new Set(items.map(i => i.text))].join(' '), about: items.length > 1 ? { kind: id, count: items.length } : { kind: id } }) };
+        words: (items, _user, now) => ({ title: TITLES[id]!, body: [...new Set(items.map(i => textNow(i, now)))].join(' '), about: items.length > 1 ? { kind: id, count: items.length } : { kind: id } }) };
 }
 /** A problem until it is over (one good look is not that: it would count as told); its end unless it is back. */
 function lasting(i: Item): boolean {
