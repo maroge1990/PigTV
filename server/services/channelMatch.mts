@@ -339,8 +339,7 @@ export function describe({ name, group, tvgId, overlayTvgId, raw }: ChannelInput
 }
 
 /** Buckets of a backup's channels by tvg key, region + name key and region + Fox number. */
-export function indexBackup(rows: BackupRow[]): BackupIndex {
-    const idx: BackupIndex = { byTvg: new Map(), byName: new Map(), byFox: new Map(), byRawName: new Map(), byRawEpg: new Map() };
+export function indexBackup(rows: BackupRow[], idx: BackupIndex = { byTvg: new Map(), byName: new Map(), byFox: new Map(), byRawName: new Map(), byRawEpg: new Map() }): BackupIndex {
     const push = (map: Map<string, DescribedRow[]>, key: string, row: DescribedRow): void => { const list = map.get(key); if (list) list.push(row); else map.set(key, [row]); };
     for (const row of rows) {
         const f = row.f || (row.f = describe(row));
