@@ -139,6 +139,20 @@ test('Manage content: of the headings that share an address, the one that was un
     assert.deepEqual(hidden(), ['## TWO ##']);
 });
 
+test('Manage content: a line that is gone is never taken for the one left at its address, nor for its last copy', async () => {
+    for (const [list, left, name, nth] of [
+        [[['## ONE ##', 'News', null], ['## TWO ##', 'News', null]], 1, '## ONE ##', 0],
+        [[['Alpha', 'News', 101], ['Alpha', 'News', 101]], 1, 'Alpha', 1]]) {
+        await syncWith([...list, ['Bravo', 'News', 102]]);
+        const { context, manager, tick } = await manageContent();
+        await syncWith([list[left], ['Bravo', 'News', 102]]);
+        tick(name, false, nth);
+        await manager.saveContentChanges();
+        assert.deepEqual(hidden(), []);
+        assert.match(context.toasts.at(-1)[0], /changed its channel list/);
+    }
+});
+
 test('Manage content hides a channel the provider has renamed since', async () => {
     const { manager, tick } = await manageContent();
     await syncWith([['New', 'News', 100], ...BASE.map(([name, ...rest]) => [name === 'Delta' ? 'Delta HD' : name, ...rest])]);
@@ -260,6 +274,32 @@ test('a save whose answer was lost is read again by the next Save, also when the
     manager.setAllVisibility(false);
     await manager.saveContentChanges();
     assert.deepEqual(hidden(), NAMES);
+});
+
+test('Undo after a save that took two goes puts back what was there before the first', async () => {
+    const { manager } = await halfSaved((api, { bulkShow }) => {
+        api.bulkShow = async (items) => { await bulkShow(items); throw new TypeError('Failed to fetch'); };
+    });
+    await manager.saveContentChanges();
+    assert.deepEqual(hidden(), ['Alpha', 'Charlie', 'Delta', 'Echo']);
+    await manager.undoLastSave();
+    assert.deepEqual(hidden(), NAMES);
+});
+
+test('a save that was all done but never answered: Save again reloads the channels and offers Undo', async () => {
+    const { context, manager, tick } = await manageContent();
+    let reloads = 0;
+    context.app = { channelList: { loadChannels: async () => { reloads++; } } };
+    tick('Delta', false);
+    const hide = context.API.channels.bulkHide;
+    context.API.channels.bulkHide = async (items) => { await hide(items); throw new TypeError('Failed to fetch'); };
+    await manager.saveContentChanges();
+    context.API.channels.bulkHide = hide;
+    assert.equal(reloads, 0);
+    await manager.saveContentChanges();
+    assert.equal(reloads, 1);
+    await manager.undoLastSave();
+    assert.deepEqual(hidden(), []);
 });
 
 test('EPG matching and Channel numbers take a channel whose id is the provider’s own as it is, renamed or not', () => {
