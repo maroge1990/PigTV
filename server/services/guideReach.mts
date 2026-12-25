@@ -22,15 +22,20 @@ export function reachOf(ends: number[]): number {
     return sorted[Math.ceil(sorted.length * STRAY) - 1] ?? 0;
 }
 
+/** The time ahead of all channels added up. */
+const aheadOf = (ends: number[], now: number): number => ends.reduce((sum, end) => sum + Math.min(FAR_MS, Math.max(0, end - now)), 0);
+/** Whether a guide has so little left that no other is held against it: it lists nothing, or under RUN_OUT_MS on the average channel. */
+export const runsOut = (ends: number[], now: number): boolean => !ends.length || aheadOf(ends, now) / ends.length < RUN_OUT_MS;
+
 /**
  * Whether the guide with `after` has much less to come than the one with `before`, channels it leaves out included: the time
  * ahead of all channels added up. Not channel by channel, so one whose id the provider changes is not lost. Both as the
  * average for a channel of the old guide, or null when it has not.
  */
 export function muchLess(before: number[], after: number[], now: number): { from: number; to: number } | null {
-    const ahead = (ends: number[]) => ends.reduce((sum, end) => sum + Math.min(FAR_MS, Math.max(0, end - now)), 0);
+    const ahead = (ends: number[]) => aheadOf(ends, now);
     const channels = before.length, from = ahead(before), to = ahead(after);
-    if (!channels || from / channels < RUN_OUT_MS || to >= from * LESS) return null;
+    if (runsOut(before, now) || to >= from * LESS) return null;
     return { from: from / channels, to: to / channels };
 }
 

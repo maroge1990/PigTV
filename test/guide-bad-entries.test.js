@@ -24,7 +24,7 @@ function guide(title, extra = [], { end = '</tv>', first = '' } = {}) {
     return [...lines, ...extra, end].join('\n');
 }
 
-let source, xml, server;
+let source, xml, server, address;
 const listed = title => getDb().prepare('SELECT COUNT(*) AS n FROM epg_live WHERE title = ?').get(title).n;
 const row = title => getDb().prepare('SELECT start_time AS start, end_time AS stop FROM epg_live WHERE title = ?').get(title);
 const status = () => getDb().prepare("SELECT status, error FROM sync_status WHERE source_id = ? AND type = 'epg'").get(source.id);
@@ -43,7 +43,7 @@ before(async () => {
         res.end(['#EXTM3U', ...Array.from({ length: 5 }, (_, i) => `#EXTINF:-1 tvg-id="ch${i}" group-title="G",Channel ${i}\nhttp://p.invalid/live/u/p/${100 + i}.ts`)].join('\n'));
     }).listen(0, '127.0.0.1');
     await once(server, 'listening');
-    const address = `http://127.0.0.1:${server.address().port}`;
+    address = `http://127.0.0.1:${server.address().port}`;
     source = await db.sources.create({ type: 'm3u', name: 'Main', url: `${address}/list.m3u`, epgUrl: `${address}/guide.xml` });
 });
 after(async () => {
@@ -106,6 +106,41 @@ test('a provider that never sends the closing tag is not held for it', async () 
     await read(guide('Third', [], { end: '</tv>\n<!-- made by a tool -->\n' }));
     await read(guide('Fourth', [], { end: '' }));
     assert.equal(listed('Third'), CHANNELS * EACH, 'it sends one now');
+});
+
+test('a guide cut off is read when the one on screen has run out, and from another address', async () => {
+    const cut = title => { const whole = guide(title); return whole.slice(0, Math.floor(whole.length * 0.95)); };
+    try {
+        await db.sources.update(source.id, { epgUrl: `${address}/guide2.xml` });
+        await read(guide('Second', [], { end: '' }));
+        assert.equal(listed('Second'), CHANNELS * EACH, 'nothing says this address ever sends the tag');
+    } finally { await db.sources.update(source.id, { epgUrl: `${address}/guide.xml` }); }
+
+    await read(guide('Third'));
+    await read(cut('Fourth'));
+    assert.equal(listed('Fourth'), 0);
+    getDb().prepare('UPDATE epg_programs SET end_time = ?').run(Date.now() + H); // as time goes by
+    load('services/guideReach.mts').forget(source.id);
+    await read(cut('Fourth'));
+    assert.ok(listed('Fourth') > CHANNELS * EACH * 0.9);
+});
+
+test('a guide in which nothing can be read is an error, tried again; the usual ways to write UTC are read', async () => {
+    await read(guide('New').replaceAll(' +0000"', ' Somewhere"'));
+    assert.equal(status().status, 'error');
+    assert.match(status().error, /None of the programmes/);
+    assert.equal(listed('Old'), CHANNELS * EACH);
+    for (const zone of [' UTC', ' GMT', 'Z', ' +00:00']) assert.equal(parseXmltvDate(`20261225120000${zone}`)?.toISOString(), '2026-12-25T12:00:00.000Z', zone);
+});
+
+test('guide channels listed after their programmes began are saved too', async () => {
+    const lines = ['<tv>'];
+    for (let c = 0; c < 60; c++) {
+        lines.push(`<channel id="mix${c}"><display-name>Mix ${c}</display-name></channel>`);
+        for (let i = 0; i < EACH; i++) lines.push(entry(`mix${c}`, at(base + i * H), at(base + (i + 1) * H), 'Mixed'));
+    }
+    await read([...lines, '</tv>'].join('\n'));
+    assert.equal(getDb().prepare("SELECT COUNT(*) AS n FROM playlist_items WHERE type = 'epg_channel' AND item_id LIKE 'mix%'").get().n, 60);
 });
 
 test('a fault in the text does not make a whole guide look cut off', async () => {

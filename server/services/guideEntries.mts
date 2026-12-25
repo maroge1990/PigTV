@@ -3,7 +3,9 @@
  * out and counted, where it used to end the whole update; a programme without an end gets one; and a file that stops part-way
  * is told from a whole one. Used by loadEpgFile (guideWrite.mts).
  */
+import crypto from 'node:crypto';
 import { getDb } from '../db/sqlite.mts';
+import { runsOut } from './guideReach.mts';
 
 const HOUR_MS = 3600e3;
 /** A programme without an end, whose channel lists nothing for this long after it starts, is left out: when it ends is not known. */
@@ -48,18 +50,21 @@ export async function endProgrammes(sourceId: number, gen: number, endless: Endl
 }
 
 const closedKey = (sourceId: number) => `guide_closed:${sourceId}`;
+const addressMark = (url: string) => crypto.createHash('sha256').update(url).digest('hex').slice(0, 16);
 
 /**
- * Whether a guide stops part-way: it has no closing tag, where the one on screen had. A provider that never sends one is not
- * held for it. `closed` is undefined when the reader does not say.
+ * Whether a guide stops part-way: it has no closing tag, where the last one from this address had. A provider that never sends one
+ * is not held for it, nor is any guide once the one on screen runs out (`onScreen`: its channels' ends): part of one is better then.
+ * `closed` is undefined when the reader does not say.
  */
-export function cutOff(sourceId: number, closed: boolean | undefined): boolean {
-    return closed === false && getDb().prepare<[string], { value: string }>('SELECT value FROM meta WHERE key = ?').get(closedKey(sourceId))?.value === '1';
+export function cutOff(sourceId: number, url: string, closed: boolean | undefined, onScreen: () => number[]): boolean {
+    return closed === false && getDb().prepare<[string], { value: string }>('SELECT value FROM meta WHERE key = ?').get(closedKey(sourceId))?.value === addressMark(url)
+        && !runsOut(onScreen(), Date.now());
 }
 
-/** The guide now on screen: whether it had its closing tag. */
-export function rememberClosed(sourceId: number, closed: boolean | undefined): void {
-    if (closed !== undefined) getDb().prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(closedKey(sourceId), closed ? '1' : '0');
+/** The guide now on screen: where it came from, if it had its closing tag. */
+export function rememberClosed(sourceId: number, url: string, closed: boolean | undefined): void {
+    if (closed !== undefined) getDb().prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(closedKey(sourceId), closed ? addressMark(url) : '');
 }
 
 /** Its guide is taken away: nothing to hold the next one against. */

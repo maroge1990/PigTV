@@ -36,7 +36,7 @@ function parseXmltvDate(dateStr: string | null | undefined) {
     if (!dateStr) return null;
 
     // Format: 20231225120000 +0000
-    const match = dateStr.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?\s*([+-]\d{4})?$/);
+    const match = dateStr.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?\s*([+-]\d{2}:?\d{2}|Z|UTC|GMT)?$/i);
     if (!match) {
         // Try ISO format fallback
         return readable(new Date(dateStr));
@@ -45,9 +45,9 @@ function parseXmltvDate(dateStr: string | null | undefined) {
     const [, year, month, day, hour, minute, second = '00', tz] = match;
     let isoStr = `${year}-${month}-${day}T${hour}:${minute}:${second}`;
 
-    if (tz) {
+    if (tz && /^[+-]/.test(tz)) {
         const tzHours = tz.substring(0, 3);
-        const tzMins = tz.substring(3);
+        const tzMins = tz.slice(-2);
         isoStr += `${tzHours}:${tzMins}`;
     } else {
         isoStr += 'Z';
@@ -283,6 +283,8 @@ interface Batch { channels: XmlObject[] | null; programmes: XmlObject[]; isLast:
 
 /** How much of a guide's end is searched for its closing tag: a comment can follow it. */
 const TAIL = 4096;
+/** Of a guide's faults in the text, the first few are logged: one fault can be on every line. */
+const FAULTS_LOGGED = 5;
 
 /**
  * Parse XMLTV as streaming async generator
@@ -316,6 +318,7 @@ async function* parseStreaming(input: any, batchSize = 1000): AsyncGenerator<Bat
     let rejectNext: ((err: unknown) => void) | null = null;
     const batchQueue: Batch[] = [];
     let ended = false;
+    let faults = 0;
     // #166: a failed download (its deadline, a reset connection, broken gzip) ends the sync with that error,
     // instead of an uncaught stream 'error' and a generator waiting forever.
     let failure: unknown = null;
@@ -354,7 +357,7 @@ async function* parseStreaming(input: any, batchSize = 1000): AsyncGenerator<Bat
     saxStream.on('error', function (this: any, e: Error) {
         this._parser.error = null;
         this._parser.resume();
-        console.warn('XML Parse Warning:', e.message);
+        if (++faults <= FAULTS_LOGGED) console.warn('XML Parse Warning:', e.message);
     });
 
     saxStream.on('opentag', function (node: any) {
@@ -455,6 +458,7 @@ async function* parseStreaming(input: any, batchSize = 1000): AsyncGenerator<Bat
     function finishParsing() {
         if (ended) return;
         saxStream.end();
+        if (faults > FAULTS_LOGGED) console.warn(`XML Parse Warning: ${faults - FAULTS_LOGGED} more`);
         ended = true;
         const batch = {
             channels: !channelsYielded ? channels : null,
