@@ -155,3 +155,17 @@ test('#584: with games under Following it stays there', async () => {
     await settle();
     assert.equal(h.p.list.scope, 'following');
 });
+
+test('#573: a list redrawn while its menu is open waits, and is drawn when the menu closes', async () => {
+    const h = await lists({ pages: { '': { items: [far(1)], nextCursor: null } } });
+    h.p.openUpcoming();
+    await settle();
+    let open = true;
+    h.b.context.UI.menu.isOpen = () => open;
+    h.p.list.items = [far(1), far(2)];
+    h.p.list.draw();
+    assert.deepEqual(h.rows(), ['far1'], 'not under the menu');
+    open = false;
+    h.p.drawWaiting();
+    assert.deepEqual(h.rows(), ['far1', 'far2']);
+});

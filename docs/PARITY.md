@@ -225,7 +225,7 @@ Apple TV was reviewed on screen.
 
 | # | Element | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|
-| H1 | Sport home: three columns Catch up / Live now / Coming up, 3 cards each, headings with a count and ›; no banners, no live row, no sport chips | shipped 1.14.0 | not started (keeps banners, live row and chips) | shipped 1.14.0 (portrait: the three sections stacked) | built, unreleased (Dec 2026 web design); on a phone Live now, Coming up, Catch up | mock4/ |
+| H1 | Sport home: three columns Catch up / Live now / Coming up, 3 cards each, headings with a count and ›; no banners, no live row, no sport chips | shipped 1.14.0 | not started (keeps banners, live row and chips) | shipped 1.14.0 (portrait: the three sections stacked) | built, unreleased (Dec 2026 web design); on a phone Live now, Coming up, Catch up; no Remind me (#573) | mock4/ |
 | H2 | Cards have no buttons: Select acts by context (play live, play the recording, or the Record pop-up), hold opens the card's menu | shipped 1.14.0 | not started | shipped 1.14.0 (tap; touch and hold for the menu) | built, unreleased (Dec 2026 web design); the menu is "⋯" or right-click | mock4/ |
 | H3 | Live now = scoreboard rows; Catch up and Coming up = pack cards with a badge row; F1 and UFC show the competition logo (server `competitionLogo`) | shipped 1.14.0 | not started | shipped 1.14.0 | built, unreleased (Dec 2026 web design) | mock4/, f1.png, ufc.png |
 | H4 | Catch up is built from the recordings list (unwatched sport recordings, newest first); its top line falls back to the recording's own title | shipped 1.14.0 | not started | shipped 1.14.0 | built, unreleased (Dec 2026 web design) | mock4/ |
