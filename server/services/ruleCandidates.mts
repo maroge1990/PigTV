@@ -108,6 +108,8 @@ async function guideOf(now: number, pass: Pass): Promise<Guide> {
     const catalogue = pass.ahead ??= gamesAhead(now);
     return { events, catalogue, listings: await joinOf(catalogue, events, pass) };
 }
+/** So long after its game that, once that is over, a listing is a repeat of it. */
+export const isLate = (g: officialGames.OfficialGame, start: number): boolean => start > g.start + 90 * 60e3;
 /** The listings of each game (fixtureListings), with all it was asked of. One starting long after a game already played is a repeat of it, whatever the channel says. */
 async function joinOf(catalogue: officialGames.OfficialGame[], events: SportEvent[], pass: Pass, all = catalogue): Promise<Joined> {
     const whose = fixtureListings.whoseOf(all), others = pass.others ??= [];
@@ -120,7 +122,7 @@ async function joinOf(catalogue: officialGames.OfficialGame[], events: SportEven
     const listings: Joined = { ...await fixtureListings.listingsOf(catalogue, events as (SportEvent & { league: string })[]) as fixtureListings.Listings<SportEvent>, events, own };
     (pass.joins ??= []).push(listings);
     for (const g of catalogue) {
-        const on = listings.joined.get(g.id)!, late = (ev: SportEvent): boolean => ev.start > g.start + 90 * 60e3;
+        const on = listings.joined.get(g.id)!, late = (ev: SportEvent): boolean => isLate(g, ev.start);
         if (g.state === 'finished' && oneMatch(g) && on.some(late) && sportsFixtures.seenOver(g.id)) listings.joined.set(g.id, on.filter(ev => !late(ev)));
     }
     return listings;

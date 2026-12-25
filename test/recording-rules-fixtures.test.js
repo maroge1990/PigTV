@@ -133,6 +133,34 @@ test('#594: a booking an older build made on the women\'s listing gives way to t
     }
 });
 
+test('#502: a booking of a later showing goes in its last hour once ESPN has said twice that the match is over; not on one word, nor without ESPN, nor one a viewer chose', async () => {
+    const at = NOW + 40 * H, say = state => fixture(AFL, at, 'Collingwood', 'Carlton', { state }), late = at + 3 * H;
+    const start = async (from = late) => {
+        for (const t of ['scheduled_recordings', 'recording_rule_hits', 'recording_rules', 'sport_games', 'sports_dashboard_catalog', 'sports_score_history']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
+        const r = every(); say('scheduled'); events = [listing('AFL: Collingwood v Carlton', from)];
+        await rules.evaluate({ now: NOW, fresh: true });
+        assert.equal(booked(r.id).length, 1);
+        return r;
+    };
+    const over = () => { say('finished'); stamp += 700e3; say('finished'); };
+    stamp = at + 2.5 * H; // seen over then, not at its start
+    let r = await start();
+    say('finished'); rules.checkOffGames(late - 0.5 * H);
+    assert.equal(booked(r.id).length, 1, 'said once');
+    stamp += 700e3; say('finished'); rules.checkOffGames(late - 3 * H);
+    assert.equal(booked(r.id).length, 1, 'hours before');
+    const [s] = booked(r.id);
+    assert.equal(rules.offBooking(s), true, 'nor started');
+    rules.checkOffGames(late - 0.5 * H);
+    assert.deepEqual(starts(r.id), []);
+    r = await start(at - 0.25 * H); over(); rules.checkOffGames(at);
+    assert.equal(booked(r.id).length, 1, 'the game\'s own listing');
+    r = await start(); rules.checkOffGames(late - 0.5 * H); // ESPN not heard again
+    assert.equal(booked(r.id).length, 1, 'nothing said');
+    r = await start(); load('db/recordingsDb.mts').scheduled.choose(booked(r.id)[0].id); over(); rules.checkOffGames(late - 0.5 * H);
+    assert.equal(booked(r.id).length, 1, 'chosen');
+});
+
 test('a repeat of the same game later is not a second recording', async () => {
     const r = every();
     fixture(AFL, NOW + 2 * H, 'Collingwood', 'Carlton');
