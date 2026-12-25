@@ -81,7 +81,10 @@ export async function addUnlistedChannels(source: Source, rows: any[], header: u
         console.log(`[Sync] Backup ${source.name}: ${added} channels the playlist leaves out were added from the provider's own list`);
         return { raw: rawChannels.toRows(cats, streams) };
     } catch (e) {
-        const failed = String(stripUrls(e && (e as Error).message, [source.url, login.url])).slice(0, 160);
+        // A JSON error quotes a piece of the answer, and the login is not saved yet, so the log does not know it.
+        let failed = e instanceof SyntaxError ? 'the answer is not a channel list' : String(stripUrls(e && (e as Error).message, [source.url, login.url]));
+        for (const value of [login.password, login.username]) for (const text of [value, encodeURIComponent(value)]) failed = failed.replaceAll(text, '***');
+        failed = failed.slice(0, 160);
         console.warn(`[Sync] The provider's own list for ${source.name} could not be read, using the playlist alone: ${failed}`);
         return { raw: null, failed };
     }
