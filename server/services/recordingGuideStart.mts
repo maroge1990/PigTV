@@ -93,8 +93,9 @@ export function movedTo(schedule: ScheduledRow, programmes: Airing[], note: Note
         && p.end_time > now && Math.abs(p.start_time - made.start) <= MOVE_WINDOW_MS);
     if (!to || near(to.start_time, schedule.program_start)) return null;
     const end = to.start_time + made.end - made.start;
-    // a listing so long that the recording would stop before it does, or that could leave the game out were its end to change: it stays
-    return gameStart < end && to.end_time <= end + MAX_EXTENSION_MS ? { start: to.start_time, end } : null;
+    // a listing so long that the recording would stop before it does: it stays. One whose game begins past the booking's own length is booked to
+    // its end, which is then the booking's own: the guide shortening it later never leaves the game out
+    return to.end_time <= end + MAX_EXTENSION_MS ? { start: to.start_time, end: gameStart < end ? end : to.end_time } : null;
 }
 
 function readNote(db: Db, schedule: ScheduledRow): Note | null {

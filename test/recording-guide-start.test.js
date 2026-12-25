@@ -140,7 +140,7 @@ test('a game too far ahead for the scores list is followed by its fixture, once 
 });
 
 test('a game now in a listing too long to be recorded whole keeps its time', async () => {
-    for (const [before, moves] of [[90 * MIN, true], [3 * H, false], [5 * H + 45 * MIN, false]]) {
+    for (const [before, moves] of [[90 * MIN, true], [3 * H, true], [5 * H + 45 * MIN, false]]) {
         clean();
         guide([airing(T, { end: T + 2 * H })]);
         const s = await bookGame({ programEnd: T + 2 * H });
@@ -150,6 +150,22 @@ test('a game now in a listing too long to be recorded whole keeps its time', asy
         engine.followGuide();
         assert.deepEqual(times(s.id), moves ? [-before, 2 * H] : [0, 2 * H]);
     }
+});
+
+test('#609: a game that begins late in a long new listing is followed, and a later guide does not cut it off', async () => {
+    guide([airing(T, { end: T + 2 * H })]);
+    const s = await bookGame({ programEnd: T + 2 * H });
+    plays(T + 5 * H); // ten minutes past the booking's own two hours in the listing
+    guide([other(T, T + 3 * H), airing(T + 3 * H, { end: T + 7 * H })]);
+    engine.followGuide();
+    assert.deepEqual(times(s.id), [3 * H, 7 * H]);
+    guide([other(T, T + 3 * H), airing(T + 3 * H, { end: T + 4 * H }), other(T + 4 * H, T + 7 * H)]);
+    engine.followGuide();
+    assert.deepEqual(times(s.id), [3 * H, 7 * H], 'the listing made shorter');
+    plays(T);
+    guide([airing(T, { end: T + 2 * H })]);
+    engine.followGuide();
+    assert.deepEqual(times(s.id), [0, 2 * H], 'back, as long as it was made');
 });
 
 test('one booked from the guide is a game too, when its title names one', async () => {

@@ -251,7 +251,7 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
 - **A game's booking made by hand follows the game** (D-97, `recordingGuideStart.mts`). No other does: a guide alone proves no move, as it
   can be wrong, rename a programme or list a repeat. After a guide update, with its programme gone from its time and before it has begun, one for a game
   (linked, or named by its title as for its end) whose official start (the fixture's once settled, else the scores list's) was inside its time goes, up to 6 h, to the airing of its title that has that
-  start now, unless that listing is over 3 h longer than the booking (its end could not be followed that far) or the game begins past the booking's own length in it. Anything else keeps its start; a later end is followed as before. It goes back at once when the guide has the programme at
+  start now, unless that listing is over 3 h longer than the booking (its end could not be followed that far). Where the game begins past the booking's own length in it, the booking is made as long as the listing. Anything else keeps its start; a later end is followed as before. It goes back at once when the guide has the programme at
   the time it was made for again. `schedule_airing` keeps what this needs, written with the move. A request for a time it was moved
   from (sent twice, or from a guide read before) gets this booking, not a second one; with another episode there now it is refused, unless its
   description is that episode's.
