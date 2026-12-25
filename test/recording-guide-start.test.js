@@ -278,6 +278,38 @@ test('#609: one a viewer has put on another channel at its new time stays there 
     assert.deepEqual(times(s.id), [2 * H, 3 * H]);
 });
 
+test('#609: one a viewer has put on another copy with the same guide goes on following its game, away and back', async () => {
+    const d = sqlite.getDb();
+    d.prepare(`INSERT OR IGNORE INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, tvg_id, stream_url)
+               VALUES (?, ?, 'pos_4', 'live', 'Fox Cricket 501 FHD', 'Sport', 0, 4, 's504', 'fox.au', 'http://strong.invalid/live/u/p/504.ts')`).run(`${A.id}:pos_4`, A.id);
+    const put = (s, by) => assert.ok(engine.moveScheduled(s.id, { sourceId: A.id, channelItemId: 'pos_4', channelName: 'Fox Cricket 501 FHD', programStart: T + by, programEnd: T + by + H }).row);
+    for (const listed of [true, false]) { // whether the guide has its programme at its time when the viewer does that
+        clean();
+        guide([airing(T)]);
+        const one = await bookGame();
+        if (!listed) guide([other(T)]);
+        put(one, 0);
+        plays(T + 2 * H); guide([other(T), airing(T + 2 * H)]); engine.followGuide();
+        assert.equal(times(one.id)[0], 2 * H, `moved later (${listed})`);
+
+        clean();
+        const two = await movedGame(2 * H);
+        if (!listed) guide([other(T + 2 * H)]);
+        put(two, 2 * H);
+        plays(T); guide([other(T + 2 * H)]); engine.followGuide();
+        assert.deepEqual(times(two.id), [0, H], `back to its first time, before the guide has it there (${listed})`);
+
+        clean();
+        const three = await movedGame(2 * H);
+        if (!listed) guide([other(T + 2 * H)]);
+        put(three, 2 * H);
+        const { execFileSync } = require('node:child_process');
+        const said = execFileSync(process.execPath, [path.join(__dirname, '..', 'server', 'tools', 'unmoveBookings.mts'), d.name], { encoding: 'utf8' });
+        assert.match(said, /\n1 booking\(s\)/, 'the guide moved it, not the viewer');
+        assert.deepEqual(times(three.id), [0, H]);
+    }
+});
+
 test('it is recorded at its new time', async () => {
     guide([airing(T), other(T + H)]);
     const s = await bookGame();
