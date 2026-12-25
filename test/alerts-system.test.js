@@ -252,6 +252,17 @@ test('a subscription is told seven days before it ends and one day before', asyn
     assert.match(texts()[0], /^Your main TV provider’s subscription ends on \w{3} \d+ \w+\.$/);
 });
 
+test('#565: a subscription that comes to its last week after a failed first look is still told', async () => {
+    const at = Date.now();
+    sqlite.getDb().prepare('INSERT INTO provider_accounts (source_id, exp_date, checked_at, ok) VALUES (?, ?, ?, 1)').run(main.id, at + 7 * DAY + 30e3, at);
+    device(mark, 1);
+    sqlite.getDb().exec('ALTER TABLE alert_episodes RENAME TO alert_episodes_away'); // the looks fail
+    try { await alerts.joined(at); await pass(at); } finally { sqlite.getDb().exec('ALTER TABLE alert_episodes_away RENAME TO alert_episodes'); }
+    await pass(at + MIN);
+    assert.equal(asked.length, 1);
+    assert.match(texts()[0], /subscription ends on/);
+});
+
 test('a new device is told to admins, but not to whoever holds it; what was there before is not told', async () => {
     const pairOne = async (user, name) => { const { code } = deviceAuth.startPairing({ name, platform: 'tvOS' }); return deviceAuth.approvePairing(code, await db.users.getById(user.id)).deviceId; };
     await pairOne(mark, 'Old');
