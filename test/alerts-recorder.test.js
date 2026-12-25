@@ -22,7 +22,7 @@ const pushSend = load('services/pushSend.mts');
 const recorderStart = load('services/recorderStart.mts');
 
 const MIN = 60e3, HOUR = 60 * MIN;
-let apple, asked = [], status = 200, mark, anna, other, works, since;
+let apple, asked = [], status = 200, bad = {}, mark, anna, other, works, since;
 const real = { error: console.error, warn: console.warn, log: console.log };
 const pass = after => alerts.pass(() => since + after);
 const told = () => asked.map(a => [a.token, a.body.aps.alert.body]);
@@ -34,7 +34,7 @@ before(async () => {
     apple.on('stream', (stream, headers) => {
         let text = '';
         stream.setEncoding('utf8'); stream.on('data', d => { text += d; });
-        stream.on('end', () => { asked.push({ token: headers[':path'].split('/').at(-1), body: JSON.parse(text) }); stream.respond({ ':status': status }); stream.end(status === 200 ? '' : JSON.stringify({ reason: 'InternalServerError' })); });
+        stream.on('end', () => { asked.push({ token: headers[':path'].split('/').at(-1), body: JSON.parse(text) }); const [code, reason] = bad[asked.at(-1).token] ?? [status, 'InternalServerError']; stream.respond({ ':status': code }); stream.end(code === 200 ? '' : JSON.stringify({ reason })); });
     });
     await new Promise(r => apple.listen(0, '127.0.0.1', r));
     pushSend.tuning.origin = `http://127.0.0.1:${apple.address().port}`;
@@ -49,7 +49,7 @@ before(async () => {
 });
 after(() => { Object.assign(console, real); recorderStart.stop(); other.close(); apple.close(); sqlite.getDb().close(); removeSandbox(sandbox); });
 beforeEach(() => {
-    asked = []; status = 200; works = false;
+    asked = []; status = 200; bad = {}; works = false;
     alerts._reset();
     sqlite.getDb().exec('DELETE FROM push_devices; DELETE FROM alert_prefs; DELETE FROM alert_facts; DELETE FROM alerts; DELETE FROM alert_sends; DELETE FROM alert_episodes;');
     device(mark, 1); device(anna, 2);
@@ -108,4 +108,28 @@ test('the switch turns it off, and quiet hours hold it until they end', async ()
         await pass(20 * MIN); assert.deepEqual(told(), []);
         await pass(61 * MIN); assert.deepEqual(told(), [['0001', OFF]]);
     } finally { mend(); }
+});
+
+test('one device Apple refuses holds up no other, and one whose address was dead is told at its new one', async () => {
+    bad = { '0001': [400, 'DeviceTokenNotForTopic'], '0003': [410, 'Unregistered'] };
+    device(mark, 3);
+    breakIt();
+    try {
+        await pass(10 * MIN);
+        assert.deepEqual(asked.map(a => a.token).sort(), ['0001', '0003']);
+        other.exec('ROLLBACK');
+        device(mark, 4);
+        alertDevices.register({ installId: 'i3', userId: mark.id, epoch: 0, deviceId: null, token: '0033', name: null, platform: 'iPhone', on: true });
+        other.exec('BEGIN IMMEDIATE');
+        await pass(12 * MIN);
+        assert.deepEqual(asked.slice(2).map(a => a.token).sort(), ['0004', '0033']);
+    } finally { mend(); }
+});
+
+test('a device told that it is off, at another address by the time it runs, is told so there and not twice', async () => {
+    breakIt();
+    try { await pass(10 * MIN); } finally { mend(); }
+    alertDevices.register({ installId: 'i1', userId: mark.id, epoch: 0, deviceId: null, token: '0011', name: null, platform: 'iPhone', on: true });
+    await pass(12 * MIN); await pass(13 * MIN);
+    assert.deepEqual(told(), [['0001', OFF], ['0011', ON]]);
 });

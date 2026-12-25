@@ -23,9 +23,12 @@ const TITLE = 'Recorder';
 const kind: Kind = { id: 'recorderOff', group: 'system', adminOnly: true, mergeMs: 1, category: 'SERVER', still: () => false, words: () => null };
 const kinds = [kind];
 
-/** The devices that have been dealt with, for the time off now; `heard`: the alert reached it, so its end does too. */
-const told = new Map<string, { heard: boolean }>();
-let waitUntil = 0; // Apple could not be reached, or refuses the key
+/** The devices that have been dealt with, for the time off now, each at its address. `heard`: the alert reached it, so its end does too. */
+const told = new Map<string, { heard: boolean; token: string }>();
+const isDone = (d: PushDevice): boolean => { const t = told.get(d.install_id); return Boolean(t && (t.heard || t.token === d.token)); };
+const idOf = (d: PushDevice): string => `${d.install_id} ${d.token}`;
+/** Not before then: '' for all (Apple could not be reached, or refuses the key), else one device. */
+const waits = new Map<string, number>();
 
 /** Admins' devices that want this alert, and may have it at this hour. */
 async function wanted(now: number): Promise<PushDevice[]> {
@@ -45,12 +48,14 @@ async function send(devices: PushDevice[], body: string, clock: () => number, do
     const line: Connection = pushSend.connect(key);
     try {
         for (const d of devices) {
-            const now = clock(), outcome = await line.send({ deviceToken: d.token, collapseId: kind.id, expiresAt: now + KEEP_MS, payload: {
+            const now = clock();
+            if ((waits.get(idOf(d)) ?? 0) > now) continue;
+            const outcome = await line.send({ deviceToken: d.token, collapseId: kind.id, expiresAt: now + KEEP_MS, payload: {
                 aps: { alert: { title: TITLE, body }, sound: 'default', 'thread-id': kind.group, category: kind.category, 'interruption-level': 'active' },
                 pigtv: { kind: kind.id, to: d.install_id } } }, now);
             if (outcome.result !== 'later') { done(d, outcome.result === 'sent'); continue; }
             console.warn(`[Alerts] The alert about the recorder waits: Apple's push service said ${outcome.reason}`);
-            waitUntil = now + outcome.waitMs;
+            waits.set(outcome.stop ? '' : idOf(d), now + outcome.waitMs);
             if (outcome.stop) return;
         }
     } finally { line.close(); }
@@ -59,15 +64,15 @@ async function send(devices: PushDevice[], body: string, clock: () => number, do
 /** One look, each minute (alerts.mts). */
 async function look(clock: () => number): Promise<void> {
     const { running, since, reason } = recorderStart.state(), now = clock();
-    if (now < waitUntil) return;
+    if ((waits.get('') ?? 0) > now) return;
     if (running === false && since !== null && now - since >= OFF_MS) {
-        const devices = (await wanted(now)).filter(d => !told.has(d.install_id));
-        await send(devices, `PigTV’s recorder could not start, so nothing is being recorded. ${reason ?? ''}`.trim(), clock, (d, heard) => { told.set(d.install_id, { heard }); });
+        const devices = (await wanted(now)).filter(d => !isDone(d));
+        await send(devices, `PigTV’s recorder could not start, so nothing is being recorded. ${reason ?? ''}`.trim(), clock, (d, heard) => { told.set(d.install_id, { heard, token: d.token }); });
     } else if (running && told.size) {
-        for (const [id, { heard }] of told) if (!heard || !alertDevices.get(id)) told.delete(id);
+        for (const [id, { heard }] of told) if (!heard) told.delete(id);
         await send((await wanted(now)).filter(d => told.has(d.install_id)), 'PigTV’s recorder is running again.', clock, d => { told.delete(d.install_id); });
     }
 }
 
-function _reset(): void { told.clear(); waitUntil = 0; }
+function _reset(): void { told.clear(); waits.clear(); }
 export { kinds, look, _reset };
