@@ -2039,6 +2039,7 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 | `dataStale` | The guide runs out within 36 hours, or fixtures a recording rule needs are a day old, and once more, as critical, at three days; when they update again | | `SERVER` |
 | `newDevice` | A device was paired, by anyone; not to that device itself, whose own changes to the switches and quiet hours do not count for it | | `NEW_DEVICE` |
 | `backupFailed` | Two nights without a database backup; when there is one | | `SERVER` |
+| `recorderOff` | The recorder could not start and has been off for 10 minutes, booked recordings or not; when it runs again | | `SERVER` |
 
 - The payload: `aps.alert` `{ title, body }`, `thread-id` = the group, `category` (the app's buttons), `interruption-level`
   (`time-sensitive` only for Remind me and a clash within the hour), and `pigtv`: `{ kind, scheduleId, recordingId? }` or `{ kind, gameId, badges? }` for one (the server's own: `{ kind }`), `{ kind, count }`
@@ -2074,4 +2075,5 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
   says how it is in the morning. A game put off is told as on again whenever it gets a new day. `recordingReady` about a game takes the place of that game's own alert.
 - The server's own alerts never name a provider ("Your main TV provider"). Only an admin's `kinds` have them. A problem is said
   once, its end (once it has held for 10 minutes) once to who was told of it, the same one again once its end was told, else no sooner
-  than two hours later, and again each day it lasts only while a recording is due within a day.
+  than two hours later, and again each day it lasts only while a recording is due within a day. `recorderOff` is remembered only while the
+  server runs (its cause is a database that cannot be written to): once a run, also to a device that registers meanwhile.
