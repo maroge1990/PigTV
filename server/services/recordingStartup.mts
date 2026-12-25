@@ -149,6 +149,7 @@ function spawnedAt(workDir: string): number { try { return fs.statSync(path.join
  * `unsure`, that cannot be told yet: nothing in the folder is changed or believed, and its next part waits until it can (nextEpoch).
  */
 function resumeSegmentedOnStartup(schedule: ScheduledRow, fates: Map<number, Fate>): boolean {
+    if (engine!.continuations.has(schedule.id)) return true; // #653: an earlier try of this start took it up; its gap is noted already
     const rec = schedule.recording_id ? recordingsDb.getById(schedule.recording_id) : null;
     if (!rec || !rec.work_dir || rec.segment_state !== 'capturing') return false;
     // #302 (Opus L2): where the gap starts, read before sealing (a seal appends to the playlist, moving its mtime). The

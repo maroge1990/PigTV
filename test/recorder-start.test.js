@@ -71,3 +71,21 @@ test('#653: a database it cannot write to at the first start of a build: said, a
         await stopServer(server);
     }
 });
+
+for (const [table, column] of [['push_devices', 'seq'], ['recording_rules', 'asked_at']]) test(`#653: a column that could not be added is not taken for one that is there (${table})`, async () => {
+    const other = new Database(path.join(sandbox, 'data/content.db'));
+    const has = () => other.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = '${column}'`).get() !== undefined;
+    let server;
+    try {
+        other.exec(`ALTER TABLE ${table} DROP COLUMN ${column}; BEGIN IMMEDIATE`);
+        server = await startServer({ cwd: sandbox, env });
+        await until('health says it is not running', async () => (await health(server)).recorder === false);
+        other.exec('COMMIT');
+        await until('the recorder runs', async () => (await health(server)).recorder === true);
+        assert.ok(has(), 'and the database is whole');
+    } finally {
+        if (other.inTransaction) other.exec('ROLLBACK');
+        other.close();
+        await stopServer(server);
+    }
+});

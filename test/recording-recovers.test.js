@@ -943,6 +943,16 @@ for (const state of ['finishing', 'moving', 'capturing']) test(`#580: nor is a r
     assert.equal(piece(path.join(workRoot, keptOf(id)[0])), 'ANOTHER PROGRAMME');
 });
 
+test('#653: a start tried again keeps the length of the gap the first try found', async () => {
+    const { id, workDir } = stopped();
+    const lost = new Date(Date.now() - 600e3);
+    fs.utimesSync(path.join(workDir, 'e1', 'archive.m3u8'), lost, lost);
+    await engine._reconcileOnStartup();
+    await engine._reconcileOnStartup();
+    await until(() => captures().length === 1, 'it goes on');
+    assert.match(recordings.getById(id).error, /^Gaps: 1, (?:59|60)\d s in all/);
+});
+
 test('#580: a folder that cannot be renamed is left alone, also when its recording is deleted', async () => {
     const { s, id, workDir } = stopped({ its: 'of-another-database' });
     const rename = fs.renameSync;
