@@ -14,8 +14,8 @@ train up to 1.7.0 is in [`ROADMAP-2026-12-14.md`](docs/archive/ROADMAP-2026-12-1
   improvement is its own later commit.
 - **Server:** main is 4.3.7 (build 1183), converted to TypeScript. It has been live since 23 Dec, installed by its exact
   image ID; `:latest` comes back when the restructure ends (plan, decision 9).
-- **App:** main is 1.30.0 (build 856). The move, the split into areas, the quicker tests, the page data split and the look fixes
-  for every area are done.
+- **App:** main is 1.33.0 (build 904). The move, the split into areas, the quicker tests, the page data split, the look fixes
+  for every area and the new iPhone screens are done.
 - **The Mac is one lane:** one job on it at a time, in the order below.
 
 ## Order of work
@@ -26,9 +26,9 @@ protection, bugs found by the rewrite, web fixes, deleting a provider safely.
 
 **App,** each its own build:
 
-1. **What people see, up to three areas per build, each area its own commit (Mark, 25 Dec):** 1.31.0 the new iPhone Sport home ·
-   1.32.0 the new iPhone Recordings, TV Guide and Search · the new iPhone Settings and Player · app alerts · the audits' fixes in
-   two builds. The internal work left goes in small steps, in front of a build that changes the same code.
+1. **What people see, up to three areas per build, each area its own commit (Mark, 25 Dec):** 1.33.1 the audits' fixes for
+   the TV Guide, Search and Recordings · 1.34.0 app alerts · 1.35.0 the audits' fixes for Sport, the player and Settings · the
+   internal work left, one small step per build, up to 2.0.0 · fixes for the bugs found while testing on the devices.
 2. **Tests:** one full run per TestFlight. Once the short level is proven, a fixes-only version (0.0.1) runs the changed area plus
    a smoke check (for shared code, every area that uses it), with a full run each night; features keep the full run.
    Each build is tested on GitHub's Macs one step ahead; the MacBook's full run decides and uploads (Mark, 25 Dec).
