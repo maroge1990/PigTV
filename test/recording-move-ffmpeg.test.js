@@ -171,6 +171,24 @@ test('radio, which never has a picture, is kept too: no copy is opened for it', 
     assert.deepEqual([asked.copy0, parts(s), rowOf(s).error], [undefined, 1, null]);
 });
 
+test('a clock set back an hour delays neither the next look nor the next try of a copy', { skip }, async () => {
+    const s = await onMain(['mute'], true);
+    const lines = [], log = console.log, now = Date.now;
+    console.log = (...a) => { lines.push(a.join(' ')); };
+    try {
+        await engine.tick();
+        await until(() => lines.some(l => /; it stays on Main/.test(l)), 'turned down');
+        await until(() => !open.copy0, 'let go', 2000);
+        sends.copy0 = 'good';
+        const back = now() - 3600000, from = now();
+        Date.now = () => back + (now() - from);
+        await engine.tick();
+        const end = now() + 12000;
+        while (parts(s) < 2 && now() < end) await sleep(50);
+        assert.equal(parts(s), 2, 'looked, tried again and moved');
+    } finally { Date.now = now; console.log = log; }
+});
+
 test('a cancel cuts the look at a stream short', { skip }, async () => {
     const s = await onMain(['good'], true);
     const real = move.checks.lacks;

@@ -47,6 +47,9 @@ const tried: Map<string, number> = new Map();
 /** The recordings a copy is being tried for. */
 const trying: Set<number> = new Set();
 
+/** Is `until`, noted `ms` before it, still ahead? Further ahead than that, the clock was set back since: that never makes it wait longer. */
+const waits = (until: number, ms: number, now: number): boolean => until > now && until - now <= ms;
+
 /** On each tick, for every recording on such a stream. Not waited for: a trial takes some seconds. */
 export function moveToCopies(stopTime: StopTime): void {
     for (const entry of active.values()) if (entry.retried && !trying.has(entry.recordingId)) void moveOn(entry, stopTime);
@@ -58,7 +61,7 @@ export async function moveOn(entry: CaptureEntry, stopTime: StopTime): Promise<v
     const stays = (): boolean => !!entry.moveTo || entry.stopRequested || !!entry.leaveForRestart || entry.stalled || !!entry.fastRead || !!entry.feedLost
         || active.get(schedule.id) !== entry || stopTime(schedule) - Date.now() < tuning.leftMs;
     const mark = (c: Candidate): string => `${recordingId}|${streamKey(c)}`;
-    if (trying.has(recordingId) || stays() || Date.now() < (entry.lookAt ?? 0)) return;
+    if (trying.has(recordingId) || stays() || waits(entry.lookAt ?? 0, tuning.everyMs, Date.now())) return;
     trying.add(recordingId);
     let trial: Trial | null = null;
     // A look at the stream is cut short with its recording: its ffmpeg would go on for up to checkMs.
@@ -67,7 +70,7 @@ export async function moveOn(entry: CaptureEntry, stopTime: StopTime): Promise<v
     try {
         const settings = await settingsDb.get(), route = await routeFor(schedule, entry.route.candidates);
         const now = Date.now(), copies = [...route.candidates, ...(route.held ?? [])].filter(c => streamKey(c) !== streamKey(own) && providerRouting.onlyDropped(c) && !hasWrongSound(c)
-            && now >= (tried.get(mark(c)) ?? 0) && now - failedAt(c) >= tuning.restMs && isFree(c, settings));
+            && !waits(tried.get(mark(c)) ?? 0, tuning.againMs, now) && !waits(failedAt(c) + tuning.restMs, tuning.restMs, now) && isFree(c, settings));
         if (!copies.length || newestPieces(entry.outputPath, tuning.seconds).length === 0) return;
         const format = await formatOfRecording(entry.segmented.workDir), wrong = format ? await wrongWith(entry.outputPath, format, gone.signal) : undefined;
         if (!wrong) entry.lookAt = Date.now() + tuning.everyMs;
