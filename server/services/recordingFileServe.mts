@@ -223,7 +223,7 @@ function preconditionStatus(req: Request, etag: string, lastModifiedMs: number):
 // and which file differ. Async to avoid blocking the event loop on slow
 // network shares (SMB); callers must await it. #514: `stereo` sends the file as the web plays it: the hidden stereo copy
 // shown and the Dolby track hidden, by the names of two boxes in its index. Another file to HTTP, so with an ETag of its own.
-async function serveWithRangeSupport(req: Request, res: Response, filePath: string, contentType: string, { finished = true, movedAway = () => false, stereo = false, part = null }: { finished?: boolean; movedAway?: () => boolean; stereo?: boolean; part?: { from: number; bytes: number; name: string } | null } = {}): Promise<unknown> {
+async function serveWithRangeSupport(req: Request, res: Response, filePath: string, contentType: string, { finished = true, movedAway = () => false, stereo = false, part = null }: { finished?: boolean; movedAway?: () => boolean; stereo?: boolean; part?: { from: number; bytes: number; whole: number; name: string } | null } = {}): Promise<unknown> {
     // #289: bounded for a file on the share. #374: which file it is (device, inode, size, times), not only its size: the
     // validators below come from it, and the bytes are read only from that very file (sendBytes).
     // D-83: a finished recording is never written in place (every writer makes a new file and renames it into place); its
@@ -242,7 +242,8 @@ async function serveWithRangeSupport(req: Request, res: Response, filePath: stri
     const edits: Edit[] = sound ? [{ at: sound.dolbyAt, bytes: Buffer.from('free') }, { at: sound.stereoAt, bytes: Buffer.from('trak') }] : [];
     const [, , size, mtimeNs] = identity.split(':');
     // #554: `part`: only those bytes of the file, as a download of its own (a part of a recording that changed format).
-    if (part && part.from + part.bytes > Number(size)) return res.status(404).json({ error: 'Recording file not found' });
+    // #563: its positions fit only the file they were measured on; one replaced by hand has another size.
+    if (part && part.whole !== Number(size)) return res.status(404).json({ error: 'Recording file not found' });
     const fileSize = part ? part.bytes : Number(size), base = part?.from ?? 0;
     // Validators, so a client can resume an interrupted download (iPad offline downloads: URLSession keeps resume data
     // only when the answer has an ETag or Last-Modified, and resumes with If-Range).

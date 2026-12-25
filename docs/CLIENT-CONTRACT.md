@@ -460,7 +460,7 @@ default). Recordings made before, or with the old switch off, are unchanged.
   It is a note, not a failure: the recording plays through `/:id/playback` as any other but for that `.ts`, whose playback answers 500 with an `error` to
   show (polled: `reason` `remux-failed`, as before, and `code` `parts-only`: asking again can't help) since any MP4 of it would lack a part (#559). Where the picture's codec changes the note also says "in a browser the picture stops at 0:20:00; it
   continues on Apple TV, iPad and iPhone (downloaded, in VLC)"; a part that came with sound alone, "no picture was sent from … to …". `segment_original` is the kept file, all parts in one `.ts`, of which players show one format.
-  Where the parts have to be fetched one by one (no MP4, or one that lacks something) `segment_parts` lists them, and `/:id/download?part=N` (from 1, additive) sends one as a file; else it is null or `[]`.
+  Where the parts have to be fetched one by one (no MP4, or one that lacks something) `segment_parts` lists them, and `/:id/download?part=N` (from 1, additive) sends one as a file (404 also when the kept file is no longer the size they were measured on, #563); else it is null or `[]`.
 - Once the recording is finished its playlists answer 404: the client then plays the finished recording (`/:id/playback`),
   at the same position.
 - Since 0456 (#17) the watch copy runs from the start of every segmented recording, not from the first `/watch`, so the

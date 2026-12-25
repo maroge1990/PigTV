@@ -176,7 +176,8 @@ router.get('/:id/download', recordingSendLog, async (req, res) => {
         if (req.query.part !== undefined) {
             const parts = JSON.parse(rec.segment_parts || '[]') as PartRange[], part = parts[Number(req.query.part) - 1];
             if (!part || !rec.segment_original) return res.status(404).json({ error: 'This recording has no such part' });
-            return await serveWithRangeSupport(req, res, rec.segment_original, 'video/mp2t', { part: { ...part, name: `${rec.title || 'recording'} (part ${Number(req.query.part)} of ${parts.length}).ts` } });
+            const whole = parts.reduce((n, p) => n + p.bytes, 0); // every byte of the original is in one of them
+            return await serveWithRangeSupport(req, res, rec.segment_original, 'video/mp2t', { part: { ...part, whole, name: `${rec.title || 'recording'} (part ${Number(req.query.part)} of ${parts.length}).ts` } });
         }
         const downloadName = `${rec.title || 'recording'}${path.extname(rec.file_path)}`;
         await serveDownload(req, res, rec.file_path, downloadName, { finished: rec.status === 'completed', movedAway: () => moved(rec) });
