@@ -131,7 +131,8 @@ function write(part: Part, answer: Raw, answers: Answer[], now: number, asked: n
         if (!unset) for (const [id, state] of offIds(json, league, source)) if (!read.has(id)) facts.push({ id, league, asked, state }); // off, though its date or a side cannot be read
     }
     const news = db.transaction(() => {
-        const mark = db.prepare('INSERT OR REPLACE INTO sport_season_reads (league, source, dates, read_at) VALUES (?, ?, ?, ?)');
+        const mark = db.prepare(`INSERT INTO sport_season_reads (league, source, dates, read_at, before_at) VALUES (?, ?, ?, ?, 0)
+            ON CONFLICT (league, source, dates) DO UPDATE SET before_at = read_at, read_at = excluded.read_at`);
         const rest = seasonTours.restOf(part.source, part.dates, answer), due = db.prepare('INSERT OR IGNORE INTO sport_season_reads (league, source, dates, read_at) VALUES (?, ?, ?, 0)');
         for (const league of leaguesOf(part)) {
             mark.run(league, part.source, part.dates, now);
@@ -146,18 +147,19 @@ function write(part: Part, answer: Raw, answers: Answer[], now: number, asked: n
 /**
  * #544: the stored games still to come, for a list people read (officialGames.coming), without those ESPN has dropped (a
  * game given another id, an "if necessary" game no longer needed): the store keeps them, since an answer that leaves a game
- * out may be a bad one. Every answer the game's day falls in must have been read since, so none goes while ESPN is out of reach.
+ * out may be a bad one. Every answer the game's day falls in must have been read since, so none goes while ESPN is out of
+ * reach; and twice (#548), so none goes for one bad answer after a day without any.
  */
 function coming(leagues: string[], from: number, to: number | null): officialGames.OfficialGame[] {
-    const reads = new Map<string, { source: string; dates: string; read_at: number }[]>();
-    for (const r of sqlite.getDb().prepare<[string], { league: string; source: string; dates: string; read_at: number }>(
-        'SELECT league, source, dates, read_at FROM sport_season_reads WHERE league IN (SELECT value FROM json_each(?))').all(JSON.stringify(leagues))) {
+    const reads = new Map<string, { source: string; dates: string; read_at: number; before_at: number | null }[]>();
+    for (const r of sqlite.getDb().prepare<[string], { league: string; source: string; dates: string; read_at: number; before_at: number | null }>(
+        'SELECT league, source, dates, read_at, before_at FROM sport_season_reads WHERE league IN (SELECT value FROM json_each(?))').all(JSON.stringify(leagues))) {
         (reads.get(r.league) || reads.set(r.league, []).get(r.league)!).push(r);
     }
     const feeds = officialGames.lastSeen(leagues.filter(l => sportFeeds.has(l)));
-    const known = new Map<string, number>(); // competition, ESPN path and day -> that answer: a season has many games a day
-    const readAt = (g: officialGames.OfficialGame): number => {
-        if (feeds.has(g.league)) return feeds.get(g.league)!;
+    const known = new Map<string, number>(); // competition, ESPN path and day -> since when it counts as dropped: a season has many games a day
+    const goneAt = (g: officialGames.OfficialGame): number => {
+        if (feeds.has(g.league)) return feeds.get(g.league)! - DROPPED_MS;
         const key = `${g.league}|${g.id.slice(0, g.id.lastIndexOf(':'))}|${Math.floor(g.start / DAY)}`;
         return known.get(key) ?? known.set(key, answered(g)).get(key)!;
     };
@@ -165,10 +167,10 @@ function coming(leagues: string[], from: number, to: number | null): officialGam
         const all = reads.get(g.league) ?? [], own = all.filter(r => g.id.startsWith(`espn:${r.source}:`));
         // the days around it too: ESPN's days are the United States', and a month's answer can miss its last one
         const days = [-DAY, 0, DAY].map(d => new Date(g.start + d).toISOString().slice(0, 10).replaceAll('-', ''));
-        const at = (own.length ? own : all).filter(r => days.some(d => d.startsWith(r.dates))).map(r => r.read_at);
+        const at = (own.length ? own : all).filter(r => days.some(d => d.startsWith(r.dates))).map(r => Math.min(r.read_at - DROPPED_MS, r.before_at ?? Infinity));
         return at.length ? Math.min(...at) : 0;
     };
-    return officialGames.coming(leagues, from, to).filter(({ game, seenAt }) => seenAt >= readAt(game) - DROPPED_MS).map(x => x.game);
+    return officialGames.coming(leagues, from, to).filter(({ game, seenAt }) => seenAt >= goneAt(game)).map(x => x.game);
 }
 
 /** Forget what is over, and the competitions nobody needs any more. */

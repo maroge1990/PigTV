@@ -101,6 +101,20 @@ test('a game an answer leaves out stays as it was, however many do and whatever 
     assert.equal(official.stateOf(id(1)), 'finished', 'said to be over');
 });
 
+// #548: the collector's list was hidden for a day by one empty answer after a day without any
+test('after a missed day one empty answer hides no game to come; one left out by two reads in a row goes', () => {
+    const listed = () => season.coming(['AFL'], NOW, null).map(g => g.id.split(':').pop());
+    save([event(1, NOW + 90 * DAY), event(2, NOW + 91 * DAY)]);
+    save([], NOW + 2 * DAY);
+    assert.deepEqual(listed(), ['1', '2']);
+    save([event(1, NOW + 90 * DAY)], NOW + 3 * DAY);
+    assert.deepEqual(listed(), ['1'], 'the second read without it');
+    // read last by an older build, which did not note the read before: as that build decided
+    save([event(1, NOW + 90 * DAY)], NOW + 4 * DAY);
+    sqlite.getDb().prepare('UPDATE sport_season_reads SET before_at = NULL, read_at = ?').run(NOW + 6 * DAY);
+    assert.deepEqual(listed(), []);
+});
+
 test('a game is said to be off though its date or a side cannot be read, by the season and the collector', async () => {
     const off = (n) => { const e = event(n, NOW + DAY, { state: 'STATUS_POSTPONED' }); e.date = e.competitions[0].date = 'TBD'; if (n === 2) e.competitions[0].competitors.pop(); return e; };
     save([event(1, NOW + DAY), event(2, NOW + DAY)]);

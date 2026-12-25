@@ -706,7 +706,7 @@ test('#544 L1, L2: months stored without a series name are read again after an u
     t.after(clearSeason); t.after(forgetReads);
     const db = load('db/sqlite.mts').getDb(), season = load('services/seasonStore.mts');
     const due = () => db.prepare("SELECT league FROM sport_season_reads WHERE read_at = 0").all().map(r => r.league);
-    for (const l of ['Cricket', 'BBL']) db.prepare('INSERT INTO sport_season_reads VALUES (?, ?, ?, ?)').run(l, 'cricket/scorepanel', '202612', NOW);
+    for (const l of ['Cricket', 'BBL']) db.prepare('INSERT INTO sport_season_reads (league, source, dates, read_at) VALUES (?, ?, ?, ?)').run(l, 'cricket/scorepanel', '202612', NOW);
     store({ id: 'espn:cricket/1:1', league: 'Cricket', start: NOW + 5 * DAY, sides: ['India', 'Pakistan'], competition: null }, bbl(1, NOW + 5 * DAY));
     season.rereadUnnamed();
     assert.deepEqual(due(), [], 'a series ESPN gives no name is read already');

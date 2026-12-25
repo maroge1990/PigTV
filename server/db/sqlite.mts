@@ -575,6 +575,7 @@ export function initSchema(): void {
             PRIMARY KEY (league, source, dates)
         );
     `);
+    addColumn(db, 'ALTER TABLE sport_season_reads ADD COLUMN before_at INTEGER'); // #548: when the read before that one was (0: none); null: not known, read by an older build
     // 0162: the [from, to) window the LAST SUCCESSFUL fetch actually covered, so
     // sportsClassify.fixtureVerdict can tell "ESPN checked this exact moment and found no game"
     // from "ESPN has not checked this moment at all" (a fetch that never ran, or one that covered
