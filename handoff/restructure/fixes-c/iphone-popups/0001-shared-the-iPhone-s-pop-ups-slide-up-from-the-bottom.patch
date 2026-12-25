@@ -1,0 +1,180 @@
+From 0d18d6652eeb38640a7053241b089ea3db3d6f28 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 12:50:22 +0000
+Subject: [PATCH 1/3] shared: the iPhone's pop-ups slide up from the bottom,
+ and down again
+
+Mark, 25 Dec 2026: pop-ups were just there. The slide was an offset inside animation(_:body:), which SwiftUI set at once and
+never animated: read on each frame in a simulator, the sheet went from below the screen to its place in one. The sheet now
+keeps how far up it is and changes that in withAnimation. The curves and times are the ones it always had.
+
+Refs maroge1990/PigTV#674
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTFJtg54ZH1g4fr1aS
+---
+ PigKit/Sources/PigBase/PigPopUpSheet.swift | 11 ++-
+ PigTVTests/GuidePhoneTests.swift           |  1 +
+ PigTVTests/PigPopUpSheetTests.swift        | 94 +++++++++++++++++++++-
+ 3 files changed, 101 insertions(+), 5 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/PigPopUpSheet.swift b/PigKit/Sources/PigBase/PigPopUpSheet.swift
+index bdb074e2..52ef17be 100644
+--- a/PigKit/Sources/PigBase/PigPopUpSheet.swift
++++ b/PigKit/Sources/PigBase/PigPopUpSheet.swift
+@@ -167,6 +167,8 @@ package struct PigPopUpSheet<Content: View>: View {
+     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+     /// How far down a finger has pulled it.
+     @State private var pulled: CGFloat = 0
++    /// How much of it is up (`PigPopUpMotion.sheetShown`), following the host's stage on the sheet's own curve.
++    @State private var up: Double = 0
+     @State private var height: CGFloat = 0
+ 
+     package var body: some View {
+@@ -215,8 +217,13 @@ package struct PigPopUpSheet<Content: View>: View {
+         .background { shape.fill(Color.pigSurface).ignoresSafeArea(edges: [.bottom, .horizontal]) }
+         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+         .offset(y: pulled)
+-        .animation(PigMotion.popUp(PigPopUpMotion.sheetCurve(into: stage, reduceMotion: reduceMotion))) {
+-            $0.offset(y: ((height > 0 ? height : room) + foot) * CGFloat(1 - PigPopUpMotion.sheetShown(stage, reduceMotion: reduceMotion)))
++        // #674: not `animation(_:body:)`, whose offset jumped to its new place instead of moving there.
++        .offset(y: reduceMotion ? 0 : ((height > 0 ? height : room) + foot) * CGFloat(1 - up))
++        .onChange(of: stage, initial: true) { _, now in
++            // In a cover (no host) the cover brings it: in place from the start.
++            withAnimation(card == nil ? nil : PigMotion.popUp(PigPopUpMotion.sheetCurve(into: now, reduceMotion: reduceMotion))) {
++                up = PigPopUpMotion.sheetShown(now, reduceMotion: reduceMotion)
++            }
+         }
+         .accessibilityElement(children: .contain)
+         .accessibilityAction(.escape, close)
+diff --git a/PigTVTests/GuidePhoneTests.swift b/PigTVTests/GuidePhoneTests.swift
+index aa203c52..75ccf683 100644
+--- a/PigTVTests/GuidePhoneTests.swift
++++ b/PigTVTests/GuidePhoneTests.swift
+@@ -149,6 +149,7 @@ final class GuidePhoneHostedTests: XCTestCase {
+         try await press(screen, "guide.onNow.channel.\(browse.guide[0].id)")
+         try await screen.find("card.channel.row", "its programmes")
+         XCTAssertTrue(screen.exists("pop.sheet"))
++        try await screen.until("its slide has settled") { screen.element("card.watch").map { $0.frame.maxY <= 844 } ?? false }
+         let watch = try await screen.find("card.watch")
+         XCTAssertEqual(watch.frame.height, 50, accuracy: 1)
+         XCTAssertGreaterThan(watch.frame.minY, 700, "at the foot")
+diff --git a/PigTVTests/PigPopUpSheetTests.swift b/PigTVTests/PigPopUpSheetTests.swift
+index 86d374de..bbd7e386 100644
+--- a/PigTVTests/PigPopUpSheetTests.swift
++++ b/PigTVTests/PigPopUpSheetTests.swift
+@@ -113,13 +113,22 @@ final class PigPopUpSheetHostedTests: XCTestCase {
+         screen = shown
+         site.shown = true
+         try await wait { host.stage == .open && shown.element("row.0") != nil }
+-        // Its slide has settled.
+-        try await wait { abs((shown.element("pop.sheet")?.frame.maxY ?? 0) - self.phone.height) < 60 }
++        // Its slide has settled: on the screen, and in the same place three times running (read on its way, it is cut short).
++        var last = CGRect.null, still = 0
++        try await wait {
++            let now = shown.element("pop.sheet")?.frame ?? .null
++            still = now == last && now.minY < self.phone.height - 100 ? still + 1 : 0
++            last = now
++            return still >= 2
++        }
+         return (shown, site, host)
+     }
+ 
+     private func wait(_ met: () -> Bool) async throws {
+-        for _ in 0..<100 where !met() { try await Task.sleep(for: .milliseconds(50)) }
++        for _ in 0..<100 {
++            if met() { return }
++            try await Task.sleep(for: .milliseconds(50))
++        }
+         XCTAssertTrue(met(), "waited 5 s")
+     }
+ 
+@@ -157,6 +166,85 @@ final class PigPopUpSheetHostedTests: XCTestCase {
+         XCTAssertTrue(site.shown)
+     }
+ 
++    /// A view of UIKit's inside the sheet, whose place can be read on every frame.
++    private struct Marker: UIViewRepresentable {
++        let view: UIView
++        func makeUIView(context: Context) -> UIView { view }
++        func updateUIView(_ view: UIView, context: Context) {}
++    }
++
++    /// Where a view is drawn on each of the screen's frames.
++    private final class Frames: NSObject {
++        let view: UIView
++        private(set) var tops: [CGFloat] = []
++        private var link: CADisplayLink?
++
++        init(_ view: UIView) {
++            self.view = view
++            super.init()
++            link = CADisplayLink(target: self, selector: #selector(frame))
++            link?.add(to: .main, forMode: .common)
++        }
++
++        func stop() { link?.invalidate() }
++
++        /// In the same place on the last five frames, and higher up than `line`.
++        func atRest(above line: CGFloat) -> Bool {
++            guard tops.count >= 5, let last = tops.last, last < line else { return false }
++            return tops.suffix(5).allSatisfy { abs($0 - last) < 0.5 }
++        }
++
++        @objc private func frame() {
++            guard let window = view.window, view.bounds.height > 0 else { return }
++            let drawn = view.layer.presentation() ?? view.layer
++            tops.append(drawn.convert(drawn.bounds, to: window.layer.presentation() ?? window.layer).minY)
++        }
++    }
++
++    private struct Sliding: View {
++        @Bindable var site: Site
++        let host: PigPopUpHost
++        let marker: UIView
++
++        var body: some View {
++            Color.black
++                .pigPopUp(isPresented: $site.shown) {
++                    Marker(view: marker).frame(height: 200).pigPopUpPresentation(width: .narrow)
++                }
++                .pigPopUpHost(host)
++        }
++    }
++
++    /// #674 (Mark, 25 Dec 2026): a pop-up was there at once: its offset was set, never animated. The close too.
++    func testItIsDrawnBelowTheScreenFirstThenSlidesUp() async throws {
++        XCTAssertFalse(UIAccessibility.isReduceMotionEnabled, "turn Reduce Motion off on this simulator: with it on, the sheet only fades")
++        // A slow Mac can miss the frames on the way: three goes. Set at once, it is never seen on its way in any of them.
++        var seen: [String] = []
++        for _ in 1...3 {
++            let site = Site(), host = PigPopUpHost(), marker = UIView()
++            let shown = try HostedScreen(Sliding(site: site, host: host, marker: marker), size: phone)
++            screen = shown
++            let up = Frames(marker)
++            site.shown = true
++            try await wait { host.stage == .open }
++            // Up to 5 s for it to come to rest; a go the Mac stalled in counts as one where it was not seen.
++            for _ in 0..<100 where !up.atRest(above: phone.height - 150) { try await Task.sleep(for: .milliseconds(50)) }
++            up.stop()
++            let rested = up.atRest(above: phone.height - 150)
++            let place = up.tops.last ?? 0
++            let down = Frames(marker)
++            host.requestClose()
++            try await wait { host.entry == nil }
++            down.stop()
++            shown.close()
++            screen = nil
++            func onItsWay(_ tops: [CGFloat]) -> Bool { tops.contains { $0 > place + 5 && $0 < phone.height - 5 } }
++            if rested, onItsWay(up.tops), onItsWay(down.tops) { return }
++            seen.append("up \(up.tops.prefix(30)), down \(down.tops)")
++        }
++        XCTFail("it was never seen on its way: \(seen)")
++    }
++
+     private struct Menu: View {
+         @Bindable var site: Site
+         let host: PigPopUpHost
+-- 
+2.43.0
+

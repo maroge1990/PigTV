@@ -1,0 +1,93 @@
+From d879055e6716a2476cd140e381ede266fb3bf96f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 10:24:03 +0000
+Subject: [PATCH 6/7] Recordings: a booking that moves to another channel says
+ nothing
+
+Mark, 25 Dec: no descriptors. A refused or failed move still says why.
+
+Refs maroge1990/PigTV#682
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTaDSVs3WufvBJCfzx
+---
+ PigKit/Sources/PigBase/PageState.swift             | 5 -----
+ PigKit/Sources/RecordingsCore/RecordingsData.swift | 7 +++----
+ PigTVTests/RecordAfterHeldCancelTests.swift        | 2 +-
+ PigTVTests/RecordingMoveTests.swift                | 2 +-
+ 4 files changed, 5 insertions(+), 11 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/PageState.swift b/PigKit/Sources/PigBase/PageState.swift
+index a4c5a61..7bf6f10 100644
+--- a/PigKit/Sources/PigBase/PageState.swift
++++ b/PigKit/Sources/PigBase/PageState.swift
+@@ -332,11 +332,6 @@ nonisolated package enum PageWords {
+         guard let channel, !channel.isEmpty else { return "It’s recording now, so it can’t be moved." }
+         return "It’s recording now on \(channel), so it can’t be moved."
+     }
+-    /// #329: the game's recording moved to another channel (the web's words).
+-    package static func movedRecordingText(to channel: String, from was: String?) -> String {
+-        guard let was, !was.isEmpty, was != channel else { return "Now recording on \(channel)." }
+-        return "Now recording on \(channel) instead of \(was)."
+-    }
+     package static let chooseFailed = "That recording couldn’t be chosen. Try again."
+     package static let ruleAddFailed = "The rule couldn’t be added. Try again."
+     package static let ruleChangeFailed = "The rule couldn’t be changed. Try again."
+diff --git a/PigKit/Sources/RecordingsCore/RecordingsData.swift b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+index dfde1be..40b1790 100644
+--- a/PigKit/Sources/RecordingsCore/RecordingsData.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+@@ -745,8 +745,8 @@ final package class RecordingsData {
+     }
+ 
+     /// 1.6.2 (item 29, #329): "Record on B instead": the game's schedule (not started) moves to `airing`, keeping its id,
+-    /// game and padding (the web's words when it has: "Now recording on B instead of A."). A refusal says why in the
+-    /// server's words (it started recording meanwhile, or something else has that slot).
++    /// game and padding. A move that works says nothing (#682: no descriptors). A refusal says why in the server's words
++    /// (it started recording meanwhile, or something else has that slot).
+     /// `ownsSlot` (1.12.0, Codex R1 #3): as `schedule`'s.
+     package func moveSchedule(_ schedule: ScheduledRecording, to airing: RecordRequest.Airing, ownsSlot: Bool = false) async -> Bool {
+         guard ownsSlot || !mutationBusy, !isRetired else { return false }
+@@ -758,12 +758,11 @@ final package class RecordingsData {
+         defer { mutationBusy = false }
+         let channel = airing.channel
+         do {
+-            let moved = try await client.moveSchedule(id: schedule.id, to: ScheduleMoveBody(
++            _ = try await client.moveSchedule(id: schedule.id, to: ScheduleMoveBody(
+                 sourceId: channel.sourceId, channelItemId: channel.rawID, stableId: channel.stableId, channelName: channel.name,
+                 channelLogo: channel.logo,
+                 programStart: airing.programme.startTime, programEnd: airing.programme.endTime))
+             await loadRecordings(startedAfter: Date())
+-            actionMessage = PageWords.movedRecordingText(to: moved.channel_name ?? channel.name, from: schedule.channel_name)
+             PigHaptic.play(.record)
+             return true
+         } catch PigTVError.serverMessage(let text, _) {
+diff --git a/PigTVTests/RecordAfterHeldCancelTests.swift b/PigTVTests/RecordAfterHeldCancelTests.swift
+index 3d98e20..35ea9df 100644
+--- a/PigTVTests/RecordAfterHeldCancelTests.swift
++++ b/PigTVTests/RecordAfterHeldCancelTests.swift
+@@ -154,7 +154,7 @@ final class RecordAfterHeldCancelTests: XCTestCase {
+         XCTAssertEqual(rig.sent("POST", "/api/recordings/scheduled/7/cancel"), 0, "the cancel is taken back, never sent: \(rig.order())")
+         XCTAssertEqual(rig.sent("POST", "/api/recordings/scheduled/7/move"), 1, "\(rig.order())")
+         XCTAssertTrue(rig.dvr.endsScheduled(on: "kayo2"), "the server ends with the game scheduled on Kayo 2: \(rig.order())")
+-        XCTAssertEqual(rig.browse.actionMessage, "Now recording on Kayo 2 instead of Fox Footy.")
++        XCTAssertNil(rig.browse.actionMessage, "#682: a move that works says nothing")
+     }
+ 
+     /// Cancel, then Record the same feed inside the Undo (to record it again): the cancel is sent at once and the Record
+diff --git a/PigTVTests/RecordingMoveTests.swift b/PigTVTests/RecordingMoveTests.swift
+index 3cf8ff7..60539c4 100644
+--- a/PigTVTests/RecordingMoveTests.swift
++++ b/PigTVTests/RecordingMoveTests.swift
+@@ -60,7 +60,7 @@ final class RecordingMoveTests: XCTestCase {
+                                        airing: kayo, before: nil, after: nil)
+         XCTAssertTrue(made)
+         XCTAssertNil(browse.actionError)
+-        XCTAssertEqual(browse.actionMessage, "Now recording on Kayo 2 instead of Fox Footy.")
++        XCTAssertNil(browse.actionMessage, "#682: a move that works says nothing")
+         XCTAssertNil(browse.scheduleAlready, "never \"Already set to record on Fox Footy\"")
+         XCTAssertTrue(http.requests(path: "/api/recordings/schedule", method: "POST").isEmpty, "nothing new is made")
+         let move = try XCTUnwrap(http.requests(path: "/api/recordings/scheduled/7/move", method: "POST").first)
+-- 
+2.43.0
+

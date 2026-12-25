@@ -1,0 +1,163 @@
+From 89457b6c85876773d5afebfa01b6184b4ee87d8f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 10:19:25 +0000
+Subject: [PATCH 4/7] shared: a record page can be opened for a booking
+
+Change recording built from a booking alone (or from its game's Sport card when that carries it), bound by the
+booking's own id.
+
+Refs maroge1990/PigTV#681
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTaDSVs3WufvBJCfzx
+---
+ PigKit/Sources/PigBase/DVRModels.swift        |  6 +++
+ .../Sources/PigBase/RecordPage+PigBase.swift  |  3 ++
+ .../PigState/ProgrammeMenu+PigState.swift     | 10 +++++
+ .../PigState/RecordPage+PigState.swift        | 25 +++++++++++
+ PigTVTests/ChangeFromBookingTests.swift       | 45 +++++++++++++++++++
+ 5 files changed, 89 insertions(+)
+ create mode 100644 PigTVTests/ChangeFromBookingTests.swift
+
+diff --git a/PigKit/Sources/PigBase/DVRModels.swift b/PigKit/Sources/PigBase/DVRModels.swift
+index 3cc170d..6adb8f3 100644
+--- a/PigKit/Sources/PigBase/DVRModels.swift
++++ b/PigKit/Sources/PigBase/DVRModels.swift
+@@ -184,6 +184,12 @@ nonisolated package struct ScheduledRecording: Decodable, Identifiable, Equatabl
+     package var isWaitingForChannel: Bool { status == Self.waitingForChannelStatus }
+     package static let waitingForChannelStatus = "listing"
+     package static let waitingForChannelWords = "Waiting for a channel"
++    /// #681: a booking Change recording can open: active, and its channel named by the server's identity (a game still
++    /// waiting for its channel has no schedule to change).
++    package var canChangeRecording: Bool {
++        guard isActive, source_id != nil else { return false }
++        return !(channel_stable_id ?? "").isEmpty || !(channel_item_id ?? "").isEmpty
++    }
+     /// Server 0324 (#12, C-M): up to ten other schedules this one clashes with; nil when none.
+     package var conflictsWith: [Int]? = nil
+     package var statusLabel: String {
+diff --git a/PigKit/Sources/PigBase/RecordPage+PigBase.swift b/PigKit/Sources/PigBase/RecordPage+PigBase.swift
+index ee07472..86d7da5 100644
+--- a/PigKit/Sources/PigBase/RecordPage+PigBase.swift
++++ b/PigKit/Sources/PigBase/RecordPage+PigBase.swift
+@@ -87,6 +87,9 @@ nonisolated package struct RecordRequest: Identifiable, Sendable {
+     package var listedAirings: [Airing]? = nil
+     /// Change recording: the active schedule this is.
+     package var schedule: ScheduledRecording? = nil
++    /// #681: opened from the booking itself (Recordings › Scheduled), not from a programme or a game: `schedule` is bound
++    /// by its own id, whatever the guide lists at its time.
++    package var fromBooking = false
+     /// C-R #353: the card's `recordingCancelling` (its game's schedules being cancelled, with their guide slots); nil when
+     /// the card has none or the server is older (then the client's own inference decides Cancelling…).
+     package var serverCancelling: [SportsGame.CancellingSlot]? = nil
+diff --git a/PigKit/Sources/PigState/ProgrammeMenu+PigState.swift b/PigKit/Sources/PigState/ProgrammeMenu+PigState.swift
+index ace1b0a..1af6fd5 100644
+--- a/PigKit/Sources/PigState/ProgrammeMenu+PigState.swift
++++ b/PigKit/Sources/PigState/ProgrammeMenu+PigState.swift
+@@ -94,6 +94,16 @@ extension BrowseModel {
+     package func stillBinds(_ schedule: ScheduledRecording, _ request: RecordRequest) -> Bool {
+         request.airings.contains { activeSchedule(channel: $0.channel, programme: $0.programme, gameId: request.gameId)?.id == schedule.id }
+             || movedHere(schedule, request)
++            || openedAsBooking(schedule, request)
++    }
++
++    /// #681: the page was opened from this booking: it is still the one while the list has it, active, on the channel it
++    /// opened with (by the server's identity).
++    private func openedAsBooking(_ schedule: ScheduledRecording, _ request: RecordRequest) -> Bool {
++        guard request.fromBooking, let opened = request.schedule, opened.id == schedule.id,
++              schedules.contains(where: { $0.id == schedule.id && $0.isActive }),
++              recordingStore.tombstones[PendingRemoval.key(.cancelSchedule, schedule.id)] == nil else { return false }
++        return request.airings.contains { Self.identifiesChannel(schedule, $0.channel) }
+     }
+ 
+     /// The page's own booking, whose start alone has changed since it opened: the same id, on the channel it was bound to by
+diff --git a/PigKit/Sources/PigState/RecordPage+PigState.swift b/PigKit/Sources/PigState/RecordPage+PigState.swift
+index da6c503..152bc77 100644
+--- a/PigKit/Sources/PigState/RecordPage+PigState.swift
++++ b/PigKit/Sources/PigState/RecordPage+PigState.swift
+@@ -15,6 +15,31 @@ extension BrowseModel {
+                       schedule: bindableSchedule(channel: channel, programme: programme))
+     }
+ 
++    /// #681: Change recording of a booking, from Recordings › Scheduled. A game whose Sport card carries this booking
++    /// opens that card's page (its other channels too); anything else opens the booking's own channel and times. Nil for
++    /// a booking that is not active or is being cancelled, or whose channel the server does not identify.
++    package func changeRequest(for schedule: ScheduledRecording, now: Date = Date()) -> RecordRequest? {
++        guard schedule.canChangeRecording, !cancellationInProgress(schedule), let source = schedule.source_id else { return nil }
++        if let game = sportFront.front?.game(schedule.game), let event = SportFrontText.event(game) {
++            let mine = event.channels.map { recordingRow(event, on: $0) }.first { Self.identifiesChannel(schedule, $0) }
++            if let request = recordRequest(event: event, game: game, now: now, preferredChannel: mine?.id),
++               request.schedule?.id == schedule.id {
++                return request
++            }
++        }
++        let channel = guide.first { Self.identifiesChannel(schedule, $0) }
++            ?? GuideChannel(rawID: schedule.channel_item_id ?? "", sourceId: source, name: schedule.channel_name ?? "", logo: nil,
++                            category: nil, programmes: [], stableId: schedule.channel_stable_id)
++        let programme = GuideProgramme(title: schedule.title, description: nil, startTime: schedule.program_start,
++                                       endTime: schedule.guideEnd)
++        var request = RecordRequest(title: schedule.title, airings: [.init(channel: channel, programme: programme,
++                                                                           quality: quality(of: channel),
++                                                                           measured: channel.measured?.known, nameKey: channel.nameKey)],
++                                    gameId: schedule.game, isGame: schedule.game != nil, schedule: schedule)
++        request.fromBooking = true
++        return request
++    }
++
+     /// A Sport event (with its C-O/C-R card when there is one: the game's id, its teams and their logos): every channel
+     /// carrying it that has not ended, best first; Change recording on the channel that is scheduled (`RecordPlan.bind`),
+     /// or on `preferredChannel` when it is, else a new recording there.
+diff --git a/PigTVTests/ChangeFromBookingTests.swift b/PigTVTests/ChangeFromBookingTests.swift
+new file mode 100644
+index 0000000..bded188
+--- /dev/null
++++ b/PigTVTests/ChangeFromBookingTests.swift
+@@ -0,0 +1,45 @@
++import XCTest
++@testable import PigBase
++@testable import PigState
++
++/// maroge1990/PigTV#681: the record page as Change recording, opened from a booking.
++final class ChangeFromBookingTests: XCTestCase {
++    private func booking(_ extra: [String: Any] = [:]) throws -> ScheduledRecording {
++        var json: [String: Any] = ["id": 9, "title": "Gruen", "channel_name": "ABC TV", "program_start": 4_000_000_000_000.0,
++                                   "program_end": 4_000_003_600_000.0, "status": "scheduled", "source_id": 1,
++                                   "channel_item_id": "77", "post_buffer_min": 8]
++        for (key, value) in extra { json[key] = value }
++        return try JSONDecoder().decode(ScheduledRecording.self, from: JSONSerialization.data(withJSONObject: json))
++    }
++
++    @MainActor
++    private func model() throws -> BrowseModel {
++        BrowseModel(client: APIClient(address: try ServerAddress("http://tv.local:3000"), token: "t"))
++    }
++
++    /// The page opens bound to the booking, on its channel and times, and may save it though the guide lists nothing there.
++    @MainActor
++    func testTheBookingOpensItsOwnChangeRecordingPage() throws {
++        let browse = try model(), item = try booking()
++        browse.schedules = [item]
++        let request = try XCTUnwrap(browse.changeRequest(for: item))
++        XCTAssertEqual(request.schedule?.id, 9)
++        XCTAssertEqual(request.airings.map(\.channel.rawID), ["77"])
++        XCTAssertEqual(request.airings.first?.programme.startTime, item.program_start)
++        XCTAssertTrue(browse.stillBinds(item, request))
++        browse.schedules = []
++        XCTAssertFalse(browse.stillBinds(item, request), "gone from the list")
++    }
++
++    /// Nothing to change: finished, being cancelled, waiting for its channel, or a channel the server does not identify.
++    @MainActor
++    func testABookingWithNothingToChangeOpensNoPage() throws {
++        let browse = try model()
++        for extra in [["status": "completed"], ["status": "cancelling"], ["status": ScheduledRecording.waitingForChannelStatus],
++                      ["channel_item_id": ""]] as [[String: Any]] {
++            let item = try booking(extra)
++            browse.schedules = [item]
++            XCTAssertNil(browse.changeRequest(for: item), "\(extra)")
++        }
++    }
++}
+-- 
+2.43.0
+

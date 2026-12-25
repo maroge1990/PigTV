@@ -1,0 +1,58 @@
+From 7034b463b582428038936b49c6bfe18df13c655c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 10:37:53 +0000
+Subject: [PATCH] Settings: a switch for the channel and guide update alerts
+
+Refs maroge1990/PigTV#679
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVUDpyVMLczwKtYhur
+---
+ PigKit/Sources/PigBase/Alerts.swift                   | 2 +-
+ PigKit/Sources/SettingsUI/NotificationsSettings.swift | 2 +-
+ PigTVTests/AlertTests.swift                           | 3 +++
+ 3 files changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/Alerts.swift b/PigKit/Sources/PigBase/Alerts.swift
+index 424e24b..9f43f12 100644
+--- a/PigKit/Sources/PigBase/Alerts.swift
++++ b/PigKit/Sources/PigBase/Alerts.swift
+@@ -181,7 +181,7 @@ nonisolated package struct AlertTap: Equatable, Sendable {
+             if count <= 1, let recordingID { return .recording(recordingID) }
+             return .tab("recordings")
+         case "recordingProblem", "recordingClash", "downloadFinished": return .tab("recordings")
+-        case "providerDown", "diskLow", "subscriptionEnding", "dataStale", "newDevice", "backupFailed", "recorderOff": return .tab("settings")
++        case "providerDown", "diskLow", "subscriptionEnding", "dataStale", "newDevice", "backupFailed", "recorderOff", "updates": return .tab("settings")
+         default: return .nowhere
+         }
+     }
+diff --git a/PigKit/Sources/SettingsUI/NotificationsSettings.swift b/PigKit/Sources/SettingsUI/NotificationsSettings.swift
+index 88d0d6a..830d37d 100644
+--- a/PigKit/Sources/SettingsUI/NotificationsSettings.swift
++++ b/PigKit/Sources/SettingsUI/NotificationsSettings.swift
+@@ -32,7 +32,7 @@ nonisolated enum AlertPageRows {
+                    ("Your sport this weekend", ["sportWeekend"])]),
+         ("Recordings", [("No channel for a recording", ["gameNoChannel"]), ("Ready to watch", ["recordingReady"]), ("Failed or missed", ["recordingProblem"]),
+                         ("Clashes", ["recordingClash"]), ("Download finished", [download])]),
+-        ("Server", [("Problems", problems), ("Recorder stopped", ["recorderOff"]), ("New device signed in", ["newDevice"]), ("Backup failed", ["backupFailed"])]),
++        ("Server", [("Problems", problems), ("Recorder stopped", ["recorderOff"]), ("New device signed in", ["newDevice"]), ("Backup failed", ["backupFailed"]), ("Channel and guide updates", ["updates"])]),
+     ]
+ 
+     /// A kind the app has no words for is left alone; a row shows only the kinds the server listed (admins' own are not
+diff --git a/PigTVTests/AlertTests.swift b/PigTVTests/AlertTests.swift
+index 9ffe525..6319ddd 100644
+--- a/PigTVTests/AlertTests.swift
++++ b/PigTVTests/AlertTests.swift
+@@ -276,6 +276,9 @@ final class AlertTests: XCTestCase {
+         XCTAssertEqual(AlertTap(kind: "gameStarting", count: 3).destination, .tab("sport"))
+         XCTAssertEqual(AlertTap(kind: "diskLow").destination, .tab("settings"))
+         XCTAssertEqual(AlertTap(kind: "recorderOff").destination, .tab("settings"))
++        XCTAssertEqual(AlertTap(kind: "updates").destination, .tab("settings"))
++        let updates = AlertPageRows.sections([.init(id: "updates", on: true)], downloadsOn: false).flatMap(\.rows)
++        XCTAssertTrue(updates.contains { $0.title == "Channel and guide updates" })
+         XCTAssertEqual(AlertTap(kind: "gameNoChannel", gameID: "g").destination, .tab("recordings"))
+         XCTAssertEqual(AlertTap(kind: "test").destination, .nowhere)
+     }
+-- 
+2.43.0
+

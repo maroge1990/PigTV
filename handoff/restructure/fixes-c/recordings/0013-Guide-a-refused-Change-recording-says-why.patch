@@ -1,0 +1,64 @@
+From 75d63eecbe92104ed85a137cd4592359e86b58f9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 19:41:33 +0000
+Subject: [PATCH 13/13] Guide: a refused Change recording says why
+
+Refs maroge1990/PigTV#363
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTaDSVs3WufvBJCfzx
+---
+ PigKit/Sources/GuideUI/GuideView.swift |  2 ++
+ PigTVTests/GuideQuietTests.swift       | 12 ++++++++++++
+ 2 files changed, 14 insertions(+)
+
+diff --git a/PigKit/Sources/GuideUI/GuideView.swift b/PigKit/Sources/GuideUI/GuideView.swift
+index 72c9c58..4f931cd 100644
+--- a/PigKit/Sources/GuideUI/GuideView.swift
++++ b/PigKit/Sources/GuideUI/GuideView.swift
+@@ -5,6 +5,7 @@ import PigBase
+ import PigState
+ import PlayerCore
+ import PlayerUI
++import RecordingsCore
+ import RecordingsUI
+ import SportCore
+ import SportUI
+@@ -1013,6 +1014,7 @@ package struct GuideView: View {
+         switch item {
+         case .recordThis: return "The recording could not be scheduled."
+         case .recordEvery: return "The rule could not be added."
++        case .changeRecording: return RecordPlan.goneText // #363: its booking has gone
+         default: return nil
+         }
+     }
+diff --git a/PigTVTests/GuideQuietTests.swift b/PigTVTests/GuideQuietTests.swift
+index 771e791..b3acaa9 100644
+--- a/PigTVTests/GuideQuietTests.swift
++++ b/PigTVTests/GuideQuietTests.swift
+@@ -1,5 +1,6 @@
+ import SwiftUI
+ import XCTest
++@testable import RecordingsCore
+ @testable import GuideCore
+ @testable import GuideUI
+ @testable import PigBase
+@@ -488,4 +489,15 @@ final class GuideQuietTests: XCTestCase {
+         XCTAssertGreaterThan(layout.fullPrepares, sideways, "a horizontal step re-lays the pinned column")
+         assertDrawnAsLaidOut(grid, layout, "after scrolling sideways")
+     }
++
++    /// maroge1990/PigTV#363: Change recording chosen after its booking has gone says why. Fails on the old code (nil).
++    func testAChangeRecordingWhoseBookingHasGoneSaysWhy() {
++        let now = Date()
++        let programme = GuideProgramme(title: "On air", description: nil, startTime: (now - 600).timeIntervalSince1970 * 1000,
++                                       endTime: (now + 1800).timeIntervalSince1970 * 1000)
++        let shown = ProgrammeMenuItem.changeRecording(status: "Recording scheduled")
++        let rebuilt = ProgrammeMenuSubject(channelName: "Channel", programme: programme)
++        XCTAssertFalse(GuideView.stillOffered(shown, rebuilt, now: now))
++        XCTAssertEqual(GuideView.refusal(shown, rebuilt), RecordPlan.goneText)
++    }
+ }
+-- 
+2.43.0
+

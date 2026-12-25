@@ -1,0 +1,470 @@
+From 3fc88c70e525938bb8e0f2c2007cb28bf745500b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 10:35:23 +0000
+Subject: [PATCH] Shared: team logos on light pages are the ones drawn for a
+ light page
+
+A team logo with white parts (Broncos, 76ers) vanished on a light page: the server's logos are drawn for a dark one. A badge
+on a light card asks for /api/logo/<key>?on=light when the server says logoOnLight, and draws the plain logo when that fails
+or on an older server. Dark appearance, the player and cards in their teams' colours keep today's logos.
+
+Refs maroge1990/PigTV#673
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnV3tMAvxvnnxkMYcBH
+---
+ PigKit/Sources/PigBase/APIClient.swift        |  5 ++
+ PigKit/Sources/PigBase/Models.swift           |  2 +
+ PigKit/Sources/PigBase/PigContrast.swift      |  7 +-
+ PigKit/Sources/PigBase/PrivateCaches.swift    |  7 ++
+ .../PlayerUI/SportFrontView+PlayerUI.swift    | 69 +++++++++++++-----
+ PigTVTests/CacheTests.swift                   | 72 +++++++++++++++++--
+ PigTVTests/ChannelArtworkTests.swift          | 49 ++++++++++++-
+ PigTVTests/PigLogoContrastTests.swift         | 17 +++++
+ docs/ARCHITECTURE.md                          |  3 +
+ 9 files changed, 206 insertions(+), 25 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/APIClient.swift b/PigKit/Sources/PigBase/APIClient.swift
+index d9d998f..9c5dd18 100644
+--- a/PigKit/Sources/PigBase/APIClient.swift
++++ b/PigKit/Sources/PigBase/APIClient.swift
+@@ -502,6 +502,11 @@ final package class APIClient {
+     /// The canonical cache key for a logo on this server.
+     package func artworkKey(_ logo: String) -> String? { ArtworkKey.key(logo: logo, address: address) }
+ 
++    /// PigTV#673: a team logo's address on a light page. Nil on a server without `logoOnLight`: the plain logo, as before.
++    package func logoOnLight(_ logo: String) -> String? {
++        info?.features.logoOnLight == true ? ArtworkKey.onLight(logo) : nil
++    }
++
+     // Logos persist on disk between launches (bounded: see ArtworkDiskStore),
+     // so the guide does not re-download every channel's artwork each cold
+     // start (only decoding is repeated).
+diff --git a/PigKit/Sources/PigBase/Models.swift b/PigKit/Sources/PigBase/Models.swift
+index 63927c6..e3c9c8a 100644
+--- a/PigKit/Sources/PigBase/Models.swift
++++ b/PigKit/Sources/PigBase/Models.swift
+@@ -65,6 +65,8 @@ package struct ServerInfo: Decodable {
+         package var sportUpcoming: Bool? = nil
+         // C-AD (server D-95): `/api/alerts`, PigTV's own alerts on the iPhone and iPad.
+         package var alerts: Bool? = nil
++        // PigTV#673: `/api/logo/<key>?on=light`, the version of a team logo drawn for a light page.
++        package var logoOnLight: Bool? = nil
+     }
+ 
+     /// A flag sent as a list of names (`sportPageLeagues`); anything else reads as none, never failing `/api/info`.
+diff --git a/PigKit/Sources/PigBase/PigContrast.swift b/PigKit/Sources/PigBase/PigContrast.swift
+index 8b7d9ec..56cd0b0 100644
+--- a/PigKit/Sources/PigBase/PigContrast.swift
++++ b/PigKit/Sources/PigBase/PigContrast.swift
+@@ -132,6 +132,11 @@ nonisolated package enum PigLogoContrast {
+                    blue: base.blue + (top.blue - base.blue) * a)
+     }
+ 
++    /// PigTV#673: a card this bright counts as light: its badges are the light-page logos (`APIClient.logoOnLight`), and a
++    /// backing on it is the dark one.
++    package static let lightCard: Double = 0.18
++    package static func isLight(_ card: RGB) -> Bool { luminance(card) >= lightCard }
++
+     /// What goes behind a badge: nothing when enough of it stands out against the card (or nothing is known of it); else
+     /// a light backing on a dark card, a dark one on a light card.
+     package enum Backing: Equatable, Sendable { case light, dark }
+@@ -148,7 +153,7 @@ nonisolated package enum PigLogoContrast {
+ 
+     package static func backing(sample: Sample?, card: RGB) -> Backing? {
+         guard let sample, !sample.luminances.isEmpty, standingOut(sample, card: card) < partShare else { return nil }
+-        return luminance(card) < 0.18 ? .light : .dark
++        return isLight(card) ? .dark : .light
+     }
+ 
+     /// #459 (1.21.0): what a badge sits on. Every team badge is judged now, not only the Sport home cards': the server's
+diff --git a/PigKit/Sources/PigBase/PrivateCaches.swift b/PigKit/Sources/PigBase/PrivateCaches.swift
+index a008323..967e195 100644
+--- a/PigKit/Sources/PigBase/PrivateCaches.swift
++++ b/PigKit/Sources/PigBase/PrivateCaches.swift
+@@ -102,6 +102,13 @@ nonisolated package enum ArtworkKey {
+               ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+         return canonical(url)
+     }
++
++    /// PigTV#673: where the server's logo cache keeps `logo` as drawn for a light page (its own key, so both are kept);
++    /// nil for any other address.
++    package static func onLight(_ logo: String) -> String? {
++        guard logo.hasPrefix("/api/logo/") else { return nil }
++        return logo + (logo.contains("?") ? "&" : "?") + "on=light"
++    }
+ }
+ 
+ /// Tests only: a callback a test sets and clears while the app's own store may be reading it in the background (#444). One
+diff --git a/PigKit/Sources/PlayerUI/SportFrontView+PlayerUI.swift b/PigKit/Sources/PlayerUI/SportFrontView+PlayerUI.swift
+index ffcbaec..f98b31a 100644
+--- a/PigKit/Sources/PlayerUI/SportFrontView+PlayerUI.swift
++++ b/PigKit/Sources/PlayerUI/SportFrontView+PlayerUI.swift
+@@ -33,8 +33,23 @@ package struct SportBadge: View {
+     /// The decoded badge's opaque pixels (#448 item 9: `PigLogoContrast.Sample`), kept by logo; the backing is decided
+     /// against `surface` each draw, so a change of card colour or appearance is never judged on an old card.
+     @State private var sample: PigLogoContrast.Sample?
++    /// The logo that `decoded` and `failed` are about: a change of appearance keeps what is drawn until the other version
++    /// is here.
++    @State private var askedLogo: String?
+     @Environment(\.colorScheme) private var scheme
+ 
++    /// What to load: the logo and, on a light card, where its light-page version is.
++    nonisolated package struct Wanted: Equatable, Sendable {
++        package let logo: String?
++        package let light: String?
++    }
++
++    package static func wanted(logo: String?, surface: PigLogoContrast.RGB?, ground: PigLogoContrast.Ground, league: String,
++                               dark: Bool, client: APIClient?) -> Wanted {
++        let light = card(surface: surface, ground: ground, league: league, dark: dark).map(PigLogoContrast.isLight) ?? false
++        return Wanted(logo: logo, light: light ? logo.flatMap { client?.logoOnLight($0) } : nil)
++    }
++
+     /// The competition logo to load: only once the team logo is known to be missing.
+     private var competitionToLoad: String? {
+         guard let fallback, logo == nil || failed else { return nil }
+@@ -42,6 +57,7 @@ package struct SportBadge: View {
+     }
+ 
+     package var body: some View {
++        let wanted = Self.wanted(logo: logo, surface: surface, ground: ground, league: league, dark: scheme == .dark, client: client)
+         let backing = Self.backing(sample, surface: surface, ground: ground, league: league, dark: scheme == .dark)
+         let choice = SportBadgeRules.choice(logo: logo, decoded: decoded != nil, failed: failed, fallback: fallback,
+                                             competitionDecoded: competition != nil, competitionFailed: competitionFailed)
+@@ -77,20 +93,27 @@ package struct SportBadge: View {
+             }
+         }
+         .accessibilityHidden(true)
+-        .task(id: logo) {
+-            decoded = nil
+-            sample = nil
+-            failed = false
+-            guard let logo, let client, let key = client.artworkKey(logo) else {
++        .task(id: wanted) {
++            if askedLogo != wanted.logo {
++                decoded = nil
++                sample = nil
++                failed = false
++                askedLogo = wanted.logo
++            }
++            guard let logo = wanted.logo, let client else {
+                 failed = true
+                 return
+             }
+-            let result = await ChannelArtwork.decodedLogo(key: key, logo: logo, client: client)
++            let result = await Self.load(logo, light: wanted.light, client: client)
+             guard !Task.isCancelled else { return }
+-            // A 24 x 24 draw, once per logo.
+-            if let image = result?.image.cgImage { sample = PigLogoContrast.sample(image) }
++            guard let result else {
++                failed = decoded == nil // the logo's other version, already drawn, stays
++                return
++            }
++            // A 24 x 24 draw, once per version of a logo.
++            sample = result.image.cgImage.flatMap { PigLogoContrast.sample($0) }
+             decoded = result
+-            failed = result == nil
++            failed = false
+         }
+         .task(id: competitionToLoad) {
+             competition = nil
+@@ -107,25 +130,37 @@ package struct SportBadge: View {
+         }
+     }
+ 
++    /// PigTV#673: a team's logo: its light-page version where one is asked for, else (or when that cannot be had) the logo
++    /// as the server names it, which is drawn for a dark page and may then need its backing.
++    package static func load(_ logo: String, light: String?, client: APIClient) async -> DecodedLogo? {
++        for address in [light, logo].compactMap({ $0 }) {
++            guard !Task.isCancelled, let key = client.artworkKey(address) else { continue }
++            if let result = await ChannelArtwork.decodedLogo(key: key, logo: address, client: client) { return result }
++        }
++        return nil
++    }
++
+     /// #425, #459: the backing a badge (its `sample`) needs: against the card's colour under it (`surface`), else its
+     /// ground in this appearance; a league-gradient card is estimated (`SportHomeCardSurface`: the raised surface, or the
+     /// surface in light appearance, with the league's colour at about the strength it has beside the badge).
+     package static func backing(_ sample: PigLogoContrast.Sample?, surface: PigLogoContrast.RGB?, ground: PigLogoContrast.Ground,
+                         league: String, dark: Bool) -> PigLogoContrast.Backing? {
+-        guard let sample else { return nil }
+-        if let surface { return PigLogoContrast.backing(sample: sample, card: surface) }
+-        if ground == .leagueCard {
+-            guard let card = leagueCard(league, dark: dark) else { return nil }
+-            return PigLogoContrast.backing(sample: sample, card: card)
+-        }
+-        return PigLogoContrast.backing(sample: sample, ground: ground, dark: dark)
++        guard let sample, let card = Self.card(surface: surface, ground: ground, league: league, dark: dark) else { return nil }
++        return PigLogoContrast.backing(sample: sample, card: card)
++    }
++
++    /// The colour under a badge, as `backing` judges it; nil only for a league card whose colours are missing.
++    package static func card(surface: PigLogoContrast.RGB?, ground: PigLogoContrast.Ground, league: String,
++                             dark: Bool) -> PigLogoContrast.RGB? {
++        surface ?? (ground == .leagueCard ? leagueCard(league, dark: dark) : PigLogoContrast.groundColour(ground, dark: dark))
+     }
+ 
+     /// The league-gradient card's estimate, from the catalogue's colours in that appearance (`PigLogoContrast.leagueCard`).
+     package static func leagueCard(_ league: String, dark: Bool) -> PigLogoContrast.RGB? {
+         let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
+         func rgb(_ name: String) -> PigLogoContrast.RGB? {
+-            guard let colour = UIColor(named: name, in: .main, compatibleWith: traits) else { return nil }
++            // Resolved for `dark`: a catalogue colour read as it is takes the device's own appearance, whatever `compatibleWith` says.
++            guard let colour = UIColor(named: name, in: .main, compatibleWith: nil)?.resolvedColor(with: traits) else { return nil }
+             var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+             guard colour.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return nil }
+             return PigLogoContrast.RGB(red: Double(red), green: Double(green), blue: Double(blue))
+diff --git a/PigTVTests/CacheTests.swift b/PigTVTests/CacheTests.swift
+index 2f4ba8c..4f996b5 100644
+--- a/PigTVTests/CacheTests.swift
++++ b/PigTVTests/CacheTests.swift
+@@ -2,6 +2,7 @@ import XCTest
+ @testable import PigBase
+ @testable import PigShared
+ @testable import PigState
++@testable import PlayerUI
+ @testable import SportCore
+ 
+ // R14: private caches are per server and account, artwork is keyed by
+@@ -10,13 +11,15 @@ private final class LogoProtocol: URLProtocol, @unchecked Sendable {
+     nonisolated(unsafe) static var requests: [URL] = []
+     nonisolated(unsafe) static var body = Data("logo".utf8)
+     nonisolated(unsafe) static var declareLength = true
++    /// Addresses whose query holds this are answered 502.
++    nonisolated(unsafe) static var refusing: String?
+     /// While set, answers wait for `release()` instead of a fixed beat: the sharing tests then hold the one fetch open
+     /// for as long as they need (the iPhone simulator's slower start made a 0.1 s overlap a race).
+     nonisolated(unsafe) static var holding = false
+     nonisolated(unsafe) private static var held: [() -> Void] = []
+     private static let lock = NSLock()
+     static func reset(body: Data = Data("logo".utf8), declareLength: Bool = true) {
+-        lock.lock(); requests = []; self.body = body; self.declareLength = declareLength; holding = false; held = []; lock.unlock()
++        lock.lock(); requests = []; self.body = body; self.declareLength = declareLength; holding = false; held = []; refusing = nil; lock.unlock()
+     }
+     /// Answers every held request, and stops holding.
+     static func release() {
+@@ -27,10 +30,12 @@ private final class LogoProtocol: URLProtocol, @unchecked Sendable {
+     override class func canInit(with request: URLRequest) -> Bool { true }
+     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+     override func startLoading() {
+-        Self.lock.lock(); Self.requests.append(request.url!); let body = Self.body, declare = Self.declareLength; Self.lock.unlock()
++        Self.lock.lock(); Self.requests.append(request.url!); let body = Self.body, declare = Self.declareLength, refusing = Self.refusing
++        Self.lock.unlock()
++        let refused = refusing.map { request.url?.query()?.contains($0) == true } ?? false
+         var headers = ["Content-Type": "image/png"]
+         if declare { headers["Content-Length"] = String(body.count) }
+-        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!
++        let response = HTTPURLResponse(url: request.url!, statusCode: refused ? 502 : 200, httpVersion: "HTTP/1.1", headerFields: headers)!
+         let answer = { [self] in
+             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+             client?.urlProtocol(self, didLoad: body)
+@@ -57,11 +62,11 @@ final class CacheTests: XCTestCase {
+     }
+     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: temp) }
+ 
+-    private func client(_ server: String = "http://one.local:3000", token: String? = "t") throws -> APIClient {
++    private func client(_ server: String = "http://one.local:3000", token: String? = "t", info: ServerInfo? = nil) throws -> APIClient {
+         let configuration = URLSessionConfiguration.ephemeral
+         configuration.protocolClasses = [LogoProtocol.self]
+         return APIClient(address: try ServerAddress(server), token: token, session: URLSession(configuration: configuration),
+-                         artworkStore: ArtworkDiskStore(directory: temp.appendingPathComponent("art")))
++                         info: info, artworkStore: ArtworkDiskStore(directory: temp.appendingPathComponent("art")))
+     }
+ 
+     // MARK: Keys and scopes
+@@ -85,6 +90,63 @@ final class CacheTests: XCTestCase {
+         XCTAssertNil(ChannelArtwork.cachedImage(for: "/api/logo/cache-test", address: b))
+     }
+ 
++    // MARK: Light pages (PigTV#673)
++
++    private func info(logoOnLight: Bool?) throws -> ServerInfo {
++        let flag = logoOnLight.map { #","logoOnLight":\#($0)"# } ?? ""
++        return try JSONDecoder().decode(ServerInfo.self, from: Data(
++            #"{"name":"PigTV","version":"4.28.0","apiVersion":1,"features":{"library":true\#(flag)}}"#.utf8))
++    }
++
++    /// Fails before #673: there was no light-page logo, so the Broncos' white horse sat on a white page.
++    func testALightPagesLogoIsAskedForOnlyOnAServerThatHasIt() throws {
++        let new = try client(info: info(logoOnLight: true))
++        XCTAssertEqual(new.logoOnLight("/api/logo/den"), "/api/logo/den?on=light")
++        XCTAssertEqual(new.logoOnLight("/api/logo/den?size=full"), "/api/logo/den?size=full&on=light")
++        XCTAssertNotEqual(new.artworkKey("/api/logo/den?on=light"), new.artworkKey("/api/logo/den"), "both versions are kept")
++        XCTAssertNil(new.logoOnLight("https://logos.example/den.png"), "only the server's own logos have two versions")
++        XCTAssertNil(try client(info: info(logoOnLight: nil)).logoOnLight("/api/logo/den"), "an older server: today's logo")
++        XCTAssertNil(try client(info: info(logoOnLight: false)).logoOnLight("/api/logo/den"))
++        XCTAssertNil(try client().logoOnLight("/api/logo/den"), "nothing known of the server yet")
++    }
++
++    /// The whole decision a badge makes: the light address only on a light card, never in dark appearance or on a dark tint.
++    func testABadgeAsksForTheLightLogoOnlyOnALightCard() throws {
++        let client = try client(info: info(logoOnLight: true)), logo = "/api/logo/den"
++        func light(_ ground: PigLogoContrast.Ground, dark: Bool, surface: PigLogoContrast.RGB? = nil) -> String? {
++            SportBadge.wanted(logo: logo, surface: surface, ground: ground, league: "NFL", dark: dark, client: client).light
++        }
++        XCTAssertEqual(light(.surface, dark: false), logo + "?on=light")
++        XCTAssertNil(light(.surface, dark: true))
++        XCTAssertNil(light(.media, dark: false), "the phone's banner is dark in either appearance")
++        XCTAssertNil(light(.leagueCard, dark: false, surface: PigLogoContrast.RGB(red: 0.2, green: 0.1, blue: 0.1)))
++        XCTAssertNil(SportBadge.wanted(logo: nil, surface: nil, ground: .surface, league: "NFL", dark: false, client: client).light)
++    }
++
++    /// A badge draws the light-page logo when it can be had, else the plain one: never nothing.
++    func testABadgeFallsBackToThePlainLogoWhenTheLightOneCannotBeHad() async throws {
++        let png = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { context in
++            UIColor.blue.setFill()
++            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
++        }
++        let client = try client(info: info(logoOnLight: true))
++        func asked() -> [String] { LogoProtocol.requests.map { $0.path() + ($0.query().map { "?" + $0 } ?? "") } }
++
++        LogoProtocol.reset(body: png)
++        let first = "/api/logo/light-\(UUID().uuidString)"
++        let drawn = await SportBadge.load(first, light: client.logoOnLight(first), client: client)
++        XCTAssertNotNil(drawn)
++        XCTAssertEqual(asked(), [first + "?on=light"], "the plain logo is not fetched as well")
++
++        LogoProtocol.reset(body: png)
++        LogoProtocol.refusing = "on=light"
++        let second = "/api/logo/light-\(UUID().uuidString)"
++        let fallback = await SportBadge.load(second, light: client.logoOnLight(second), client: client)
++        XCTAssertNotNil(fallback, "the light one failed: the plain logo is drawn")
++        XCTAssertEqual(asked(), [second + "?on=light", second])
++        LogoProtocol.reset()
++    }
++
+     func testGuideCacheIsPerAccountAndDeletedOnRetire() throws {
+         let address = try ServerAddress("http://one.local:3000")
+         let dir = temp.appendingPathComponent("guide")
+diff --git a/PigTVTests/ChannelArtworkTests.swift b/PigTVTests/ChannelArtworkTests.swift
+index 089ca9d..e606810 100644
+--- a/PigTVTests/ChannelArtworkTests.swift
++++ b/PigTVTests/ChannelArtworkTests.swift
+@@ -3,6 +3,7 @@ import XCTest
+ @testable import GuideUI
+ @testable import PigBase
+ @testable import PigState
++@testable import PlayerUI
+ @testable import RecordingsCore
+ @testable import SportCore
+ 
+@@ -36,13 +37,13 @@ final class ChannelArtworkTests: XCTestCase {
+     }
+ 
+     /// A client whose logos are answered by `HeldLogoServer` (never the network) and stored in a fresh folder.
+-    private func client() throws -> APIClient {
++    private func client(info: ServerInfo? = nil) throws -> APIClient {
+         let configuration = URLSessionConfiguration.ephemeral
+         configuration.protocolClasses = [HeldLogoServer.self]
+         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ChannelArtworkTests-\(UUID().uuidString)")
+         self.directory = directory
+         return APIClient(address: try ServerAddress(HeldLogoServer.address), session: URLSession(configuration: configuration),
+-                         artworkStore: ArtworkDiskStore(directory: directory))
++                         info: info, artworkStore: ArtworkDiskStore(directory: directory))
+     }
+ 
+     private func show<V: View>(_ view: V) -> UIHostingController<V> {
+@@ -98,6 +99,50 @@ final class ChannelArtworkTests: XCTestCase {
+         XCTAssertFalse(HeldLogoServer.startedPaths.contains(logo), "the view fetched a logo it had already drawn")
+     }
+ 
++    /// PigTV#673 (review): a team badge asks for its other version when the appearance changes. Until that one is here it
++    /// keeps the logo it draws, never its letters.
++    func testABadgeKeepsItsLogoWhileTheLightPageOneLoads() async throws {
++        let client = try client(info: JSONDecoder().decode(ServerInfo.self, from: Data(
++            #"{"name":"PigTV","version":"4.28.0","apiVersion":1,"features":{"library":true,"logoOnLight":true}}"#.utf8)))
++        let logo = "/api/logo/held-badge-\(UUID().uuidString)" // a fetch of it, or of its light version, never answers
++        let green = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { context in
++            UIColor(red: 0, green: 1, blue: 0, alpha: 1).setFill()
++            context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
++        }
++        ChannelArtwork.preload(green, for: logo, address: client.address)
++        func badge(_ scheme: ColorScheme) -> some View {
++            SportBadge(name: "Denver Broncos", logo: logo, league: "NFL", client: client, size: 64)
++                .frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea()
++                .environment(\.colorScheme, scheme)
++        }
++        let host = show(badge(.dark))
++        window?.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first // drawn for real
++        try await until("the logo is drawn") { self.isGreenInTheMiddle(host.view) }
++        XCTAssertFalse(HeldLogoServer.startedPaths.contains(logo), "nothing is fetched on a dark page")
++        host.rootView = badge(.light)
++        host.view.layoutIfNeeded()
++        try await until("the light-page logo is requested") { HeldLogoServer.startedPaths.contains(logo) }
++        try await spin(0.3)
++        XCTAssertTrue(isGreenInTheMiddle(host.view), "the logo went while its light-page version loads")
++    }
++
++    private func isGreenInTheMiddle(_ view: UIView) -> Bool {
++        let format = UIGraphicsImageRendererFormat()
++        format.scale = 1
++        let picture = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
++            _ = view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
++        }
++        // Inside the logo with or without its backing, and beside the letters a badge without one draws.
++        let spot = CGRect(x: view.bounds.midX - 12, y: view.bounds.midY + 14, width: 1, height: 1)
++        var pixel: [UInt8] = [0, 0, 0, 0]
++        guard let image = picture.cgImage?.cropping(to: spot),
++              let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
++                                      space: CGColorSpaceCreateDeviceRGB(),
++                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
++        context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
++        return pixel[1] > 200 && pixel[0] < 120 && pixel[2] < 120
++    }
++
+     // MARK: (ii) fetches stop when nothing waits
+ 
+     /// A view reused for another logo (as a guide tile is), then taken away: each fetch it started is cancelled, and the
+diff --git a/PigTVTests/PigLogoContrastTests.swift b/PigTVTests/PigLogoContrastTests.swift
+index 1ce23cd..f7607f2 100644
+--- a/PigTVTests/PigLogoContrastTests.swift
++++ b/PigTVTests/PigLogoContrastTests.swift
+@@ -1,6 +1,7 @@
+ import XCTest
+ import CoreGraphics
+ @testable import PigBase
++@testable import PlayerUI
+ @testable import SportCore
+ @testable import SportUI
+ 
+@@ -138,6 +139,22 @@ final class PigLogoContrastTests: XCTestCase {
+                        PigLogoContrast.backing(sample: swansea, card: darkCard))
+     }
+ 
++    /// PigTV#673: badges take the light-page logo on light cards only. Fails before it: every badge took the dark-page logo.
++    /// The media panel, dark appearance and a card in its teams' colours stay dark in either appearance.
++    @MainActor
++    func testOnlyALightCardTakesTheLightPageLogo() throws {
++        func light(_ ground: PigLogoContrast.Ground, dark: Bool, surface: PigLogoContrast.RGB? = nil) throws -> Bool {
++            PigLogoContrast.isLight(try XCTUnwrap(SportBadge.card(surface: surface, ground: ground, league: "NFL", dark: dark)))
++        }
++        for ground in [PigLogoContrast.Ground.canvas, .surface, .raised, .leagueCard] {
++            XCTAssertTrue(try light(ground, dark: false), "\(ground) in light appearance")
++            XCTAssertFalse(try light(ground, dark: true), "\(ground) in dark appearance")
++        }
++        XCTAssertFalse(try light(.media, dark: false))
++        let tint = PigLogoContrast.rgb(SportCardTint.tint(try XCTUnwrap(SportCardTint.RGB(hex: "FB4F14")))) // the Broncos' orange
++        XCTAssertFalse(try light(.leagueCard, dark: false, surface: tint))
++    }
++
+     /// A 4 x 4 badge: the inner 2 x 2 opaque in the colour, the ring round it clear (and coloured, to prove it is left out).
+     private static func sample(red: UInt8, green: UInt8, blue: UInt8) -> [UInt8] {
+         var bytes: [UInt8] = []
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 727b7cb..ec20e2a 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -760,6 +760,9 @@ From the 3 Oct audit (`../PigTV/docs/archive/audit-2026-10-03/ROADMAP.md`) and t
+   on sign-out or when another session replaces it (`retirePrivateCaches()`). Artwork keyed by canonical absolute URL (token
+   removed); one fetch per logo in flight; decoded cache 32 MB; disk `PigTVArtwork-v2/` LRU 50 MB / 30 days; responses over
+   4 MB refused; disk work off the main actor.
++- **Team logos on light pages (PigTV#673).** The server's team logos are drawn for a dark page. `SportBadge` asks for `?on=light`
++  when the card under it is light (`PigLogoContrast.isLight`) and the server says `logoOnLight`; if that fails, or on an older
++  server, it draws the plain logo. Each address is its own cache entry; the backing rule (#459) then judges what was drawn.
+ - **Recordings** start without waiting for break markers (loaded beside playback with a 3 s budget, applied on arrival;
+   "Loading recording…" until actually playing). "Preparing for playback…" shows while the server's background preparation
+   (`native_status` pending/preparing) runs. Resume positions are the server's, per login; the device's own saved position
+-- 
+2.43.0
+

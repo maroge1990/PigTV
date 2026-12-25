@@ -1,0 +1,168 @@
+From 0712b4ddf08907d7be820e7f0120bd472e06619b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 12:50:22 +0000
+Subject: [PATCH 2/3] shared: the page is blurred up under the status bar
+ behind a pop-up (iPhone and iPad)
+
+The opaque blur cuts the picture off at the frame it is given, which starts below the status bar, so what the tabs draw above
+it was lost and a flat strip showed. The blur is now given the whole window. (A blur that is not opaque reaches the top too,
+but pales the page along every edge of the screen.)
+
+Refs maroge1990/PigTV#402
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTFJtg54ZH1g4fr1aS
+---
+ PigKit/Sources/PigBase/PigPopUpHost.swift | 27 ++++++++++-------
+ PigTVUITests/IPadPopUpMotionUITests.swift | 13 ++++-----
+ PigTVUITests/TouchLayoutUITests.swift     | 35 +++++++++++++++++++++++
+ 3 files changed, 57 insertions(+), 18 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/PigPopUpHost.swift b/PigKit/Sources/PigBase/PigPopUpHost.swift
+index 4394222f..20b8b8db 100644
+--- a/PigKit/Sources/PigBase/PigPopUpHost.swift
++++ b/PigKit/Sources/PigBase/PigPopUpHost.swift
+@@ -326,8 +326,8 @@ final package class PigPopUpHost {
+     @ObservationIgnored package var cardWidth: PadCardWidth?
+     /// #453 (UI tests): the appearance the card is drawn in, as the card reported it.
+     @ObservationIgnored package var cardScheme: ColorScheme?
+-    /// #402 (1.21.0, UI tests): where the page's scrim and the blurred page start, in window points (0: up under the
+-    /// status bar, so nothing of the window shows in the top strip).
++    /// #402 (1.21.0, UI tests): where the scrim's frame and the blurred page start, in window points (the page at 0:
++    /// up under the status bar, so nothing of the window shows in the top strip).
+     @ObservationIgnored package var scrimTop: CGFloat?
+     @ObservationIgnored package var pageTop: CGFloat?
+ 
+@@ -365,7 +365,7 @@ final package class PigPopUpHost {
+         line += " tabs=\(tabBar.hiddenNow.map { $0 ? "hidden" : "shown" } ?? "none")"
+         // #402 (1.21.0): for a run on a real iPad: how the tab bar controller was found (anchor: up a tab page's
+         // responder chain; window: the walk of the host's own window; waiting: no window yet; none), how often the host hid and showed it,
+-        // and where the scrim and the blurred page start (0: under the status bar too).
++        // and where the scrim's frame and the blurred page start (0: under the status bar too).
+         line += " tabsVia=\(tabBar.via) tabsHides=\(tabBar.hides) tabsShows=\(tabBar.shows)"
+         line += " scrimTop=\(scrimTop.map { String(format: "%.0f", $0) } ?? "none")"
+         line += " pageTop=\(pageTop.map { String(format: "%.0f", $0) } ?? "none")"
+@@ -556,25 +556,32 @@ private struct PigPopUpPageHost: ViewModifier {
+ private struct PigPopUpRoot: ViewModifier {
+     let host: PigPopUpHost
+     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
++    /// The window's edges outside the page's frame (the status bar, the home indicator).
++    @State private var outside = EdgeInsets()
+ 
+     func body(content: Content) -> some View {
+         // #452: the page stays blurred while a pop-up over a list comes and goes.
+         let stage = host.backdropStage
+         content
++            // #402: an opaque blur cuts the picture off at the frame it is given, so what the tabs draw under the status bar
++            // was lost and a flat strip showed there. It is given the whole window; the padding taken off again after it
++            // leaves the page where it was.
++            .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { outside = $0 }
++            .padding(outside)
+             // S16: the real page, blurred (none under Reduce Transparency: the fallback dim is solid).
+             .animation(PigMotion.popUp(PigPopUpMotion.backdropCurve(into: stage))) {
+                 $0.blur(radius: CGFloat(PigPopUpMotion.blur(stage, reduceTransparency: reduceTransparency)), opaque: true)
+             }
+-            // #402 (1.21.0): behind the blurred page and up under the status bar, the page's canvas while a pop-up is up:
+-            // an opaque blur stops at the page's frame, and the top strip then showed the window's grey through the
+-            // scrim. No layout changes (a background).
++            #if DEBUG
++            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { host.pageTop = $0 }
++            #endif
++            .padding(EdgeInsets(top: -outside.top, leading: -outside.leading, bottom: -outside.bottom, trailing: -outside.trailing))
++            // #402 (1.21.0): behind the page and up under the status bar, the page's canvas while a pop-up is up, never
++            // the window's grey. No layout changes (a background).
+             .background { if host.entry != nil { Color.pigCanvas.ignoresSafeArea() } }
+             .accessibilityHidden(host.blocksPage)
+             .overlay { PigPopUpLayer(host: host) }
+             .environment(\.pigPopUpHost, host)
+-            #if DEBUG
+-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { host.pageTop = $0 }
+-            #endif
+             #if os(iOS)
+             // #402 (1.20.1): the real tab bar goes while a pop-up is up (a list and the one over it, #452) and comes
+             // back as the last one starts to close.
+@@ -603,7 +610,7 @@ private struct PigPopUpLayer: View {
+                 // #452: under a list, the page's backdrop stays open while the pop-up over the list comes and goes.
+                 backdrop(host.backdropStage)
+                     #if DEBUG
+-                    // #402 (1.21.0): the probe's scrimTop (0: the scrim reaches under the status bar).
++                    // #402 (1.21.0): the probe's scrimTop (its frame's; the scrim draws on past it, under the status bar).
+                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { host.scrimTop = $0 }
+                     #endif
+             }
+diff --git a/PigTVUITests/IPadPopUpMotionUITests.swift b/PigTVUITests/IPadPopUpMotionUITests.swift
+index 4ebc1a2e..4d65e782 100644
+--- a/PigTVUITests/IPadPopUpMotionUITests.swift
++++ b/PigTVUITests/IPadPopUpMotionUITests.swift
+@@ -61,17 +61,14 @@ final class IPadPopUpMotionUITests: XCTestCase {
+     }
+ 
+     /// #402 (1.20.1): the real tab bar hidden by the tab bar controller (`tabs=hidden`), and no tab answering a tap.
+-    /// #402 (1.21.0): also how the controller was found (`tabsVia`: `anchor` or `window`) and that the scrim starts at the
+-    /// window's top (`scrimTop` 0: under the status bar too), so a run on a real iPad says which of the two causes it is.
++    /// #402 (1.21.0): also how the controller was found (`tabsVia`: `anchor` or `window`) and that the blurred page starts at the
++    /// window's top (`pageTop` 0: under the status bar too).
+     private func assertBarHidden(_ app: XCUIApplication, _ what: String) {
+         let values = probe(app)
+         XCTAssertTrue(["anchor", "window"].contains(values["tabsVia"] ?? ""), "\(what): the tab bar controller found (\(values))")
+-        // #402 stays open: on the iPad Pro 13-inch simulator in landscape the page and its scrim both start 32 pt down
+-        // (gate 21 Dec: scrimTop 32, pageTop 32), so the strip above them is not drawn by the app. Recorded, not
+-        // asserted, until the cause is known; the run on the real iPad reads the same values.
+-        let scrimTop = Double(values["scrimTop"] ?? "") ?? 99
+-        XCTContext.runActivity(named: "#402 \(what): scrimTop \(values["scrimTop"] ?? "none"), pageTop \(values["pageTop"] ?? "none")") { _ in }
+-        if scrimTop > 0.5 { print("PIGTV-402 \(what): the scrim starts \(scrimTop) pt down (\(values))") }
++        // #402: what is blurred starts at the window's top, up under the status bar (32 pt down before, which left a strip).
++        // The scrim reaches there too, though its reading is its frame's (32): it draws past it.
++        XCTAssertEqual(Double(values["pageTop"] ?? "") ?? 99, 0, accuracy: 0.5, "\(what): the blurred page starts at the top (\(values))")
+         XCTAssertEqual(probe(app)["tabs"], "hidden", "\(what): the real tab bar hidden (\(probe(app)))")
+         let tabs = ["Sport", "TV Guide", "Recordings", "Search", "Settings"].map { app.buttons[$0].firstMatch }
+         XCTAssertFalse(tabs.contains { $0.exists && $0.isHittable }, "\(what): no tab answers a tap")
+diff --git a/PigTVUITests/TouchLayoutUITests.swift b/PigTVUITests/TouchLayoutUITests.swift
+index 7a99d0d8..838702a1 100644
+--- a/PigTVUITests/TouchLayoutUITests.swift
++++ b/PigTVUITests/TouchLayoutUITests.swift
+@@ -164,6 +164,41 @@ final class TouchLayoutUITests: XCTestCase {
+         XCTAssertTrue(football.waitForExistence(timeout: 5), "the menu stopped answering")
+     }
+ 
++    /// #402 (Mark, 25 Dec 2026), iPhone and iPad: behind a pop-up the page is blurred up under the status bar too. Before, the
++    /// strip there was one flat colour, with a hard edge where the page began.
++    @MainActor
++    func testThePageRunsUpUnderTheStatusBarBehindAPopUp() throws {
++        XCUIDevice.shared.orientation = .portrait
++        let app = XCUIApplication()
++        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "tab-recordings"
++        app.launchEnvironment["PIGTV_UI_TEST_APPEARANCE"] = "dark" // the page's glow is strongest beside the canvas
++        app.launch()
++        let card = app.buttons["recorded.card.l:r:24"].firstMatch
++        XCTAssertTrue(card.waitForExistence(timeout: 15), "a library card")
++        for _ in 0..<5 where !card.isHittable { app.swipeUp(velocity: .slow) }
++        card.press(forDuration: 1)
++        XCTAssertTrue(app.descendants(matching: .any)["recorded.hold"].waitForExistence(timeout: 5), "the hold menu")
++        sleep(1) // the blur has come
++        attach(app, "402-strip")
++        let picture = XCUIScreen.main.screenshot().image
++        // The page's left edge, where no card or word reaches: in the status bar's strip, and below it.
++        let strip = try colour(picture, CGPoint(x: 4, y: 28)), page = try colour(picture, CGPoint(x: 4, y: 66))
++        for part in 0..<3 { XCTAssertEqual(strip[part], page[part], accuracy: 8, "the strip \(strip), the page \(page)") }
++    }
++
++    /// The colour drawn at a point: red, green, blue, 0 to 255.
++    private func colour(_ picture: UIImage, _ point: CGPoint) throws -> [Double] {
++        let whole = try XCTUnwrap(picture.cgImage)
++        let dot = try XCTUnwrap(whole.cropping(to: CGRect(x: point.x * picture.scale, y: point.y * picture.scale, width: 1, height: 1)))
++        var bytes = [UInt8](repeating: 0, count: 4)
++        try bytes.withUnsafeMutableBytes { place in
++            let context = CGContext(data: place.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
++                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
++            try XCTUnwrap(context).draw(dot, in: CGRect(x: 0, y: 0, width: 1, height: 1))
++        }
++        return bytes.prefix(3).map(Double.init)
++    }
++
+     private func attach(_ app: XCUIApplication, _ name: String) {
+         let shot = XCTAttachment(screenshot: app.screenshot())
+         shot.name = name
+-- 
+2.43.0
+

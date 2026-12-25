@@ -1,0 +1,138 @@
+From 07864647d0fb1184d767d17894d9798680a11f17 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 10:15:58 +0000
+Subject: [PATCH 2/4] Sport: the iPhone's home shows up to five games to come
+ when nothing else is there
+
+Live now and Catch up both empty: Coming up shows up to five cards, just enough to fill the screen. Otherwise three, as before. The
+button into the full list stays.
+
+Refs maroge1990/PigTV#677
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnUmPg57mJJDF8RNeP8
+---
+ PigKit/Sources/SportCore/SportHomeRules.swift |  7 ++-
+ PigTVTests/SportHomePhoneTests.swift          | 47 +++++++++++++++++--
+ docs/ARCHITECTURE.md                          |  3 +-
+ 3 files changed, 50 insertions(+), 7 deletions(-)
+
+diff --git a/PigKit/Sources/SportCore/SportHomeRules.swift b/PigKit/Sources/SportCore/SportHomeRules.swift
+index 602c4c3..2cc7f4e 100644
+--- a/PigKit/Sources/SportCore/SportHomeRules.swift
++++ b/PigKit/Sources/SportCore/SportHomeRules.swift
+@@ -126,12 +126,15 @@ nonisolated package enum SportHomeRules {
+         return drawn.map { Lane(column: $0, span: spans[$0] ?? 1, limit: (spans[$0] ?? 1) * rows) }
+     }
+ 
++    /// PigTV#677: Coming up's cards on the iPhone when it is the only section, just enough to fill the screen.
++    package static let phoneAlone = 5
++
+     /// The iPhone's sections: Live now, Coming up, Catch up, three cards each (Mark, 22 Dec 2026); one with nothing in it
+-    /// is not drawn. `unknown` as in `lanes`.
++    /// is not drawn. Coming up alone has `phoneAlone` (Mark, 25 Dec 2026). `unknown` as in `lanes`.
+     package static func phoneLanes(catchUp: Int, live: Int, comingUp: Int, unknown: Bool = false) -> [Lane] {
+         let counts: [(Column, Int)] = [(.liveNow, live), (.comingUp, comingUp), (.catchUp, catchUp)]
+         return counts.filter { $0.1 > 0 || ($0.0 == .comingUp && unknown) }
+-            .map { Lane(column: $0.0, span: 1, limit: perColumn) }
++            .map { Lane(column: $0.0, span: 1, limit: $0.0 == .comingUp && live == 0 && catchUp == 0 ? phoneAlone : perColumn) }
+     }
+ 
+     /// Where a lane's card goes: rows of `across`, left to right, then down (a two-lane column two across, an iPad in
+diff --git a/PigTVTests/SportHomePhoneTests.swift b/PigTVTests/SportHomePhoneTests.swift
+index 6e83b4d..fdc6227 100644
+--- a/PigTVTests/SportHomePhoneTests.swift
++++ b/PigTVTests/SportHomePhoneTests.swift
+@@ -18,6 +18,15 @@ final class SportHomePhoneTests: XCTestCase {
+         XCTAssertTrue(SportHomeRules.phoneLanes(catchUp: 0, live: 0, comingUp: 0).isEmpty)
+     }
+ 
++    /// PigTV#677 (Mark, 25 Dec 2026). Fails before: always three.
++    func testComingUpAloneShowsUpToFive() {
++        XCTAssertEqual(SportHomeRules.phoneLanes(catchUp: 0, live: 0, comingUp: 12), [.init(column: .comingUp, span: 1, limit: 5)])
++        XCTAssertEqual(SportHomeRules.phoneLanes(catchUp: 0, live: 1, comingUp: 12).map(\.limit), [3, 3], "a live game")
++        XCTAssertEqual(SportHomeRules.phoneLanes(catchUp: 1, live: 0, comingUp: 12).map(\.limit), [3, 3], "a recording to catch up on")
++        XCTAssertEqual(SportHomeTopUp.count(near: 1, total: 4, limit: 5), 4, "fewer than five: what there is")
++        XCTAssertLessThanOrEqual(SportHomeRules.phoneAlone, SportHomeTopUp.slots, "the later games asked for can fill it")
++    }
++
+     func testOneCardAcrossTheScreenBetweenItsMargins() {
+         let layout = SportHomeLayout.phone(width: 390 - 2 * SportPhoneHomeMetrics.margin)
+         XCTAssertEqual(layout.cardWidth, 358)
+@@ -68,7 +77,7 @@ final class SportHomePhoneHostedTests: XCTestCase {
+         PadIdiom.isPad = wasPad
+     }
+ 
+-    private func open() async throws -> HostedScreen {
++    private func open(onlyToCome: Bool = false) async throws -> HostedScreen {
+         let app = AppModel()
+         app.injectHomeFixture(sportFront: true)
+         let browse = try XCTUnwrap(app.browse)
+@@ -77,17 +86,47 @@ final class SportHomePhoneHostedTests: XCTestCase {
+             ["id": 901, "title": "Packers v Bears", "status": "completed", "started_at": now - 3 * Self.hour, "duration_sec": 10_800,
+              "watched": false, "gameId": "espn:football/nfl:405", "teams": [["name": "Packers"], ["name": "Bears"]]],
+         ]
+-        browse.recordings += try JSONDecoder().decode([Recording].self, from: JSONSerialization.data(withJSONObject: recordings))
+-        browse.sportFront.setFixture(try JSONDecoder().decode(SportFront.self, from: Fixture.data("sport-front-0381.json")))
++        var front = try Fixture.data("sport-front-0381.json")
++        if onlyToCome {
++            browse.recordings = []
++            front = try Self.onlyToCome(front)
++        } else {
++            browse.recordings += try JSONDecoder().decode([Recording].self, from: JSONSerialization.data(withJSONObject: recordings))
++        }
++        browse.sportFront.setFixture(try JSONDecoder().decode(SportFront.self, from: front))
+         browse.f1Page.setFixture(F1Page(available: false))
+         let shown = try HostedScreen(SportFrontView(app: app, browse: browse)
+             .appPresentations(app.presenter, app: app, browse: browse)
+             .pigPopUpHost(PigPopUpHost()), size: phone)
+         screen = shown
+-        try await shown.find("sport.home.liveNow", "the Sport home")
++        try await shown.find(onlyToCome ? "sport.home.comingUp" : "sport.home.liveNow", "the Sport home")
+         return shown
+     }
+ 
++    /// The fixture with nothing on and seven of the Chiefs' games to come.
++    private static func onlyToCome(_ data: Data) throws -> Data {
++        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
++        let game = try XCTUnwrap((json["games"] as? [[String: Any]])?.first { $0["id"] as? String == chiefs })
++        let start = try XCTUnwrap(game["start"] as? Double)
++        json["games"] = (0..<7).map { index in
++            var one = game
++            one["id"] = "\(chiefs)\(index)"
++            one["start"] = start + Double(index) * hour
++            one["followed"] = true
++            return one
++        }
++        return try JSONSerialization.data(withJSONObject: json)
++    }
++
++    /// PigTV#677: with nothing on and nothing to catch up on, five games to come, then the button.
++    func testComingUpAloneFillsTheScreen() async throws {
++        let screen = try await open(onlyToCome: true)
++        XCTAssertFalse(screen.exists("sport.home.liveNow"))
++        XCTAssertFalse(screen.exists("sport.home.catchUp"))
++        XCTAssertEqual(Set(screen.elements.map(\.identifier).filter { $0.hasPrefix("sport.front.game.") }).count, 5)
++        XCTAssertTrue(screen.exists("sport.home.button.comingUp"))
++    }
++
+     private func press(_ screen: HostedScreen, _ identifier: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+         let element = try await screen.find(identifier, file: file, line: line)
+         XCTAssertTrue(element.press(), "\(identifier) does nothing", file: file, line: line)
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 727b7cb..d364163 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -619,7 +619,8 @@ controls are not used for live play.
+   clock is UIKit in `PigTabBarWatcher` (`PigTabClockLayout`), on every tab.
+ - **Sport home on the iPhone (iPhone design spec, 1)**: the same `SportHomePage` in one column that scrolls
+   (`SportHomeLayout.phone`, `SportHomePhone.swift`): the tab's header, then Live now, Coming up and Catch up
+-  (`SportHomeRules.phoneLanes`), three full-width cards each (`SportLiveGridRules.phone`) and the button into the full
++  (`SportHomeRules.phoneLanes`), three full-width cards each (up to five when Coming up is alone;
++  `SportLiveGridRules.phone`) and the button into the full
+   list. All live games and All coming up are sheets of rows (`SportPhoneListRow`; Coming up's carry the competition
+   over the two sides); a filter opens its choices as a sheet over the list, and a weekend's sessions come up over it.
+   A hold opens the card's menu as a sheet (`pigHoldMenu`), never one with nothing in it (`SportCardMenu.offers`).
+-- 
+2.43.0
+

@@ -1,0 +1,67 @@
+From df4164ce434c0b3ca5986f1bb607960b6c46f6cb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 19:41:33 +0000
+Subject: [PATCH 11/13] shared: a booking that has gone says so instead of
+ opening nothing
+
+Refs maroge1990/PigTV#363
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTaDSVs3WufvBJCfzx
+---
+ PigKit/Sources/PigState/RecordPage+PigState.swift | 10 ++++++++++
+ PigTVTests/ChangeFromBookingTests.swift           | 14 ++++++++++++++
+ 2 files changed, 24 insertions(+)
+
+diff --git a/PigKit/Sources/PigState/RecordPage+PigState.swift b/PigKit/Sources/PigState/RecordPage+PigState.swift
+index 152bc77..3df631a 100644
+--- a/PigKit/Sources/PigState/RecordPage+PigState.swift
++++ b/PigKit/Sources/PigState/RecordPage+PigState.swift
+@@ -15,6 +15,16 @@ extension BrowseModel {
+                       schedule: bindableSchedule(channel: channel, programme: programme))
+     }
+ 
++    /// #363: `changeRequest` for the booking with this id as the list has it now. When there is none to change, the page
++    /// says why.
++    package func changeRequestOrSay(id: Int, now: Date = Date()) -> RecordRequest? {
++        let latest = schedules.first { $0.id == id }
++        if let latest, let request = changeRequest(for: latest, now: now) { return request }
++        let cancelling = latest.map { cancellationInProgress($0) } ?? false
++        actionError = cancelling ? PageWords.cancellingEarlierText : RecordPlan.goneText
++        return nil
++    }
++
+     /// #681: Change recording of a booking, from Recordings › Scheduled. A game whose Sport card carries this booking
+     /// opens that card's page (its other channels too); anything else opens the booking's own channel and times. Nil for
+     /// a booking that is not active or is being cancelled, or whose channel the server does not identify.
+diff --git a/PigTVTests/ChangeFromBookingTests.swift b/PigTVTests/ChangeFromBookingTests.swift
+index bded188..ce7395e 100644
+--- a/PigTVTests/ChangeFromBookingTests.swift
++++ b/PigTVTests/ChangeFromBookingTests.swift
+@@ -1,4 +1,5 @@
+ import XCTest
++@testable import RecordingsCore
+ @testable import PigBase
+ @testable import PigState
+ 
+@@ -42,4 +43,17 @@ final class ChangeFromBookingTests: XCTestCase {
+             XCTAssertNil(browse.changeRequest(for: item), "\(extra)")
+         }
+     }
++
++    /// maroge1990/PigTV#363: a booking that goes while its pop-up closes is said, not dropped. Fails on the old code,
++    /// which returned with nothing.
++    @MainActor
++    func testABookingThatHasGoneSaysWhy() throws {
++        let browse = try model(), item = try booking()
++        browse.schedules = [item]
++        XCTAssertNotNil(browse.changeRequestOrSay(id: item.id))
++        XCTAssertNil(browse.actionError)
++        browse.schedules = []
++        XCTAssertNil(browse.changeRequestOrSay(id: item.id))
++        XCTAssertEqual(browse.actionError, RecordPlan.goneText)
++    }
+ }
+-- 
+2.43.0
+

@@ -1,0 +1,146 @@
+From 4f11f762222bc50a282fafe627c4bcf2eb737221 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 10:15:46 +0000
+Subject: [PATCH 1/4] Sport: the Apple TV's Coming up filters keep their width
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Each filter is one width whatever is chosen, so American football no longer cuts League to "Leag…"; a value too long for its own
+filter is cut there. The title and the controls are always two lines, so a choice moves nothing. All live games' two filters are the
+same control and get it too. iPad and iPhone are unchanged.
+
+Refs maroge1990/PigTV#672
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnUmPg57mJJDF8RNeP8
+---
+ PigKit/Sources/SportUI/SportListFilter.swift  | 17 +++++++++
+ .../Sources/SportUI/SportScheduleViews.swift  | 12 ++++++-
+ PigTVTests/SportListFilterTests.swift         | 36 +++++++++++++++++++
+ 3 files changed, 64 insertions(+), 1 deletion(-)
+
+diff --git a/PigKit/Sources/SportUI/SportListFilter.swift b/PigKit/Sources/SportUI/SportListFilter.swift
+index ace4df4..6aee139 100644
+--- a/PigKit/Sources/SportUI/SportListFilter.swift
++++ b/PigKit/Sources/SportUI/SportListFilter.swift
+@@ -79,6 +79,17 @@ nonisolated enum SportListFilter {
+     /// The pill's words, the same on the TV and the iPad: the chosen value, else the filter's name (#451, 1.21.0: before,
+     /// its "All …").
+     static func label(_ kind: Kind, value: String?) -> String { value ?? kind.name }
++
++    /// PigTV#672: the Apple TV pill's one width, whatever is chosen, so a long value never takes room from the pills beside
++    /// it (its own words are cut instead). Wide enough for "American football" and for nearly every league and team; the
++    /// three and the scope switch fit side by side in the card.
++    static func tvWidth(_ kind: Kind) -> CGFloat {
++        switch kind {
++        case .sport, .order: 290
++        case .league: 370
++        case .team: 400
++        }
++    }
+ }
+ 
+ /// One filter: the pill and its choices (`SportListFilter`): on the iPad the system Menu, on the Apple TV (#451,
+@@ -102,9 +113,15 @@ struct SportListFilterPill: View {
+     private var words: some View {
+         HStack(spacing: PigSpacing.xs) {
+             Text(SportListFilter.label(kind, value: value)).lineLimit(1)
++            #if os(tvOS)
++            Spacer(minLength: 0)
++            #endif
+             Image(systemName: "chevron.down").imageScale(.small)
+         }
+         .font(.system(size: SportUpcomingMetrics.pill, weight: .semibold))
++        #if os(tvOS)
++        .frame(width: SportListFilter.tvWidth(kind) - 2 * SportUpcomingMetrics.pillInset)
++        #endif
+     }
+ 
+     var body: some View {
+diff --git a/PigKit/Sources/SportUI/SportScheduleViews.swift b/PigKit/Sources/SportUI/SportScheduleViews.swift
+index 9032a1d..2161b09 100644
+--- a/PigKit/Sources/SportUI/SportScheduleViews.swift
++++ b/PigKit/Sources/SportUI/SportScheduleViews.swift
+@@ -490,9 +490,17 @@ struct SportUpcomingCard: View {
+         }
+         // #451 (1.20.1, G3): 8 pt (iPad) / 14 pt (TV) between the controls.
+         let controls = HStack(spacing: SportUpcomingMetrics.controlGap) { scopeSwitch; filters }
++        #if os(tvOS)
++        // PigTV#672: always the title, then the controls, each filter at its own width (`SportListFilter.tvWidth`): a choice
++        // moves nothing.
++        let arranged = VStack(alignment: .leading, spacing: PigSpacing.s) {
++            title
++            controls
++        }
++        #else
+         // Codex 1.15.0 (Mac run, medium): a narrow iPad window, or long chosen names, never push a filter out of the card:
+         // the controls go under the title, then the filters under the scope, and last a filter's words are cut.
+-        return ViewThatFits(in: .horizontal) {
++        let arranged = ViewThatFits(in: .horizontal) {
+             HStack(alignment: .center, spacing: PigSpacing.m) {
+                 title
+                 Spacer(minLength: PigSpacing.m)
+@@ -508,6 +516,8 @@ struct SportUpcomingCard: View {
+                 filters
+             }
+         }
++        #endif
++        return arranged
+         #if os(tvOS)
+         .focusSection()
+         #endif
+diff --git a/PigTVTests/SportListFilterTests.swift b/PigTVTests/SportListFilterTests.swift
+index 8c35b5d..ffcde9f 100644
+--- a/PigTVTests/SportListFilterTests.swift
++++ b/PigTVTests/SportListFilterTests.swift
+@@ -1,3 +1,4 @@
++import SwiftUI
+ import XCTest
+ @testable import GuideUI
+ @testable import PigBase
+@@ -92,6 +93,41 @@ final class SportListFilterTests: XCTestCase {
+                         "the iPad keeps its Menu")
+     }
+ 
++    #if os(tvOS)
++    /// PigTV#672: a filter keeps its width whatever is chosen, so the filters beside it keep theirs and their words. Fails
++    /// before: a pill was as wide as its words, and choosing American football cut League to "Leag…".
++    @MainActor
++    func testAFilterKeepsItsWidthWhateverIsChosen() {
++        func width(_ view: some View) -> CGFloat {
++            UIHostingController(rootView: AnyView(view)).sizeThatFits(in: CGSize(width: 4_000, height: 1_000)).width
++        }
++        func pill(_ kind: SportListFilter.Kind, _ value: String?) -> CGFloat {
++            width(SportListFilterPill(kind: kind, choices: [], value: value, identifier: "pill") { _ in })
++        }
++        let long = "American football and every other sport with a very long name indeed"
++        for kind in SportListFilter.Kind.allCases {
++            for value in [nil, "NFL", "American football", long] {
++                XCTAssertEqual(pill(kind, value), SportListFilter.tvWidth(kind), accuracy: 0.5, "\(kind), \(value ?? "at rest")")
++            }
++        }
++        // The chosen value itself is readable: these fit whole beside the arrow.
++        let font = UIFont.systemFont(ofSize: SportUpcomingMetrics.pill, weight: .semibold)
++        for (kind, value) in [(SportListFilter.Kind.sport, "American football"), (.league, "UEFA Champions League"),
++                              (.team, "Wolverhampton Wanderers"), (.team, "Minnesota Timberwolves"), (.order, "Following first")] {
++            let words = (value as NSString).size(withAttributes: [.font: font]).width
++            XCTAssertLessThan(words, SportListFilter.tvWidth(kind) - 2 * SportUpcomingMetrics.pillInset - 36, value)
++        }
++        // The scope switch and the three filters side by side inside the card.
++        let scope = width(PigTwoWayChoice(options: SportScheduleRules.Scope.allCases.map {
++            PigChoiceOption(value: $0, title: $0.title, identifier: "scope.\($0.rawValue)")
++        }, selection: .constant(SportScheduleRules.Scope.following)))
++        let row = [SportListFilter.Kind.sport, .league, .team].map(SportListFilter.tvWidth).reduce(scope) {
++            $0 + SportUpcomingMetrics.controlGap + $1
++        }
++        XCTAssertLessThanOrEqual(row, SportScheduleRowMetrics.cardWidth - 2 * PigSpacing.xl)
++    }
++    #endif
++
+     /// Item 17: one name for the list, the home column's.
+     func testThePopUpsTitleIsTheColumnsName() {
+         XCTAssertEqual(SportScheduleRules.title, "Coming up")
+-- 
+2.43.0
+

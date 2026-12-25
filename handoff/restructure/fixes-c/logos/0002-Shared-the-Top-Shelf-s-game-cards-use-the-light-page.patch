@@ -1,0 +1,237 @@
+From d6a8ff1b305d3802d6bc4bf895614239ed9381c2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 19:22:07 +0000
+Subject: [PATCH] Shared: the Top Shelf's game cards use the light-page logos
+
+A game card draws each badge on a light disc, so the dark-page logos lost their white parts there (Broncos, 76ers). Its badges
+are now the light-page versions when the server has logoOnLight, with the plain logo in reserve; cards already drawn are drawn
+again. Channel cards are unchanged. A logo's 8 s limit now really ends the wait, and a run replaced during a logo load writes
+no card without its logo.
+
+Refs maroge1990/PigTV#673
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnV3tMAvxvnnxkMYcBH
+---
+ PigKit/Sources/PigBase/APIClient.swift       |  2 +-
+ PigKit/Sources/PigBase/PrivateCaches.swift   |  6 +++
+ PigKit/Sources/PigState/TopShelfCards.swift  | 23 +++++++----
+ PigKit/Sources/PigState/TopShelfExport.swift | 15 ++++++-
+ PigTVTests/TopShelfCardTests.swift           | 41 ++++++++++++++++++++
+ PigTVTests/TopShelfGamesTests.swift          | 16 ++++++++
+ docs/ARCHITECTURE.md                         |  2 +-
+ 7 files changed, 93 insertions(+), 12 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/APIClient.swift b/PigKit/Sources/PigBase/APIClient.swift
+index 9c5dd18..715edb1 100644
+--- a/PigKit/Sources/PigBase/APIClient.swift
++++ b/PigKit/Sources/PigBase/APIClient.swift
+@@ -511,7 +511,7 @@ final package class APIClient {
+     // so the guide does not re-download every channel's artwork each cold
+     // start (only decoding is repeated).
+     /// `cancellable` (#360 G4, the channel logos): cancelling the caller stops the fetch when no other caller waits.
+-    /// Other callers (the Top Shelf, Sport banners) leave it running to the end, as before.
++    /// So does the Top Shelf's time limit. Other callers (Sport banners) leave it running to the end, as before.
+     package func artworkData(_ logo: String, cancellable: Bool = false) async throws -> Data? {
+         guard let request = artworkRequest(logo), let url = request.url else { return nil }
+         let key = ArtworkKey.canonical(url)
+diff --git a/PigKit/Sources/PigBase/PrivateCaches.swift b/PigKit/Sources/PigBase/PrivateCaches.swift
+index 967e195..9a40a49 100644
+--- a/PigKit/Sources/PigBase/PrivateCaches.swift
++++ b/PigKit/Sources/PigBase/PrivateCaches.swift
+@@ -109,6 +109,12 @@ nonisolated package enum ArtworkKey {
+         guard logo.hasPrefix("/api/logo/") else { return nil }
+         return logo + (logo.contains("?") ? "&" : "?") + "on=light"
+     }
++
++    /// The plain logo of an `onLight` address; nil when `logo` is not one.
++    package static func offLight(_ logo: String) -> String? {
++        guard logo.hasPrefix("/api/logo/"), logo.hasSuffix("on=light") else { return nil }
++        return String(logo.dropLast("?on=light".count))
++    }
+ }
+ 
+ /// Tests only: a callback a test sets and clears while the app's own store may be reading it in the background (#444). One
+diff --git a/PigKit/Sources/PigState/TopShelfCards.swift b/PigKit/Sources/PigState/TopShelfCards.swift
+index de97d26..649bf01 100644
+--- a/PigKit/Sources/PigState/TopShelfCards.swift
++++ b/PigKit/Sources/PigState/TopShelfCards.swift
+@@ -402,6 +402,7 @@ package enum TopShelfCardExport {
+                     } else {
+                         var image: UIImage?
+                         if let source = logoSources["\(entry.sourceId):\(entry.id)"] { image = await loader(source) }
++                        if Task.isCancelled { return snapshot } // a load cut short: no card without its logo under its name
+                         logo = LoadedLogo(image: image, look: image?.cgImage.map(TopShelfLogoLook.analyse))
+                         logos[logoKey] = logo
+                     }
+@@ -429,6 +430,7 @@ package enum TopShelfCardExport {
+                     guard let source = side.logo else { images.append(nil); continue }
+                     if let loaded = logos[source] { images.append(loaded.image); continue }
+                     let image = await loader(source)
++                    if Task.isCancelled { return snapshot } // as above
+                     logos[source] = LoadedLogo(image: image, look: nil)
+                     images.append(image)
+                 }
+@@ -516,21 +518,26 @@ extension BrowseModel {
+         return parts.url?.absoluteString
+     }
+ 
+-    /// The logo at the best resolution available: full size, else the
+-    /// plain URL, else the thumbnail already decoded for the guide.
++    /// Where a card's logo may be had, best first: full size, then the URL as it is. A light-page logo is asked for once,
++    /// then its plain one the same way: the cards wait for each answer.
++    nonisolated package static func logoCandidates(_ logo: String, relativeTo base: URL?) -> [String] {
++        let plain = ArtworkKey.offLight(logo) ?? logo
++        let light = plain == logo ? nil : fullSizeLogo(logo, relativeTo: base)
++        return [light, fullSizeLogo(plain, relativeTo: base), plain].compactMap { $0 }
++    }
++
++    /// The logo at the best resolution available (`logoCandidates`), else the thumbnail already decoded for the guide.
+     package func topShelfLogoImage(_ logo: String) async -> UIImage? {
+         #if DEBUG
+         if isFixture { return GuideFixtures.topShelfLogo(logo) ?? ChannelArtwork.cachedImage(for: logo, address: client.address) }
+         #endif
+-        var candidates: [String] = []
+-        if let full = Self.fullSizeLogo(logo, relativeTo: client.address.url) { candidates.append(full) }
+-        candidates.append(logo)
+-        for candidate in candidates {
+-            guard let data = await withTimeout(seconds: 8, { [client] in try? await client.artworkData(candidate) }) ?? nil
++        for candidate in Self.logoCandidates(logo, relativeTo: client.address.url) {
++            guard let data = await withTimeout(seconds: 8, { [client] in try? await client.artworkData(candidate, cancellable: true) }) ?? nil
+             else { continue }
+             if let image = await Task.detached(priority: .utility, operation: { Self.decodeLogo(data) }).value { return image }
+         }
+-        return ChannelArtwork.cachedImage(for: logo, address: client.address)
++        return [logo, ArtworkKey.offLight(logo)].compactMap { $0 }
++            .compactMap { ChannelArtwork.cachedImage(for: $0, address: client.address) }.first
+     }
+ 
+     /// Decodes at native size (capped at 2048 px, never enlarged).
+diff --git a/PigKit/Sources/PigState/TopShelfExport.swift b/PigKit/Sources/PigState/TopShelfExport.swift
+index 86691fe..a812e7d 100644
+--- a/PigKit/Sources/PigState/TopShelfExport.swift
++++ b/PigKit/Sources/PigState/TopShelfExport.swift
+@@ -125,8 +125,19 @@ extension BrowseModel {
+     package func topShelfGames(now: Date = Date()) -> [TopShelfSnapshot.Game]? {
+         let front = sportFront
+         let hidden = SportSpoilers.hidden(preference: f1Page.hidesSpoilers, answer: front.front?.spoilerFree, page: false)
+-        return TopShelfGames.games(front.front, answeredAt: front.updatedAt, hidden: hidden,
+-                                   labels: front.labels, now: now)
++        let games = TopShelfGames.games(front.front, answeredAt: front.updatedAt, hidden: hidden,
++                                        labels: front.labels, now: now)
++        // PigTV#673: a badge on the game card sits on a light disc. The address is part of the card's file name, so a card
++        // drawn with the dark-page logos is drawn again.
++        return games?.map { game in
++            var game = game
++            game.sides = game.sides?.map { side in
++                var side = side
++                side.logo = side.logo.map { client.logoOnLight($0) ?? $0 }
++                return side
++            }
++            return game
++        }
+     }
+ 
+     private func topShelfChannels(now: Date) -> TopShelfSnapshot? {
+diff --git a/PigTVTests/TopShelfCardTests.swift b/PigTVTests/TopShelfCardTests.swift
+index e95384c..c79a643 100644
+--- a/PigTVTests/TopShelfCardTests.swift
++++ b/PigTVTests/TopShelfCardTests.swift
+@@ -61,6 +61,17 @@ final class TopShelfCardTests: XCTestCase {
+         XCTAssertNil(BrowseModel.fullSizeLogo("/api/proxy/image?url=x", relativeTo: base))
+     }
+ 
++    /// PigTV#673: a light-page logo is asked for full size too, and the plain logo stands in when it cannot be had.
++    func testALightPageLogoFallsBackToThePlainOne() {
++        let base = URL(string: "http://tv.local:3000")
++        XCTAssertEqual(BrowseModel.logoCandidates("/api/logo/den?on=light", relativeTo: base),
++                       ["http://tv.local:3000/api/logo/den?on=light&size=full",
++                        "http://tv.local:3000/api/logo/den?size=full", "/api/logo/den"])
++        XCTAssertEqual(BrowseModel.logoCandidates("/api/logo/fox", relativeTo: base),
++                       ["http://tv.local:3000/api/logo/fox?size=full", "/api/logo/fox"], "a channel's logo as before")
++        XCTAssertEqual(BrowseModel.logoCandidates("https://cdn.example/fox.png", relativeTo: base), ["https://cdn.example/fox.png"])
++    }
++
+     func testDecodingNeverEnlargesAndLooksAreAnalysed() throws {
+         let small = image(CGSize(width: 120, height: 60), colour: UIColor(red: 0.8, green: 0.1, blue: 0.1, alpha: 1))
+         let decoded = try XCTUnwrap(BrowseModel.decodeLogo(try XCTUnwrap(png(small))))
+@@ -196,6 +207,36 @@ final class TopShelfCardTests: XCTestCase {
+         XCTAssertEqual(a2Files(container), [], "no snapshot and no card of the signed-out account")
+     }
+ 
++    /// PigTV#673 (review): a run replaced while it loads a logo writes no card: drawn without its logo under its final name,
++    /// it would not be drawn again.
++    func testARunCancelledDuringALogoLoadWritesNoCard() async throws {
++        final class Gate { var held: CheckedContinuation<Void, Never>? }
++        let channels = a2Snapshot("Fox")
++        var games = a2Snapshot("Fox")
++        games.channels = []
++        games.games = [TopShelfSnapshot.Game(id: "g", title: "G", league: "NFL", clock: "Q1", sides: [
++            .init(name: "Broncos", code: "DEN", logo: "/api/logo/den?on=light"), .init(name: "Jets", code: "NYJ", logo: nil),
++        ], scores: nil, recording: false, channel: nil)]
++        for snapshot in [channels, games] {
++            let container = try a2Container()
++            defer { try? FileManager.default.removeItem(at: container) }
++            let gate = Gate(), generation = TopShelfPublication.shared.current
++            let run = Task { @MainActor in
++                await TopShelfCardExport.render(snapshot, logoSources: ["1:fox": "/api/logo/fox"], loader: { _ in
++                    await withCheckedContinuation { gate.held = $0 }
++                    return nil // as a load that was cancelled
++                }, container: container, generation: generation)
++            }
++            for _ in 0..<5000 where gate.held == nil { try await Task.sleep(nanoseconds: 2_000_000) }
++            XCTAssertNotNil(gate.held, "the render is waiting for the logo")
++            run.cancel()
++            gate.held?.resume()
++            _ = await run.value
++            await TopShelfPublication.shared.idle()
++            XCTAssertEqual(a2Files(container), [])
++        }
++    }
++
+     /// #313 item 1: the background export waits on `TopShelfCardExport.finish()` while it holds a background task, so the
+     /// run must not finish before the snapshot is on disk. Before, the save went on in a detached task after the run had
+     /// finished, and the app could be suspended between the two.
+diff --git a/PigTVTests/TopShelfGamesTests.swift b/PigTVTests/TopShelfGamesTests.swift
+index ef05765..9471533 100644
+--- a/PigTVTests/TopShelfGamesTests.swift
++++ b/PigTVTests/TopShelfGamesTests.swift
+@@ -148,6 +148,22 @@ final class TopShelfGamesTests: XCTestCase {
+         XCTAssertTrue(game.clock.hasPrefix("On air · starts "), game.clock)
+     }
+ 
++    /// PigTV#673: the game card's badges sit on a light disc, so they are the light-page logos when the server has them (the
++    /// Broncos' white parts were lost), and a card drawn before is drawn again. An older server: as before.
++    func testTheGameCardsBadgesAreTheLightPageLogos() throws {
++        func shelfGame(flag: String) throws -> TopShelfSnapshot.Game {
++            let info = try JSONDecoder().decode(ServerInfo.self, from: Data(
++                #"{"name":"PigTV","version":"4.28.0","apiVersion":1,"features":{"library":true\#(flag)}}"#.utf8))
++            let browse = BrowseModel(client: APIClient(address: try ServerAddress("http://tv.local:3000"), token: "t", info: info))
++            browse.sportFront.setFixture(try Self.front([Self.game("g")]), answeredAt: Self.now)
++            return try XCTUnwrap(browse.topShelfGames(now: Self.now)?.first)
++        }
++        let new = try shelfGame(flag: #","logoOnLight":true"#), old = try shelfGame(flag: "")
++        XCTAssertEqual(new.sides?.map(\.logo), ["/api/logo/gb?on=light", nil])
++        XCTAssertEqual(old.sides?.map(\.logo), ["/api/logo/gb", nil])
++        XCTAssertNotEqual(TopShelfGameCardContent(new).key, TopShelfGameCardContent(old).key, "drawn again")
++    }
++
+     func testARaceShowsItsTitle() throws {
+         let game = try XCTUnwrap(games(try Self.front([Self.game("f1", league: "F1", competitors: [], scores: nil)])).first)
+         XCTAssertNil(game.sides)
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index ec20e2a..d0f6c05 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -762,7 +762,7 @@ From the 3 Oct audit (`../PigTV/docs/archive/audit-2026-10-03/ROADMAP.md`) and t
+   4 MB refused; disk work off the main actor.
+ - **Team logos on light pages (PigTV#673).** The server's team logos are drawn for a dark page. `SportBadge` asks for `?on=light`
+   when the card under it is light (`PigLogoContrast.isLight`) and the server says `logoOnLight`; if that fails, or on an older
+-  server, it draws the plain logo. Each address is its own cache entry; the backing rule (#459) then judges what was drawn.
++  server, it draws the plain logo. The Top Shelf's game cards do the same (their badges sit on a light disc). Each address is its own cache entry; the backing rule (#459) then judges what was drawn.
+ - **Recordings** start without waiting for break markers (loaded beside playback with a 3 s budget, applied on arrival;
+   "Loading recording…" until actually playing). "Preparing for playback…" shows while the server's background preparation
+   (`native_status` pending/preparing) runs. Resume positions are the server's, per login; the device's own saved position
+-- 
+2.43.0
+

@@ -1,0 +1,241 @@
+From 84446b818c1de4c0b64809299e398a135870939d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 10:17:55 +0000
+Subject: [PATCH 4/4] Sport: a followed team's games have the rose on the
+ iPhone's lists
+
+All coming up and All live games: a followed game's row has the follow tint, as on the iPad and the Apple TV; the others have no
+backing of their own (it read as pink in light) and a line between them.
+
+Refs maroge1990/PigTV#675
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnUmPg57mJJDF8RNeP8
+---
+ .../Sources/SportCore/SportPhoneModels.swift  | 10 +++++
+ PigKit/Sources/SportUI/SportHomePage.swift    |  2 +-
+ PigKit/Sources/SportUI/SportHomePhone.swift   | 21 ++++++---
+ .../Sources/SportUI/SportScheduleViews.swift  |  6 +--
+ PigTVTests/SportHomePhoneTests.swift          | 43 +++++++++++++++++++
+ PigTVTests/SportScheduleRulesTests.swift      |  2 +-
+ docs/ARCHITECTURE.md                          |  5 ++-
+ 7 files changed, 77 insertions(+), 12 deletions(-)
+
+diff --git a/PigKit/Sources/SportCore/SportPhoneModels.swift b/PigKit/Sources/SportCore/SportPhoneModels.swift
+index 94fbb99..528a972 100644
+--- a/PigKit/Sources/SportCore/SportPhoneModels.swift
++++ b/PigKit/Sources/SportCore/SportPhoneModels.swift
+@@ -8,6 +8,16 @@ import PigBase
+ // Spoiler-free (the answer's or the account's, unknown counts as on: #192) hides every score, in the words and in what
+ // VoiceOver reads. Pure (tests `SportPhoneLayoutTests`).
+ 
++/// PigTV#675: how a row of the iPhone's full lists (All live games, All coming up) stands on its sheet, as the iPad's and the
++/// Apple TV's rows do: a followed team's or event's game on the follow tint, every other with no backing and a line under it
++/// (none under the last).
++nonisolated package enum SportPhoneRowLook: Equatable, Sendable {
++    case followed
++    case plain(line: Bool)
++
++    package static func of(followed: Bool, last: Bool) -> SportPhoneRowLook { followed ? .followed : .plain(line: !last) }
++}
++
+ /// #254: a long score ("245/6 (48.2)", AFL's "9.6 (60)") split into what fits between two names and the rest.
+ nonisolated package enum SportScoreText {
+     /// One side's score: (main, detail). Cricket keeps runs/wickets and moves the overs; AFL shows its total points
+diff --git a/PigKit/Sources/SportUI/SportHomePage.swift b/PigKit/Sources/SportUI/SportHomePage.swift
+index ed32352..5438da2 100644
+--- a/PigKit/Sources/SportUI/SportHomePage.swift
++++ b/PigKit/Sources/SportUI/SportHomePage.swift
+@@ -923,7 +923,7 @@ struct SportHomePage: View {
+                                        arriveAt: arrival, close: { list = nil }) { game in
+                         listButton(game) {
+                             SportPhoneListRow(live: game, front: front, hidden: hidden, now: Date(), mark: mark(game),
+-                                              client: browse.client)
++                                              last: game.id == games.last?.id, client: browse.client)
+                         }
+                     }
+                 }
+diff --git a/PigKit/Sources/SportUI/SportHomePhone.swift b/PigKit/Sources/SportUI/SportHomePhone.swift
+index 0804519..1b82fc1 100644
+--- a/PigKit/Sources/SportUI/SportHomePhone.swift
++++ b/PigKit/Sources/SportUI/SportHomePhone.swift
+@@ -72,6 +72,7 @@ struct SportPhoneListRow: View {
+     /// Over the sides (Coming up).
+     var competition: String? = nil
+     let mark: PigRecordingState?
++    let look: SportPhoneRowLook
+     let client: APIClient?
+ 
+     var body: some View {
+@@ -92,7 +93,16 @@ struct SportPhoneListRow: View {
+         }
+         .padding(.horizontal, PigSpacing.m)
+         .frame(maxWidth: .infinity, minHeight: competition == nil ? M.row : M.upcomingRow)
+-        .background(Color.pigRaised, in: RoundedRectangle(cornerRadius: M.rowCorner, style: .continuous))
++        .background {
++            if look == .followed {
++                RoundedRectangle(cornerRadius: M.rowCorner, style: .continuous).fill(Color.pigSelection)
++            }
++        }
++        // In the gap between two rows, halfway.
++        .overlay(alignment: .bottom) {
++            if look == .plain(line: true) { Divider().overlay(Color.pigBorder).offset(y: M.gap / 2) }
++        }
++        .contentShape(Rectangle())
+     }
+ 
+     private func line(_ side: Side) -> some View {
+@@ -148,16 +158,17 @@ struct SportPhoneListRow: View {
+ 
+ extension SportPhoneListRow {
+     /// A game of All live games.
+-    init(live game: SportsGame, front: SportFront, hidden: Bool, now: Date, mark: PigRecordingState?, client: APIClient?) {
++    init(live game: SportsGame, front: SportFront, hidden: Bool, now: Date, mark: PigRecordingState?, last: Bool,
++         client: APIClient?) {
+         let stars = SportFrontLayout.cardStars(game, names: front.follows.map(\.name), firstWhenUnknown: true).sides
+         let scores = SportHomeRules.scores(game, in: front, hidden: hidden)
+         self.init(content: Self.content(game, stars: stars, scores: scores),
+                   status: .live(SportHomeRules.liveStatus(game, in: front, hidden: hidden, now: now)), league: game.league,
+-                  mark: mark, client: client)
++                  mark: mark, look: .of(followed: game.followed == true, last: last), client: client)
+     }
+ 
+     /// A row of Coming up.
+-    init(upcoming row: SportScheduleRules.Row, front: SportFront, client: APIClient?) {
++    init(upcoming row: SportScheduleRules.Row, front: SportFront, last: Bool, client: APIClient?) {
+         let content: Content
+         if let game = row.twoSided {
+             let stars = SportFrontLayout.cardStars(game, names: front.follows.map(\.name), firstWhenUnknown: true).sides
+@@ -168,7 +179,7 @@ extension SportPhoneListRow {
+             content = .event(title: row.title, subtitle: row.subtitle, logo: logo, followed: row.followed)
+         }
+         self.init(content: content, status: .upcoming(day: row.day, time: row.time), league: row.league,
+-                  competition: row.competition, mark: row.mark, client: client)
++                  competition: row.competition, mark: row.mark, look: .of(followed: row.followed, last: last), client: client)
+     }
+ 
+     private static func content(_ game: SportsGame, stars: [Int], scores: [SportHomeRules.Score]?) -> Content {
+diff --git a/PigKit/Sources/SportUI/SportScheduleViews.swift b/PigKit/Sources/SportUI/SportScheduleViews.swift
+index 2161b09..8c6d2d8 100644
+--- a/PigKit/Sources/SportUI/SportScheduleViews.swift
++++ b/PigKit/Sources/SportUI/SportScheduleViews.swift
+@@ -438,7 +438,7 @@ struct SportUpcomingCard: View {
+                     ScrollView(.vertical) {
+                         LazyVStack(alignment: .leading, spacing: SportUpcomingMetrics.phone ? SportPhoneHomeMetrics.gap : PigSpacing.xs) {
+                             ForEach(rows) { row in
+-                                rowButton(row).id(row.id)
++                                rowButton(row, last: row.id == rows.last?.id).id(row.id)
+                                 if !SportUpcomingMetrics.phone, row.id != rows.last?.id { Divider().overlay(Color.pigBorder) }
+                             }
+                             if let paging { pagingFooter(paging) }
+@@ -629,7 +629,7 @@ struct SportUpcomingCard: View {
+ 
+     // MARK: Rows
+ 
+-    private func rowButton(_ row: SportScheduleRules.Row) -> some View {
++    private func rowButton(_ row: SportScheduleRules.Row, last: Bool) -> some View {
+         // #429 (1.19.0): a hold never also presses the row; the menu opens over the list, and an action that opens another
+         // pop-up brings the list back here (this scope, these filters, this row) once that has gone.
+         let place = SportScheduleRules.Place(scope: scope, filter: filter, row: row.id)
+@@ -641,7 +641,7 @@ struct SportUpcomingCard: View {
+             if PadIdiom.isPad {
+                 SportScheduleRowView(row: row, client: browse.client)
+             } else {
+-                SportPhoneListRow(upcoming: row, front: front, client: browse.client)
++                SportPhoneListRow(upcoming: row, front: front, last: last, client: browse.client)
+             }
+             #else
+             SportScheduleRowView(row: row, client: browse.client)
+diff --git a/PigTVTests/SportHomePhoneTests.swift b/PigTVTests/SportHomePhoneTests.swift
+index fdc6227..5f35903 100644
+--- a/PigTVTests/SportHomePhoneTests.swift
++++ b/PigTVTests/SportHomePhoneTests.swift
+@@ -27,6 +27,13 @@ final class SportHomePhoneTests: XCTestCase {
+         XCTAssertLessThanOrEqual(SportHomeRules.phoneAlone, SportHomeTopUp.slots, "the later games asked for can fill it")
+     }
+ 
++    func testOnlyAFollowedGamesRowHasTheRose() {
++        XCTAssertEqual(SportPhoneRowLook.of(followed: true, last: false), .followed)
++        XCTAssertEqual(SportPhoneRowLook.of(followed: true, last: true), .followed)
++        XCTAssertEqual(SportPhoneRowLook.of(followed: false, last: false), .plain(line: true))
++        XCTAssertEqual(SportPhoneRowLook.of(followed: false, last: true), .plain(line: false), "no line under the last row")
++    }
++
+     func testOneCardAcrossTheScreenBetweenItsMargins() {
+         let layout = SportHomeLayout.phone(width: 390 - 2 * SportPhoneHomeMetrics.margin)
+         XCTAssertEqual(layout.cardWidth, 358)
+@@ -164,6 +171,42 @@ final class SportHomePhoneHostedTests: XCTestCase {
+         try await screen.until("the sports, over the list") { !screen.identifiers(startingWith: "sport.filter.option").isEmpty }
+     }
+ 
++    /// PigTV#675: in both lists a followed team's game is drawn on the rose and any other on the sheet itself. Fails before:
++    /// every row had the same mauve backing and none the rose.
++    func testAFollowedGamesRowIsDrawnOnTheRose() async throws {
++        let front = try JSONDecoder().decode(SportFront.self, from: Fixture.data("sport-front-0381.json"))
++        let now = Date(timeIntervalSince1970: front.now / 1000)
++        let context = SportScheduleRules.Context(timeZone: .gmt, now: now)
++        func corner(_ view: some View, _ scheme: ColorScheme) throws -> [CGFloat] {
++            let renderer = ImageRenderer(content: view.frame(width: 358).environment(\.colorScheme, scheme))
++            let image = try XCTUnwrap(renderer.cgImage)
++            let drawing = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
++                                                  space: CGColorSpaceCreateDeviceRGB(),
++                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
++            // The middle of the row's left edge, clear of its words and its line.
++            drawing.draw(image, in: CGRect(x: -4, y: -image.height / 2, width: image.width, height: image.height))
++            let pixel = try XCTUnwrap(drawing.data).assumingMemoryBound(to: UInt8.self)
++            return (0..<4).map { CGFloat(pixel[$0]) }
++        }
++        for scheme in [ColorScheme.light, .dark] {
++            for followed in [true, false] {
++                let live = try XCTUnwrap(front.games.first { ($0.followed == true) == followed && $0.id != Self.chiefs })
++                let coming = try XCTUnwrap(SportScheduleRules.row([live], context: context, mark: { _ in nil }))
++                let rows = [SportPhoneListRow(live: live, front: front, hidden: true, now: now, mark: nil, last: false, client: nil),
++                            SportPhoneListRow(upcoming: coming, front: front, last: false, client: nil)]
++                for row in rows {
++                    let seen = try corner(row, scheme)
++                    if followed {
++                        XCTAssertEqual(seen[3], 0.14 * 255, accuracy: 4, "\(scheme): the follow tint")
++                        XCTAssertGreaterThan(seen[0], seen[1], "\(scheme): rose")
++                    } else {
++                        XCTAssertEqual(seen[3], 0, "\(scheme): no backing")
++                    }
++                }
++            }
++        }
++    }
++
+     func testComingUpComesUpFromTheBottom() async throws {
+         let screen = try await open()
+         try await press(screen, "sport.home.button.comingUp")
+diff --git a/PigTVTests/SportScheduleRulesTests.swift b/PigTVTests/SportScheduleRulesTests.swift
+index 011400f..6a14fac 100644
+--- a/PigTVTests/SportScheduleRulesTests.swift
++++ b/PigTVTests/SportScheduleRulesTests.swift
+@@ -201,7 +201,7 @@ final class SportScheduleRulesTests: XCTestCase {
+         XCTAssertNil(row(Self.f1("r", "Race", start: start)).twoSided)
+         #if os(iOS)
+         let front = try JSONDecoder().decode(SportFront.self, from: Fixture.data("sport-front-0381.json"))
+-        guard case .sides(let sides) = SportPhoneListRow(upcoming: r, front: front, client: nil).content else {
++        guard case .sides(let sides) = SportPhoneListRow(upcoming: r, front: front, last: false, client: nil).content else {
+             return XCTFail("drawn as an event, without its badges")
+         }
+         XCTAssertEqual(sides.map(\.name), ["Australia", "New Zealand"])
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index d364163..fcbfb94 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -621,8 +621,9 @@ controls are not used for live play.
+   (`SportHomeLayout.phone`, `SportHomePhone.swift`): the tab's header, then Live now, Coming up and Catch up
+   (`SportHomeRules.phoneLanes`), three full-width cards each (up to five when Coming up is alone;
+   `SportLiveGridRules.phone`) and the button into the full
+-  list. All live games and All coming up are sheets of rows (`SportPhoneListRow`; Coming up's carry the competition
+-  over the two sides); a filter opens its choices as a sheet over the list, and a weekend's sessions come up over it.
++  list. All live games and All coming up are sheets of rows (`SportPhoneListRow`; a followed game on the follow
++  tint, the others with no backing and a line between, `SportPhoneRowLook`; Coming up's carry the competition over the
++  two sides); a filter opens its choices as a sheet over the list, and a weekend's sessions come up over it.
+   A hold opens the card's menu as a sheet (`pigHoldMenu`), never one with nothing in it (`SportCardMenu.offers`).
+ - **Follow cards' data (D-84, Apple 421)**: one card per follow from C-Z (`SportBanners`,
+   `SportFrontBannerModels.swift`), built from C-R (`SportFrontBannerRules.fallback`) when the server has no
+-- 
+2.43.0
+

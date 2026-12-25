@@ -1,0 +1,110 @@
+From 3e8e3f57d4935174f03e5a9f306dda47b83014e6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 10:15:09 +0000
+Subject: [PATCH 3/3] Settings: a sideways swipe across the iPhone's menu opens
+ nothing
+
+A scroll view lets go of a pressed button only when it scrolls, which a sideways swipe never does there, so the row under the
+finger opened. The menu now takes that swipe itself.
+
+Refs maroge1990/PigTV#678
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTFJtg54ZH1g4fr1aS
+---
+ PigKit/Sources/SettingsUI/SettingsPhone.swift | 29 +++++++++++++++++++
+ PigTVTests/SettingsPhoneTests.swift           |  8 +++++
+ PigTVUITests/TouchLayoutUITests.swift         | 11 +++++--
+ 3 files changed, 45 insertions(+), 3 deletions(-)
+
+diff --git a/PigKit/Sources/SettingsUI/SettingsPhone.swift b/PigKit/Sources/SettingsUI/SettingsPhone.swift
+index ddd21561..3287831a 100644
+--- a/PigKit/Sources/SettingsUI/SettingsPhone.swift
++++ b/PigKit/Sources/SettingsUI/SettingsPhone.swift
+@@ -50,6 +50,7 @@ struct SettingsPhoneMenu: View {
+             .background(Color.pigRaised, in: RoundedRectangle(cornerRadius: SettingsPhoneMetrics.corner, style: .continuous))
+             .padding(.horizontal, SettingsPhoneMetrics.edge)
+             .padding(.vertical, PigSpacing.s)
++            .gesture(SettingsSidewaysSwipe())
+         }
+     }
+ 
+@@ -70,6 +71,34 @@ struct SettingsPhoneMenu: View {
+     }
+ }
+ 
++/// #678: a finger that moves sideways across the menu presses no row. A scroll view lets go of a pressed button only when
++/// it scrolls, which a sideways swipe never does here, so the row under the finger opened. This takes that swipe, as a
++/// scroll would, and does nothing with it; up and down stays the page's.
++struct SettingsSidewaysSwipe: UIGestureRecognizerRepresentable {
++    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
++
++    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
++        let swipe = UIPanGestureRecognizer()
++        swipe.delegate = context.coordinator
++        return swipe
++    }
++
++    nonisolated static func takes(_ moved: CGPoint) -> Bool { abs(moved.x) > abs(moved.y) }
++
++    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
++        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
++            guard let swipe = recognizer as? UIPanGestureRecognizer else { return false }
++            return SettingsSidewaysSwipe.takes(swipe.translation(in: swipe.view))
++        }
++
++        /// A finger that sets off sideways and then goes up still scrolls the page.
++        func gestureRecognizer(_ recognizer: UIGestureRecognizer,
++                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
++            other.view is UIScrollView && other is UIPanGestureRecognizer
++        }
++    }
++}
++
+ /// "‹ Settings" at the left, the page's name in the middle.
+ struct SettingsPhonePageHeader: View {
+     let back: String
+diff --git a/PigTVTests/SettingsPhoneTests.swift b/PigTVTests/SettingsPhoneTests.swift
+index 2d25cfc6..71b54678 100644
+--- a/PigTVTests/SettingsPhoneTests.swift
++++ b/PigTVTests/SettingsPhoneTests.swift
+@@ -47,6 +47,14 @@ final class SettingsPhoneRouteTests: XCTestCase {
+         XCTAssertEqual(SettingsPhoneRoute.page(.sport), .page(.sport))
+     }
+ 
++    /// #678: only a sideways move is the menu's own; up and down scrolls it.
++    func testTheMenuTakesOnlyASidewaysSwipe() {
++        XCTAssertTrue(SettingsSidewaysSwipe.takes(CGPoint(x: 12, y: 3)))
++        XCTAssertTrue(SettingsSidewaysSwipe.takes(CGPoint(x: -12, y: 3)))
++        XCTAssertFalse(SettingsSidewaysSwipe.takes(CGPoint(x: 3, y: 12)))
++        XCTAssertFalse(SettingsSidewaysSwipe.takes(CGPoint(x: 5, y: 5)))
++    }
++
+     /// Fails before the review's fix: the iPhone's Settings hid a category that its Guide went on listing.
+     @MainActor
+     func testACategoryHiddenInSettingsLeavesTheIPhonesGuide() {
+diff --git a/PigTVUITests/TouchLayoutUITests.swift b/PigTVUITests/TouchLayoutUITests.swift
+index 838702a1..52afd07b 100644
+--- a/PigTVUITests/TouchLayoutUITests.swift
++++ b/PigTVUITests/TouchLayoutUITests.swift
+@@ -157,9 +157,14 @@ final class TouchLayoutUITests: XCTestCase {
+         let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+         edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+         XCTAssertTrue(waitUntil(5) { menu.exists && menu.isHittable && !football.exists }, "the edge swipe did not go back")
+-        // Nothing to go back to from the menu: the swipe leaves it working. Beside its heading, where no row takes the press.
+-        let heading = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.09))
+-        heading.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.09)))
++        // #678: nothing to go back to from the menu. A swipe across its rows, from the edge or from a row, presses none.
++        let across = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: 0, dy: menu.frame.midY))
++        for (from, to) in [(0.0, 0.9), (0.3, 0.8), (0.8, 0.3)] {
++            across.withOffset(CGVector(dx: app.frame.width * from, dy: 0))
++                .press(forDuration: 0.05, thenDragTo: across.withOffset(CGVector(dx: app.frame.width * to, dy: 0)))
++            let title = app.descendants(matching: .any)["settings.page.title"].firstMatch
++            XCTAssertFalse(title.waitForExistence(timeout: 1.5), "a swipe from \(from) to \(to) opened \(title.exists ? title.label : "-")")
++        }
+         menu.tap()
+         XCTAssertTrue(football.waitForExistence(timeout: 5), "the menu stopped answering")
+     }
+-- 
+2.43.0
+

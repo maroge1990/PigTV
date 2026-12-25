@@ -1,0 +1,261 @@
+From 8452e737ce60865299566ddedee1bba07798e77e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 10:27:01 +0000
+Subject: [PATCH 7/7] Recordings: plain success messages are gone
+
+Mark, 25 Dec (no descriptors): changed, scheduled, cancelled, stopped, deleted and turned on or off say nothing.
+Kept: a clash, already set to record, the count cancelled or scheduled with a rule, waiting for the TV guide, and
+every failure.
+
+Refs maroge1990/PigTV#682
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTaDSVs3WufvBJCfzx
+---
+ PigKit/Sources/PlayerUI/PlayerShared.swift    |  5 +--
+ .../RecordingsCore/RecordingsData.swift       | 31 ++++++-------------
+ PigTVTests/PlayerRecordTests.swift            |  6 ++--
+ PigTVTests/RecordedDeleteTests.swift          |  4 +--
+ PigTVTests/RecordingRuleActionTests.swift     |  2 +-
+ PigTVTests/SportRuleOwnerTests.swift          |  2 +-
+ 6 files changed, 19 insertions(+), 31 deletions(-)
+
+diff --git a/PigKit/Sources/PlayerUI/PlayerShared.swift b/PigKit/Sources/PlayerUI/PlayerShared.swift
+index a18f3d2..ec6e2fb 100644
+--- a/PigKit/Sources/PlayerUI/PlayerShared.swift
++++ b/PigKit/Sources/PlayerUI/PlayerShared.swift
+@@ -599,7 +599,8 @@ enum PlayerCommands {
+     /// finish-late minutes, and the game's id when the Sport front names it, so the recording ends with the game. Without it (no
+     /// answer, a league not followed) it is the Guide's Record: the programme and the minutes after.
+     /// `eventID`: the game the play began with (`AppModel.sportPlay`), nil for a play not from Sport.
+-    static func recordNow(playback: PlaybackModel, browse: BrowseModel, eventID: String?) async -> String {
++    /// The notice to show; nil when it simply worked (#682: a plain success says nothing).
++    static func recordNow(playback: PlaybackModel, browse: BrowseModel, eventID: String?) async -> String? {
+         // The programmes on now, also while the Guide shows a later day (#639).
+         guard let channel = guideRow(of: playback.channel, browse: browse).map({ $0.withProgrammes(browse.programmesNow(on: $0, of: playback.channel)) }),
+               let programme = GuideNavigation.programme(in: channel.programmes, at: Date()) else {
+@@ -614,7 +615,7 @@ enum PlayerCommands {
+         guard ok else { return browse.actionError ?? "Couldn't schedule the recording" }
+         if let already = browse.scheduleAlready { return already } // #329
+         // #148 (D-28): a clash is said at once, in the player too.
+-        return browse.scheduleClash.map { "Recording \(programme.title). \($0)" } ?? "Recording \(programme.title)"
++        return browse.scheduleClash.map { "Recording \(programme.title). \($0)" }
+     }
+ }
+ 
+diff --git a/PigKit/Sources/RecordingsCore/RecordingsData.swift b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+index 40b1790..e056cc1 100644
+--- a/PigKit/Sources/RecordingsCore/RecordingsData.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+@@ -255,7 +255,6 @@ final package class RecordingsData {
+             recordingStore.uncertainRemovals[key] = nil
+             if gone, removalSaid == key, actionError == PageWords.removeFailed {
+                 actionError = nil
+-                actionMessage = Self.recordingDeleted
+             }
+         }
+     }
+@@ -407,8 +406,6 @@ final package class RecordingsData {
+                 // #12 (D-28): a clash is said when scheduling, never found later as a wait or a miss.
+                 scheduleClash = clash
+                 actionMessage = "Recording scheduled. \(clash)"
+-            } else {
+-                actionMessage = "Recording scheduled. You can review it in Recordings."
+             }
+             PigHaptic.play(.record)
+             return true
+@@ -701,7 +698,6 @@ final package class RecordingsData {
+             guard !updated.canCancel else {
+                 throw PigTVError.message("The server still lists this recording as active. Refresh, then try again.")
+             }
+-            actionMessage = "Schedule cancelled or recording stopped."
+             if isFixture { schedules.removeAll { $0.id == item.id } } else { await loadRecordings(startedAfter: Date()) }
+             return nil
+         } catch {
+@@ -725,7 +721,6 @@ final package class RecordingsData {
+         defer { mutationBusy = false }
+         do {
+             let _: ScheduledRecording = try await client.request("recordings/scheduled/\(item.id)", method: "PUT", body: change)
+-            actionMessage = "Recording changed."
+             await loadRecordings(startedAfter: Date())
+             return true
+         } catch PigTVError.http(405) {
+@@ -1154,7 +1149,6 @@ final package class RecordingsData {
+                                                     takesSlot: !insideRecord)
+             // #620: a delete that got no answer may have been made: the recordings are asked before its row comes back.
+             if case .unknown = outcome, kind == .recording, await self.recordingIsGone(id) {
+-                self.actionMessage = Self.recordingDeleted
+                 outcome = .done
+             }
+             switch outcome {
+@@ -1280,7 +1274,6 @@ final package class RecordingsData {
+         do { return try await statusOnServer(.recording, id: id) == nil } catch { return false }
+     }
+ 
+-    private static let recordingDeleted = "Recording deleted."
+     /// The removal whose failure was said last: only its own settling takes the words away (`settleLostDeletes`).
+     private var removalSaid: String?
+ 
+@@ -1313,11 +1306,10 @@ final package class RecordingsData {
+             case .recording:
+                 #if DEBUG
+                 // UI tests (Mac gate, 1.18.1): no server; the toast's end deletes it from the fixture's library.
+-                if isFixture { recordings.removeAll { $0.id == id }; actionMessage = Self.recordingDeleted; return .done }
++                if isFixture { recordings.removeAll { $0.id == id }; return .done }
+                 #endif
+                 let result: ActionResult = try await client.request("recordings/\(id)", method: "DELETE")
+                 guard result.success else { throw PigTVError.message("The server did not confirm the change.") }
+-                actionMessage = Self.recordingDeleted
+             case .cancelSchedule:
+                 // 1.18.0 (Codex R1, high): sent after its Undo (or replayed later), a cancel only: one that has failed or
+                 // been missed meanwhile answers 409 and is never deleted with its files (Needs attention's Delete is
+@@ -1326,14 +1318,13 @@ final package class RecordingsData {
+                 guard !updated.canCancel else {
+                     throw PigTVError.message("The server still lists this recording as active. Refresh, then try again.")
+                 }
+-                actionMessage = "Schedule cancelled or recording stopped."
+-            case .deleteSchedule:
++                case .deleteSchedule:
+                 _ = try await client.response("recordings/scheduled/\(id)", method: "DELETE")
+-                actionMessage = "Schedule deleted."
+             case .rule:
+                 let result: Deleted = try await client.request("recordings/rules/\(id)", method: "DELETE")
+                 let n = result.cancelled ?? 0
+-                actionMessage = n == 0 ? "Rule deleted." : "Rule deleted; \(n) upcoming recording\(n == 1 ? "" : "s") cancelled."
++                // #682: said only when it cancelled something.
++                actionMessage = n == 0 ? nil : "Rule deleted; \(n) upcoming recording\(n == 1 ? "" : "s") cancelled."
+             }
+             return .done
+         } catch PigTVError.http(404) {
+@@ -1752,7 +1743,6 @@ final package class RecordingsData {
+         defer { mutationBusy = false }
+         do {
+             let _: RecordingRule = try await client.request("recordings/rules/\(rule.id)", method: "PUT", body: RuleEnabledBody(enabled: enabled))
+-            actionMessage = enabled ? "Rule turned on." : "Rule turned off."
+             await loadRecordings()
+             await reloadRules()
+             return true
+@@ -1824,8 +1814,7 @@ final package class RecordingsData {
+             let body = RuleBody(kind: "game", match: game.title, preBufferMin: before, postBufferMin: after, gameId: game.id)
+             let rule: RecordingRule = try await client.request("recordings/rules", method: "POST", body: body)
+             // 1.4.2 (server 1045): a rule Record re-armed may schedule its listing at once
+-            actionMessage = (rule.scheduled ?? 0) > 0 ? "Recording scheduled. You can review it in Recordings."
+-                : "It will record once it's in the TV guide."
++            actionMessage = (rule.scheduled ?? 0) > 0 ? nil : "It will record once it's in the TV guide."
+             PigHaptic.play(.record)
+             return rule.id
+         } catch {
+@@ -1852,27 +1841,25 @@ final package class RecordingsData {
+     }
+ 
+     /// #234: a rule known only by its id (a card's `recordWhenListed`). `game`: its game. One already deleted elsewhere (404)
+-    /// is done, unless another rule records the game now (#540, Codex R2): that is said, never "It won't be recorded."
++    /// is done, unless another rule records the game now (#540, Codex R2): that is said.
+     @discardableResult
+     package func deleteRule(id: Int, game: String? = nil) async -> Bool {
+         struct Deleted: Decodable { let cancelled: Int? }
+         guard !mutationBusy else { return false }
+         mutationBusy = true
+         actionError = nil
++        actionMessage = nil
+         defer { mutationBusy = false }
+         do {
+-            var message = "It won't be recorded."
+             do {
+                 let _: Deleted = try await client.request("recordings/rules/\(id)", method: "DELETE")
+             } catch PigTVError.http(404) {
+-                if await readRules() == .failed {
+-                    message = "That was already removed." // what is set now is not known
+-                } else if let game, recordingStore.rules.contains(where: { $0.recordsGame == game }) {
++                // Rules that cannot be read leave what is set now unknown: gone is gone (#682: nothing to say).
++                if await readRules() != .failed, let game, recordingStore.rules.contains(where: { $0.recordsGame == game }) {
+                     actionError = PageWords.recordSetAgain
+                     return false
+                 }
+             }
+-            actionMessage = message
+             await loadRecordings()
+             return true
+         } catch {
+diff --git a/PigTVTests/PlayerRecordTests.swift b/PigTVTests/PlayerRecordTests.swift
+index b6194c4..4eae1e8 100644
+--- a/PigTVTests/PlayerRecordTests.swift
++++ b/PigTVTests/PlayerRecordTests.swift
+@@ -84,7 +84,7 @@ final class PlayerRecordTests: XCTestCase {
+         let row = playing ?? Self.row()
+         let playback = PlaybackModel(channel: browse.asChannel(row), client: client, programmes: row.programmes)
+         let notice = await PlayerCommands.recordNow(playback: playback, browse: browse, eventID: eventID)
+-        XCTAssertEqual(notice, "Recording Formula 1")
++        XCTAssertNil(notice, "#682: a plain success says nothing")
+         let request = try XCTUnwrap(http.requests(path: "/api/recordings/schedule").first)
+         return try XCTUnwrap(JSONSerialization.jsonObject(with: request.body) as? [String: Any])
+     }
+@@ -156,7 +156,7 @@ final class PlayerRecordTests: XCTestCase {
+     /// The Guide opened on today, then moved to a later day, then the channel at its first place played and Record pressed.
+     /// `changed`: the guide changed before the move (its programmes' titles begin with its version), and Record waits until
+     /// today has been read again. `playing`: the stable id the player's channel has, the guide's unless given ("": none).
+-    private func recordAfterAJump(stableId: String?, playing: String? = nil, changed: Bool = false) async throws -> (notice: String, sent: [String: Any]?) {
++    private func recordAfterAJump(stableId: String?, playing: String? = nil, changed: Bool = false) async throws -> (notice: String?, sent: [String: Any]?) {
+         let made = #"{"id":9,"title":"P","channel_name":"Fox Sports 506","program_start":1,"program_end":2,"status":"scheduled"}"#
+         let moved = Locked(false)
+         let http = try LocalHTTPServer { request in
+@@ -204,7 +204,7 @@ final class PlayerRecordTests: XCTestCase {
+     func testRecordAfterTheGuideMovedToALaterDay() async throws {
+         for changed in [false, true] {
+             let pressed = try await recordAfterAJump(stableId: "s1", changed: changed)
+-            XCTAssertTrue(pressed.notice.hasPrefix("Recording "), pressed.notice)
++            XCTAssertNil(pressed.notice, "#682: a plain success says nothing")
+             let start = try XCTUnwrap(pressed.sent?["programStart"] as? Double)
+             XCTAssertLessThanOrEqual(start, Date().timeIntervalSince1970 * 1000, "the programme on now, not the later day's")
+             XCTAssertEqual((pressed.sent?["title"] as? String)?.hasPrefix(changed ? "v2" : "v1"), true)
+diff --git a/PigTVTests/RecordedDeleteTests.swift b/PigTVTests/RecordedDeleteTests.swift
+index ace4c22..a5d53e1 100644
+--- a/PigTVTests/RecordedDeleteTests.swift
++++ b/PigTVTests/RecordedDeleteTests.swift
+@@ -418,7 +418,7 @@ final class RecordedDeleteTests: XCTestCase {
+         XCTAssertFalse(cameBack, "never back on the page")
+         XCTAssertEqual(shownIDs(model), [])
+         XCTAssertNil(model.actionError, "it was deleted: nothing went wrong")
+-        XCTAssertEqual(model.actionMessage, "Recording deleted.")
++        XCTAssertNil(model.actionMessage, "#682: a plain success says nothing")
+         XCTAssertTrue(model.recordingStore.uncertainRemovals.isEmpty)
+     }
+ 
+@@ -452,7 +452,7 @@ final class RecordedDeleteTests: XCTestCase {
+         await waitUntil { model.recordingStore.uncertainRemovals.isEmpty }
+         XCTAssertTrue(model.recordingStore.uncertainRemovals.isEmpty)
+         XCTAssertNil(model.actionError, "its failure is no longer said")
+-        XCTAssertEqual(model.actionMessage, "Recording deleted.")
++        XCTAssertNil(model.actionMessage, "#682: a plain success says nothing")
+     }
+ 
+     /// #620: the delete never reached the server: the row is back with the reason, and the recordings (never the scheduled
+diff --git a/PigTVTests/RecordingRuleActionTests.swift b/PigTVTests/RecordingRuleActionTests.swift
+index 520a334..58212e1 100644
+--- a/PigTVTests/RecordingRuleActionTests.swift
++++ b/PigTVTests/RecordingRuleActionTests.swift
+@@ -75,7 +75,7 @@ final class RecordingRuleActionTests: XCTestCase {
+         XCTAssertFalse(second, "a second change while one runs is refused")
+         let firstResult = await first
+         XCTAssertTrue(firstResult)
+-        XCTAssertEqual(model.actions.actionMessage, "Rule turned off.")
++        XCTAssertNil(model.actions.actionMessage, "#682: a plain success says nothing")
+         XCTAssertEqual(http.requests(path: "/api/recordings/rules/7", method: "PUT").count, 1)
+     }
+ }
+diff --git a/PigTVTests/SportRuleOwnerTests.swift b/PigTVTests/SportRuleOwnerTests.swift
+index 1618ebb..61897dd 100644
+--- a/PigTVTests/SportRuleOwnerTests.swift
++++ b/PigTVTests/SportRuleOwnerTests.swift
+@@ -273,7 +273,7 @@ final class SportRuleOwnerTests: XCTestCase {
+         let order = rules.log.value.filter { !$0.hasPrefix("GET") }
+         XCTAssertEqual(order, ["PUT /api/recordings/rules/5", "POST /api/recordings/rules"])
+         XCTAssertEqual(team(browse)?.isOn, true)
+-        XCTAssertEqual(browse.actions.actionMessage, "Rule turned off.", "Scheduled's own line is left as it was")
++        XCTAssertNil(browse.actions.actionMessage, "Scheduled's own line is left as it was (#682: none)")
+     }
+ 
+     /// Codex (high, on 214): while the rules cannot be read, an existing rule looks absent. On must not POST a new one
+-- 
+2.43.0
+

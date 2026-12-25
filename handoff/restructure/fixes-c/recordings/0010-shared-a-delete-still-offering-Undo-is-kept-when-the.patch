@@ -1,0 +1,172 @@
+From 24672f4a42fa09f90f4010bc90ccf0c59df35820 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 19:41:32 +0000
+Subject: [PATCH 10/13] shared: a delete still offering Undo is kept when the
+ session is refused
+
+Refs maroge1990/PigTV#513
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTaDSVs3WufvBJCfzx
+---
+ PigKit/Sources/PigState/AppModel.swift    |  3 ++
+ PigKit/Sources/PigState/BrowseModel.swift |  2 +
+ PigTVTests/RecordingUndoTests.swift       | 24 +++++++++
+ PigTVTests/SessionTeardownTests.swift     | 64 +++++++++++++++++++++++
+ 4 files changed, 93 insertions(+)
+
+diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
+index 00a920a..6850f43 100644
+--- a/PigKit/Sources/PigState/AppModel.swift
++++ b/PigKit/Sources/PigState/AppModel.swift
+@@ -572,6 +572,7 @@ final package class AppModel: ChangeSuppressing {
+             guard let self else { return }
+             self.refusalCheck = nil
+             if refusedAgain { await self.endRefusedSession(refused) }
++            else if refused === self.client { self.browse?.sessionStands() } // #513
+         }
+     }
+ 
+@@ -599,6 +600,7 @@ final package class AppModel: ChangeSuppressing {
+         guard refused === client, loggedIn, !sessionEnding else { return }
+         sessionEnding = true
+         AlertCenter.shared.signedOut() // C-AD: at once, so nothing of this session's alerts does anything more
++        browse?.keepOpenRemoval(presenter) // #513: before the session's model goes
+         // Its pages, queue and waiting actions go at once, and none runs or opens until the teardown is done.
+         presenter.endSession()
+         presenter.refusing = true
+@@ -628,6 +630,7 @@ final package class AppModel: ChangeSuppressing {
+         zapList = []
+         sportPlay = nil
+         // The Top Shelf stays as it was, as at a launch 401 (Sign out clears it).
++        browse?.keepOpenRemoval(presenter) // #513: and one offered while the play was ended
+         clearSession(clearingTopShelf: false)
+         canRestore = true
+         savedSignInServer = serverText
+diff --git a/PigKit/Sources/PigState/BrowseModel.swift b/PigKit/Sources/PigState/BrowseModel.swift
+index e414ee7..2a88a04 100644
+--- a/PigKit/Sources/PigState/BrowseModel.swift
++++ b/PigKit/Sources/PigState/BrowseModel.swift
+@@ -163,6 +163,8 @@ final package class BrowseModel {
+     package func quickRecordWaits(_ request: RecordRequest) -> Bool { recordingsData.quickRecordWaits(request) }
+     package var reconcileRetry: Duration { get { recordingsData.reconcileRetry } set { recordingsData.reconcileRetry = newValue } }
+     package func replayPendingRemovals() { recordingsData.replayPendingRemovals() }
++    package func keepOpenRemoval(_ presenter: AppPresenter) { recordingsData.keepOpenRemoval(presenter) }
++    package func sessionStands() { recordingsData.sessionStands() }
+     package func deleteWithUndo(_ item: Recording, presenter: AppPresenter) { recordingsData.deleteWithUndo(item, presenter: presenter) }
+     package func deleteSeveralWithUndo(_ items: [Recording], presenter: AppPresenter, confirmedLive: Set<Int> = []) { recordingsData.deleteSeveralWithUndo(items, presenter: presenter, confirmedLive: confirmedLive) }
+     package func markSigningOut(_ on: Bool = true) { recordingsData.markSigningOut(on) }
+diff --git a/PigTVTests/RecordingUndoTests.swift b/PigTVTests/RecordingUndoTests.swift
+index 2dd78a8..e818804 100644
+--- a/PigTVTests/RecordingUndoTests.swift
++++ b/PigTVTests/RecordingUndoTests.swift
+@@ -514,4 +514,28 @@ final class RecordingUndoTests: XCTestCase {
+         await stale.value
+         XCTAssertFalse(shown(), "the answer from before the removal brought the rule back")
+     }
++
++    /// maroge1990/PigTV#513: a removal answered 401 is sent later only when that refusal ends the session: not when the
++    /// confirming check finds the session stands.
++    func testARefusedRemovalIsKeptOnlyWhenTheSessionEnds() async throws {
++        for standing in [true, false] {
++            let log = Locked<[String]>([])
++            let http = try LocalHTTPServer { request in
++                log.value.append("\(request.method) \(request.path)")
++                if request.method == "DELETE" { return .json(#"{"error":"Invalid token"}"#, status: 401) }
++                return .json("[]")
++            }
++            defer { http.stop() }
++            let model = try model(http)
++            let rule = try JSONDecoder().decode(RecordingRule.self, from: Data(#"{"id":7,"kind":"series","match":"News","enabled":true}"#.utf8))
++            let presenter = presenter()
++            model.removeRuleWithUndo(rule, presenter: presenter)
++            presenter.commitPendingUndo()
++            await waitUntil { model.removalLog.all().isEmpty && !model.mutationBusy && model.actionError != nil }
++            if standing { model.sessionStands() }
++            model.keepOpenRemoval(presenter)
++            XCTAssertEqual(model.removalLog.all().map(\.id), standing ? [] : [7])
++            model.removalLog.remove(scope: try XCTUnwrap(model.removalScope), key: PendingRemoval.key(.rule, 7))
++        }
++    }
+ }
+diff --git a/PigTVTests/SessionTeardownTests.swift b/PigTVTests/SessionTeardownTests.swift
+index 0e8f57d..54b70f5 100644
+--- a/PigTVTests/SessionTeardownTests.swift
++++ b/PigTVTests/SessionTeardownTests.swift
+@@ -1,4 +1,5 @@
+ import XCTest
++@testable import RecordingsCore
+ @testable import PigBase
+ @testable import PigState
+ @testable import SettingsUI
+@@ -346,4 +347,67 @@ final class SessionTeardownTests: XCTestCase {
+         XCTAssertNotNil(model.error, "the release's failure is shown")
+         XCTAssertTrue(model.loggedIn)
+     }
++
++    /// maroge1990/PigTV#513: a delete still offering Undo when the server ends the session is logged, not sent on the
++    /// refused token, and sent when that account signs in again. Fails on the old code: the toast outlives the session
++    /// and its end finds the model gone.
++    func testADeleteOnItsUndoIsKeptWhenTheSessionIsRefused() async throws {
++        for several in [false, true] {
++            let refused = Locked(false)
++            let (server, _) = try plainServer { request in
++                if request.method == "DELETE", request.path.hasPrefix("/api/recordings/") { return .json(#"{"success":true}"#) }
++                return Self.signIn(refused, request)
++            }
++            let defaults = UserDefaults(suiteName: "pigtv.refused.\(UUID().uuidString)")!
++            let model = try await signedIn(at: server.baseURL)
++            let browse = try XCTUnwrap(model.browse)
++            browse.removalLog = PendingRemovalLog(defaults: defaults)
++            browse.recordings = try [40, 41].map {
++                try JSONDecoder().decode(Recording.self, from: Data(#"{"id":\#($0),"title":"News","status":"completed"}"#.utf8))
++            }
++            let scope = try XCTUnwrap(browse.removalScope)
++            if several {
++                browse.deleteSeveralWithUndo(browse.recordings, presenter: model.presenter)
++            } else {
++                browse.deleteWithUndo(browse.recordings[0], presenter: model.presenter)
++            }
++            try await refuse(model, refused)
++            XCTAssertNil(model.presenter.pendingUndo, "no toast over Sign in")
++            let log = PendingRemovalLog(defaults: defaults)
++            XCTAssertEqual(Set(log.pending(scope: scope).map(\.id)), several ? [40, 41] : [40], "kept")
++            XCTAssertFalse(server.requests.contains { $0.method == "DELETE" }, "nothing sent on the refused token")
++            refused.value = false
++            await model.restore()
++            let next = try XCTUnwrap(model.browse)
++            next.removalLog = log
++            next.replayPendingRemovals()
++            try await eventually("sent by the account's next session") { log.pending(scope: scope).isEmpty }
++            XCTAssertEqual(server.requests.filter { $0.method == "DELETE" }.count, several ? 2 : 1)
++        }
++    }
++
++    /// maroge1990/PigTV#513: a delete sent before the server's refusal is confirmed (its Undo ran out meanwhile, or it is
++    /// the first request refused) is kept too. Fails on the old code, which drops it as refused.
++    func testADeleteRefusedBeforeTheSessionEndsIsKept() async throws {
++        let refused = Locked(false)
++        let (server, _) = try plainServer { request in
++            if request.method == "DELETE", request.path.hasPrefix("/api/recordings/") {
++                return refused.value ? .json(#"{"error":"Invalid token"}"#, status: 401) : .json(#"{"success":true}"#)
++            }
++            return Self.signIn(refused, request)
++        }
++        let defaults = UserDefaults(suiteName: "pigtv.refused.\(UUID().uuidString)")!
++        let model = try await signedIn(at: server.baseURL)
++        let browse = try XCTUnwrap(model.browse)
++        browse.removalLog = PendingRemovalLog(defaults: defaults)
++        // Stop and delete, so the delete itself is the first request (no read of the list before it).
++        browse.recordings = [try JSONDecoder().decode(Recording.self, from: Data(#"{"id":40,"title":"News","status":"recording"}"#.utf8))]
++        let scope = try XCTUnwrap(browse.removalScope)
++        browse.deleteWithUndo(browse.recordings[0], presenter: model.presenter)
++        refused.value = true
++        model.presenter.commitPendingUndo()
++        try await eventually("Sign in, as after a 401 at launch") { !model.loggedIn }
++        let log = PendingRemovalLog(defaults: defaults)
++        try await eventually("kept") { log.pending(scope: scope).map(\.id) == [40] }
++    }
+ }
+-- 
+2.43.0
+

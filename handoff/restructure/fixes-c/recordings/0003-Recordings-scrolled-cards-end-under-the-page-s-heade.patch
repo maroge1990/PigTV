@@ -1,0 +1,129 @@
+From ca60cc7521000b842904e57e7fec8a72c21eb191 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 10:17:21 +0000
+Subject: [PATCH 3/7] Recordings: scrolled cards end under the page's header
+
+Recorded, Scheduled and Recurring scrolled unclipped with no top edge, so cards passed over the header on the
+Apple TV and the iPhone. The three lists now end under it, with the same mask Settings uses; focused cards still grow
+at the sides and below, and on the Apple TV the edge rises into the gap under the header so a focused row at the top
+keeps its ring. The iPhone has no fade.
+
+Refs maroge1990/PigTV#670
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTaDSVs3WufvBJCfzx
+---
+ .../Sources/RecordingsUI/RecordedPage.swift   | 27 +++++++++++++++-
+ .../RecordingsUI/ScheduledSection.swift       |  4 +--
+ PigTVTests/RecordingsUnderHeaderTests.swift   | 32 +++++++++++++++++++
+ 3 files changed, 60 insertions(+), 3 deletions(-)
+ create mode 100644 PigTVTests/RecordingsUnderHeaderTests.swift
+
+diff --git a/PigKit/Sources/RecordingsUI/RecordedPage.swift b/PigKit/Sources/RecordingsUI/RecordedPage.swift
+index 2cbea24..ecdae4a 100644
+--- a/PigKit/Sources/RecordingsUI/RecordedPage.swift
++++ b/PigKit/Sources/RecordingsUI/RecordedPage.swift
+@@ -514,7 +514,7 @@ struct RecordedPage<Other: View>: View {
+                     .padding(.bottom, PigSpacing.l)
+                     .padding(.vertical, PigSpacing.s)
+                 }
+-                .scrollClipDisabled()
++                .recordingsUnderHeader(phone: phone)
+                 #if os(iOS)
+                 .refreshable { await model.loadRecordings(); await model.reloadRules() }
+                 #endif
+@@ -1462,6 +1462,31 @@ struct RecordedGroupPanel: View {
+     }
+ }
+ 
++nonisolated enum RecordingsTopEdge {
++    /// #670: how far above the list its top edge starts, inside the gap under the header, and how tall its fade is: a
++    /// card the Apple TV brings to the list's top keeps its lift and ring clear of the fade. Touch draws no focus.
++    #if os(tvOS)
++    static let rise = PigSpacing.m
++    static let fade = PigSpacing.xxs
++    #else
++    static let rise: CGFloat = 0
++    static let fade = PigSpacing.s
++    #endif
++}
++
++extension View {
++    /// #670: a Recordings list ends under the page's header (`SportPageTopMask`): cards that scroll up no longer pass
++    /// over it. At the sides and below it may still draw past its frame (a focused card grows; the continue rail; the
++    /// tab bar). No fade on the iPhone, as its Sport page.
++    func recordingsUnderHeader(phone: Bool) -> some View {
++        scrollClipDisabled()
++            .mask {
++                SportPageTopMask(overdraw: SportPageTopMask.tvOverdraw, fade: !phone, fadeHeight: RecordingsTopEdge.fade)
++                    .padding(.top, -RecordingsTopEdge.rise)
++            }
++    }
++}
++
+ /// #669: the room the panels' lists keep on each side, so a focused row's lift and ring are never cut by the list's
+ /// scroll view. The list is widened by as much into the panel's own padding, so its rows stay in line with the title.
+ /// Touch draws no focus: none.
+diff --git a/PigKit/Sources/RecordingsUI/ScheduledSection.swift b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+index 54e1126..c722ae5 100644
+--- a/PigKit/Sources/RecordingsUI/ScheduledSection.swift
++++ b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+@@ -209,7 +209,7 @@ struct RecordingsScheduledSection: View {
+             .focusSection()
+             #endif
+         }
+-        .scrollClipDisabled()
++        .recordingsUnderHeader(phone: phone)
+         #if os(iOS)
+         .refreshable { await model.loadRecordings(); await model.reloadRules() }
+         #endif
+@@ -646,7 +646,7 @@ struct RecordingsRecurringSection: View {
+             .focusSection()
+             #endif
+         }
+-        .scrollClipDisabled()
++        .recordingsUnderHeader(phone: phone)
+         #if os(iOS)
+         .refreshable { await model.loadRecordings(); await model.reloadRules() }
+         #endif
+diff --git a/PigTVTests/RecordingsUnderHeaderTests.swift b/PigTVTests/RecordingsUnderHeaderTests.swift
+new file mode 100644
+index 0000000..5db6f6b
+--- /dev/null
++++ b/PigTVTests/RecordingsUnderHeaderTests.swift
+@@ -0,0 +1,32 @@
++import XCTest
++@testable import PigBase
++@testable import RecordingsUI
++
++/// maroge1990/PigTV#670: the Recordings lists end under the page's header.
++final class RecordingsUnderHeaderTests: XCTestCase {
++    /// Recorded, Scheduled and Recurring each use the top edge, and no list draws past its frame without it. Fails before
++    /// the fix: the three were `.scrollClipDisabled()` with nothing at the top, so cards passed over the header.
++    func testTheThreeListsEndUnderTheHeader() throws {
++        let page = try SourceFiles.text("RecordedPage.swift")
++        let sections = try SourceFiles.text("ScheduledSection.swift")
++        let use = ".recordingsUnderHeader(phone: phone)"
++        XCTAssertEqual(page.components(separatedBy: use).count - 1, 1, "Recorded")
++        XCTAssertEqual(sections.components(separatedBy: use).count - 1, 2, "Scheduled and Recurring")
++        XCTAssertFalse(sections.contains(".scrollClipDisabled()"), "a list with no top edge")
++        XCTAssertTrue(page.contains("SportPageTopMask(overdraw: SportPageTopMask.tvOverdraw, fade: !phone, fadeHeight: RecordingsTopEdge.fade)"), "the edge itself")
++        XCTAssertTrue(page.contains(".padding(.top, -RecordingsTopEdge.rise)"), "risen into the gap under the header")
++    }
++
++    /// A card or row the Apple TV brings to the list's top keeps its ring clear of the fade (the Recorded cards grow
++    /// by `.tile`'s points, the most on this page), and the edge never passes the header: the list sits `PigSpacing.m`
++    /// under it.
++    func testAFocusedCardAtTheTopKeepsItsRing() {
++        #if os(tvOS)
++        XCTAssertGreaterThanOrEqual(RecordingsTopEdge.rise - RecordingsTopEdge.fade,
++                                    PigFocus.ringOutset + PigFocusLift.tile.maxGrowth)
++        XCTAssertLessThanOrEqual(RecordingsTopEdge.rise, PigSpacing.m)
++        #else
++        XCTAssertEqual(RecordingsTopEdge.rise, 0, "touch draws no focus")
++        #endif
++    }
++}
+-- 
+2.43.0
+

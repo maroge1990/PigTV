@@ -1,0 +1,120 @@
+From 4f2c7a5138fbc23c844d6f07fe5f1c697ad6085a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 19:33:11 +0000
+Subject: [PATCH 1/2] Player: a pause as a slow recording's start wait runs out
+ is kept
+
+The 30 s wait asked the player whether it was paused, which can still answer as it was before the pause (18 of 60 tries on a GitHub Mac). The viewer's own pause now ends the wait. testAPauseAsTheStartWaitRunsOutIsKept fails on the old code; the settling wait in testTheStartWaitFollowsThePlayer goes.
+
+Refs maroge1990/PigTV#685
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ .../Sources/PlayerUI/RecordingPlayback.swift  | 20 ++++++++++---
+ PigTVTests/RealPlaybackTests.swift            | 29 ++++++++++++++++---
+ 2 files changed, 41 insertions(+), 8 deletions(-)
+
+diff --git a/PigKit/Sources/PlayerUI/RecordingPlayback.swift b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+index 10ab515d..f34a5b8b 100644
+--- a/PigKit/Sources/PlayerUI/RecordingPlayback.swift
++++ b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+@@ -548,8 +548,9 @@ final class RecordingPlayerModel: ObservableObject {
+     /// failures with it, so nothing of it can act beneath the error or hold up Try again). Say so and offer Try again.
+     private func startRanOutOfTime() {
+         guard !hasPlayed, error == nil, player.timeControlStatus != .playing else { return }
+-        // Paused by the viewer, and not reported yet: playing on begins the wait again. Only once it was asked to play
+-        // (`rateObservation`, not `ready`, which the resume question sets before its seek): until then it is still starting.
++        // Paused outside the app's own controls (`endStartWait` has those), and not reported yet: playing on begins the wait
++        // again. Only once it was asked to play (`rateObservation`, not `ready`, which the resume question sets before its
++        // seek): until then it is still starting.
+         if rateObservation != nil, paused { return }
+         clearPlayer()
+         error = "This recording couldn’t start playing. Try again in a moment."
+@@ -765,14 +766,26 @@ final class RecordingPlayerModel: ObservableObject {
+ 
+     func play() {
+         player.play()
++        // PigTV #685: its pause ended the start's wait, and one played on from at once may never be reported.
++        if rateObservation != nil, !hasPlayed, error == nil, startTimer == nil { armStartTimer(generation: generation) }
+         objectWillChange.send()
+     }
+ 
+     func pause() {
+         player.pause()
++        endStartWait()
+         objectWillChange.send()
+     }
+ 
++    /// PigTV #685: the viewer's pause ends the start's wait itself. Asked whether it is paused as the time runs out, the
++    /// player can still answer as it was before. Only once it was asked to play, as `startRanOutOfTime`; playing on begins
++    /// the wait again (`play`, `updateStartTimer`).
++    private func endStartWait() {
++        guard rateObservation != nil else { return }
++        startTimer?.cancel()
++        startTimer = nil
++    }
++
+     // MARK: Go to live (#335)
+ 
+     /// The live playlist's seekable ranges, in the item's seconds.
+@@ -835,8 +848,7 @@ final class RecordingPlayerModel: ObservableObject {
+     }
+ 
+     func togglePause() {
+-        if player.rate == 0 { player.play() } else { player.pause() }
+-        objectWillChange.send()
++        if paused { play() } else { pause() }
+     }
+ 
+     // MARK: Audio and subtitle tracks (K18, as PlaybackModel's R09)
+diff --git a/PigTVTests/RealPlaybackTests.swift b/PigTVTests/RealPlaybackTests.swift
+index 24fe6487..e29138aa 100644
+--- a/PigTVTests/RealPlaybackTests.swift
++++ b/PigTVTests/RealPlaybackTests.swift
+@@ -779,10 +779,6 @@ final class RealPlaybackTests: XCTestCase {
+         late.startTimeout = 2
+         late.start()
+         try await waitFor("the player to be handed the recording") { late.ready }
+-        // What the player reports of its start lands first. With that held up too, the pause went unseen in 18 of 60 tries
+-        // on a GitHub Mac, and in 2 of 60 with this wait.
+-        try await waitFor("the player to wait for the media") { late.player.timeControlStatus == .waitingToPlayAtSpecifiedRate }
+-        try await Task.sleep(for: .milliseconds(300))
+         usleep(2_500_000)
+         late.pause()
+         try await Task.sleep(for: .seconds(1))
+@@ -804,6 +800,31 @@ final class RealPlaybackTests: XCTestCase {
+         server.http.stop()
+     }
+ 
++    /// PigTV #685: a pause made as the time runs out is kept whatever the player still says of itself. Its late report of
++    /// having been asked to play, which comes only now and then, is stood in for by setting its rate behind the model's back.
++    func testAPauseAsTheStartWaitRunsOutIsKept() async throws {
++        try requireFixture()
++        let server = try heldMediaServer(Locked(true))
++        UserDefaults.standard.removeObject(forKey: Self.resumeKey(server, 4242))
++        defer { UserDefaults.standard.removeObject(forKey: Self.resumeKey(server, 4242)) }
++        for pause in [{ $0.pause() }, { $0.togglePause() }] as [(RecordingPlayerModel) -> Void] {
++            let late = RecordingPlayerModel(recording: try harnessRecording(), client: try server.client())
++            late.startTimeout = 2
++            late.start()
++            try await waitFor("the player to be handed the recording") { late.ready }
++            usleep(2_500_000) // the end of the wait is queued behind this
++            pause(late)
++            late.player.rate = 1
++            try await Task.sleep(for: .milliseconds(500))
++            XCTAssertNil(late.error, "the pause came first")
++            XCTAssertNotNil(late.player.currentItem, "the recording is still there to play on")
++            late.play() // and the wait begins again, ending as any does
++            try await waitFor("the error of the new wait", timeout: 10) { late.error != nil }
++            await late.stop()
++        }
++        server.http.stop()
++    }
++
+     /// #541: the same for a recording watched while it is being made, whose own restarts do not hide the error.
+     func testALiveRecordingThatNeverStartsOffersTryAgain() async throws {
+         try requireFixture()
+-- 
+2.43.0
+

@@ -1,0 +1,225 @@
+From cc6c20276381cf22efdde25195d1e7aa0ca57811 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 10:19:26 +0000
+Subject: [PATCH 5/7] Recordings: a booking on Scheduled offers Change
+ recording
+
+It opens the record page Sport and the Guide use for something already booked, on the iPhone, iPad and Apple TV.
+
+Refs maroge1990/PigTV#681
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTaDSVs3WufvBJCfzx
+---
+ .../RecordingsCore/ScheduledRules.swift       | 21 ++++++++++------
+ .../RecordingsUI/ScheduledSection.swift       | 15 +++++++++--
+ PigTVTests/RecordingsJourneyRulesTests.swift  | 25 +++++++++++++++++--
+ PigTVTests/ScheduledRulesTests.swift          | 22 ++++++++++++++++
+ docs/ARCHITECTURE.md                          |  3 ++-
+ 5 files changed, 73 insertions(+), 13 deletions(-)
+
+diff --git a/PigKit/Sources/RecordingsCore/ScheduledRules.swift b/PigKit/Sources/RecordingsCore/ScheduledRules.swift
+index 7d75c05..388da50 100644
+--- a/PigKit/Sources/RecordingsCore/ScheduledRules.swift
++++ b/PigKit/Sources/RecordingsCore/ScheduledRules.swift
+@@ -126,9 +126,10 @@ nonisolated package enum ScheduledRules {
+ 
+     // MARK: Booking options (item 2)
+ 
+-    /// The one action a booking's pop-up offers, and (a clash it loses, still to start) "Record this one instead".
++    /// The one action a booking's pop-up offers, Change recording (#681), and (a clash it loses, still to start) "Record
++    /// this one instead".
+     package enum Action: String, Equatable, Sendable, Identifiable {
+-        case skip, cancel, stop, chooseInstead
++        case skip, cancel, stop, change, chooseInstead
+         package var id: String { rawValue }
+     }
+ 
+@@ -139,12 +140,14 @@ nonisolated package enum ScheduledRules {
+     }
+ 
+     /// The pop-up's actions, its one action first (focused): Stop recording while it records (brief default), Skip for a
+-    /// rule's booking, Cancel recording for a one-off (and a game waiting for its channel); a clash it loses adds
+-    /// "Record this one instead" (today's choice, which still asks). Nothing while it is being cancelled.
++    /// rule's booking, Cancel recording for a one-off (and a game waiting for its channel); then Change recording where
++    /// there is a booking to change (#681); a clash it loses adds "Record this one instead" (today's choice, which still
++    /// asks). Nothing while it is being cancelled.
+     package static func actions(_ item: ScheduledRecording, rules: [RecordingRule]) -> [Action] {
+         if item.isCancelling { return [] }
+-        if item.status == "recording" { return [.stop] }
+-        var out: [Action] = [isRuleBooking(item, rules: rules) ? .skip : .cancel]
++        let change: [Action] = item.canChangeRecording ? [.change] : []
++        if item.status == "recording" { return [.stop] + change }
++        var out: [Action] = [isRuleBooking(item, rules: rules) ? .skip : .cancel] + change
+         if item.canChoose { out.append(.chooseInstead) }
+         return out
+     }
+@@ -166,6 +169,7 @@ nonisolated package enum ScheduledRules {
+             }
+         case .cancel: return "Cancel recording"
+         case .stop: return "Stop recording"
++        case .change: return "Change recording"
+         case .chooseInstead: return "Record this one instead"
+         }
+     }
+@@ -175,7 +179,7 @@ nonisolated package enum ScheduledRules {
+         switch action {
+         case .skip: return "\(item.title) skipped"
+         case .cancel: return "\(item.title) cancelled"
+-        case .stop, .chooseInstead: return ""
++        case .stop, .change, .chooseInstead: return ""
+         }
+     }
+ 
+@@ -188,11 +192,12 @@ nonisolated package enum ScheduledRules {
+     /// What a press on the booking pop-up's action does (the view does exactly this, `RecordingsScheduledSection.picked`):
+     /// Stop asks, then (answered) stops now, with no Undo and not waiting for the pop-up to close; Skip and Cancel go with
+     /// Undo; the clash choice asks its own question.
+-    package enum PickOutcome: Equatable, Sendable { case ask, stopNow, withUndo(String), chooseInstead }
++    package enum PickOutcome: Equatable, Sendable { case ask, stopNow, withUndo(String), change, chooseInstead }
+     package static func outcome(_ action: Action, _ item: ScheduledRecording, confirming: Bool) -> PickOutcome {
+         switch action {
+         case .stop: return confirming ? .stopNow : .ask
+         case .skip, .cancel: return .withUndo(undoWords(action, item))
++        case .change: return .change
+         case .chooseInstead: return .chooseInstead
+         }
+     }
+diff --git a/PigKit/Sources/RecordingsUI/ScheduledSection.swift b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+index c722ae5..9c6722d 100644
+--- a/PigKit/Sources/RecordingsUI/ScheduledSection.swift
++++ b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+@@ -383,6 +383,17 @@ struct RecordingsScheduledSection: View {
+                     model.cancelWithUndo(current, message: words, presenter: presenter)
+                 }
+             }
++        case .change:
++            // #681: after this pop-up has closed (pop-ups never stack), the record page as Change recording.
++            let row = "s:\(current.id)"
++            after.choose {
++                // The booking as the list has it once the pop-up has gone.
++                guard let latest = model.schedules.first(where: { $0.id == current.id }),
++                      let request = model.changeRequest(for: latest) else { return }
++                // Cancel recording or Stop on that page removes this row: focus leaves for its neighbour, as from here.
++                removing = row
++                presenter.present(.record(request))
++            }
+         case .chooseInstead:
+             after.choose { choosing = current }
+         }
+@@ -457,8 +468,8 @@ struct BookingArt: View {
+     }
+ }
+ 
+-/// The booking's pop-up (Mock 21): its header, then its one action (focused), and a clash's "Record this one instead"
+-/// with what it can cost.
++/// The booking's pop-up (Mock 21): its header, then its one action (focused), Change recording (#681), and a clash's
++/// "Record this one instead" with what it can cost.
+ /// No confirmation and no explanation line; Back or a tap outside closes it.
+ struct BookingOptionsCard: View {
+     let request: BookingRequest
+diff --git a/PigTVTests/RecordingsJourneyRulesTests.swift b/PigTVTests/RecordingsJourneyRulesTests.swift
+index aba9fc7..786b293 100644
+--- a/PigTVTests/RecordingsJourneyRulesTests.swift
++++ b/PigTVTests/RecordingsJourneyRulesTests.swift
+@@ -3,6 +3,7 @@ import XCTest
+ @testable import GuideCore
+ @testable import GuideUI
+ @testable import PigBase
++@testable import PigKit
+ @testable import PigShared
+ @testable import PigState
+ @testable import RecordingsCore
+@@ -29,6 +30,8 @@ final class RecordingsJourneyRulesTests: XCTestCase {
+         var state: String?
+         /// Bookings added to the fixture's.
+         var bookings: (BrowseModel) -> Void = { _ in }
++        /// The app's own pop-ups and pages (the record page) drawn over the tab, as the app's root draws them.
++        var hostsPages = false
+     }
+ 
+     private func open(_ fixture: Fixture = Fixture()) async throws -> (HostedScreen, BrowseModel) {
+@@ -40,9 +43,12 @@ final class RecordingsJourneyRulesTests: XCTestCase {
+         fixture.bookings(browse)
+         if let state = fixture.state { browse.setRecordingsFixtureState(state) }
+         browse.recordingsNavigation.section = fixture.section
+-        let screen = try HostedScreen(RecordingsView(model: browse, presenter: app.presenter)
++        let tab = RecordingsView(model: browse, presenter: app.presenter)
+             .buttonStyle(PigSecondaryButtonStyle())
+-            .overlay(alignment: .bottom) { UndoToast(presenter: app.presenter) })
++            .overlay(alignment: .bottom) { UndoToast(presenter: app.presenter) }
++        let screen = try fixture.hostsPages
++            ? HostedScreen(AnyView(tab.appPresentations(app.presenter, app: app, browse: browse)))
++            : HostedScreen(AnyView(tab))
+         self.screen = screen
+         try await screen.until("\(fixture.section.rawValue) did not open") { shows(fixture.section, on: screen) }
+         return (screen, browse)
+@@ -235,6 +241,21 @@ final class RecordingsJourneyRulesTests: XCTestCase {
+         try await gone(screen, "scheduled.row.92", "the booking did not go")
+     }
+ 
++    /// maroge1990/PigTV#681: Change recording in the pop-up closes it and opens the booking's record page.
++    func testChangeRecordingOpensTheRecordPage() async throws {
++        let (screen, _) = try await open(Fixture(section: .scheduled, bookings: { model in
++            let from = Date().timeIntervalSince1970 * 1000 + 3_600_000
++            let row: [String: Any] = ["id": 96, "title": "Identified Show", "channel_name": "ABC TV", "program_start": from,
++                                      "program_end": from + 3_600_000, "status": "scheduled", "source_id": 1,
++                                      "channel_item_id": "77"]
++            model.schedules += (try? JSONDecoder().decode([ScheduledRecording].self,
++                                                          from: JSONSerialization.data(withJSONObject: [row]))) ?? []
++        }, hostsPages: true))
++        try await press(screen, "scheduled.row.96")
++        try await press(screen, "scheduled.option.change")
++        try await screen.find("record.cancelRecording", "no record page")
++    }
++
+     /// testStoppingARecordingInProgressAsksFirst.
+     func testStoppingARecordingInProgressAsksFirstThenSendsOneCancel() async throws {
+         let (screen, browse) = try await open(Fixture(section: .scheduled, bookings: GuideFixtures.addRecordingNow))
+diff --git a/PigTVTests/ScheduledRulesTests.swift b/PigTVTests/ScheduledRulesTests.swift
+index 63dd70e..1e93ba0 100644
+--- a/PigTVTests/ScheduledRulesTests.swift
++++ b/PigTVTests/ScheduledRulesTests.swift
+@@ -413,3 +413,25 @@ final class ScheduledRulesTests: XCTestCase {
+         XCTAssertTrue(ScheduledRules.isAsShown(winner, loss: nil, now: winner, in: all))
+     }
+ }
++
++/// maroge1990/PigTV#681: Change recording in a booking's pop-up.
++final class ScheduledChangeRecordingTests: XCTestCase {
++    private func booking(status: String = "scheduled", identified: Bool = true) throws -> ScheduledRecording {
++        var json: [String: Any] = ["id": 1, "title": "Gruen", "channel_name": "ABC TV", "program_start": 1.0,
++                                   "program_end": 2.0, "status": status]
++        if identified { json["source_id"] = 1; json["channel_item_id"] = "77" }
++        return try JSONDecoder().decode(ScheduledRecording.self, from: JSONSerialization.data(withJSONObject: json))
++    }
++
++    /// Offered after the booking's one action, also while it records; not without a schedule to change.
++    func testWhichBookingsOfferChangeRecording() throws {
++        XCTAssertEqual(ScheduledRules.actions(try booking(), rules: []), [.cancel, .change])
++        XCTAssertEqual(ScheduledRules.actions(try booking(status: "recording"), rules: []), [.stop, .change])
++        XCTAssertEqual(ScheduledRules.actions(try booking(identified: false), rules: []), [.cancel])
++        XCTAssertEqual(ScheduledRules.actions(try booking(status: "cancelling"), rules: []), [])
++        let one = try booking()
++        XCTAssertEqual(ScheduledRules.actionTitle(.change, one, rules: []), "Change recording")
++        XCTAssertEqual(ScheduledRules.outcome(.change, one, confirming: false), .change)
++        XCTAssertFalse(ScheduledRules.asksFirst(.change))
++    }
++}
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 3dcfa9c..e7afa48 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -169,7 +169,8 @@ controls are not used for live play.
+   (`RecordingTeams`: the server's `teams` on the recording first (1.3.1), then the loaded C-R cards' competitors, only cached `/api/logo/` logos, else monogram discs). The
+   Apple TV and the iPad do not show failed recordings yet. **Scheduled** and **Recurring** (`ScheduledSection.swift`):
+   the bookings under their days and the rules in two groups (`RecordingsStore.rules`, `reloadRules`); a press opens the
+-  one action, and a clash's Record this one instead still confirms. **View recording** (`RecordingView`):
++  one action and Change recording (the record page, `BrowseModel.changeRequest`), and a clash's Record this one instead
++  still confirms. **View recording** (`RecordingView`):
+   full-width art, a state pill, the info bar (eyebrow, title, where it was left, the actions, the facts) pushed on the
+   same stack (and hosted by `AppPresenter.recording`). **Recording actions (1.5.0, `RecordingActions.swift`,
+   `PigPopUp.swift`):** a group's buttons are one width (`PigOneWidthRow`), words only; the verb is Watch everywhere
+-- 
+2.43.0
+

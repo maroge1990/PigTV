@@ -1,0 +1,132 @@
+From bd359a45f1db96c46f55d3c24ca5f5ccfe8b1c5b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 12:14:55 +0000
+Subject: [PATCH] shared: a tab opened from inside a page is the one the Apple
+ TV's bar marks
+
+All recordings opened Recordings, but the focus landed on the bar's Sport, so Sport stayed marked. The page holding the focus went
+away under our page slide, and the focus fell to the tab left behind. Seen on a simulator (GitHub run 51768658337): with the slide's
+delegate Sport has the focus, without it Recordings has. A switch made in code from inside a page is now the system's own, with no
+slide; hops along the bar slide as before.
+
+Refs maroge1990/PigTV#671
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnUmPg57mJJDF8RNeP8
+---
+ PigKit/Sources/PigBase/TabPush.swift | 23 ++++++++++++++++++-----
+ PigTVTests/TabPushTests.swift        |  8 +++++---
+ PigTVUITests/SportHomeUITests.swift  | 20 ++++++++++++++++++++
+ 3 files changed, 43 insertions(+), 8 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/TabPush.swift b/PigKit/Sources/PigBase/TabPush.swift
+index 1831d79..126024c 100644
+--- a/PigKit/Sources/PigBase/TabPush.swift
++++ b/PigKit/Sources/PigBase/TabPush.swift
+@@ -10,7 +10,8 @@ import UIKit
+ // view's bottom subview) stay still. UIKit's transition is completed at once (no system cross-fade) and the push is drawn
+ // afterwards with a snapshot of the page left behind, so a fast hop never waits for or stacks transitions: a switch in
+ // flight is retargeted from where its page is now, the old snapshot dropped, and at most the outgoing and the incoming page
+-// are ever on screen. Reduce Motion: the system's own switch, no slide. iPhone and iPad are unchanged.
++// are ever on screen. Reduce Motion, or a switch made in code from inside a page (PigTV#671): the system's own switch, no
++// slide. iPhone and iPad are unchanged.
+ 
+ /// The push's numbers and rules (pure, `TabPushTests`).
+ nonisolated package enum TabPush {
+@@ -26,8 +27,12 @@ nonisolated package enum TabPush {
+         return to > from ? 1 : -1
+     }
+ 
+-    /// Whether a switch slides at all.
+-    package static func slides(direction: CGFloat, reduceMotion: Bool) -> Bool { direction != 0 && !reduceMotion }
++    /// Whether a switch slides at all. Only one made on the tab bar does (PigTV#671): one made in code while the focus is
++    /// in a page ("All recordings") is the system's own. The page that holds the focus goes with it, and under the push the
++    /// focus landed on the tab left behind, which the bar then showed as chosen; the system's switch puts it on the new tab.
++    package static func slides(direction: CGFloat, reduceMotion: Bool, focusInBar: Bool) -> Bool {
++        direction != 0 && !reduceMotion && focusInBar
++    }
+ 
+     /// Each page's horizontal offset at the push's start and end.
+     nonisolated package struct Offsets: Equatable, Sendable {
+@@ -77,18 +82,26 @@ final package class TabPushCoordinator {
+         tabs.delegate = proxy
+     }
+ 
+-    /// The transition for a switch: the push, or nil (the system's own) under Reduce Motion or without a direction.
++    /// The transition for a switch: the push, or nil (the system's own) under Reduce Motion, without a direction, or with
++    /// the focus outside the tab bar.
+     package func animationController(for tabs: UITabBarController, from: UIViewController,
+                              to: UIViewController) -> (any UIViewControllerAnimatedTransitioning)? {
+         let controllers = tabs.viewControllers ?? []
+         let direction = TabPush.direction(from: controllers.firstIndex { $0 === from }, to: controllers.firstIndex { $0 === to })
+-        guard TabPush.slides(direction: direction, reduceMotion: UIAccessibility.isReduceMotionEnabled) else {
++        guard TabPush.slides(direction: direction, reduceMotion: UIAccessibility.isReduceMotionEnabled,
++                             focusInBar: Self.focusInBar(of: tabs)) else {
+             stop()
+             return nil
+         }
+         return TabPushAnimator(direction: direction)
+     }
+ 
++    /// The focus is on one of the tab bar's buttons.
++    private static func focusInBar(of tabs: UITabBarController) -> Bool {
++        let focused = UIFocusSystem.focusSystem(for: tabs)?.focusedItem as? UIView
++        return focused?.isDescendant(of: tabs.tabBar) ?? false
++    }
++
+     /// A push is in flight.
+     package var isPushing: Bool { animator != nil }
+ 
+diff --git a/PigTVTests/TabPushTests.swift b/PigTVTests/TabPushTests.swift
+index 8d10498..56f202f 100644
+--- a/PigTVTests/TabPushTests.swift
++++ b/PigTVTests/TabPushTests.swift
+@@ -18,9 +18,11 @@ final class TabPushTests: XCTestCase {
+         XCTAssertEqual(TabPush.direction(from: 1, to: 1), 0)
+         XCTAssertEqual(TabPush.direction(from: nil, to: 1), 0)
+         XCTAssertEqual(TabPush.direction(from: 1, to: nil), 0)
+-        XCTAssertTrue(TabPush.slides(direction: 1, reduceMotion: false))
+-        XCTAssertFalse(TabPush.slides(direction: -1, reduceMotion: true), "Reduce Motion: no slide")
+-        XCTAssertFalse(TabPush.slides(direction: 0, reduceMotion: false))
++        XCTAssertTrue(TabPush.slides(direction: 1, reduceMotion: false, focusInBar: true))
++        XCTAssertFalse(TabPush.slides(direction: -1, reduceMotion: true, focusInBar: true), "Reduce Motion: no slide")
++        XCTAssertFalse(TabPush.slides(direction: 0, reduceMotion: false, focusInBar: true))
++        XCTAssertFalse(TabPush.slides(direction: 1, reduceMotion: false, focusInBar: false),
++                       "PigTV#671: a switch made in code from inside a page is the system's, so the focus goes to the new tab")
+     }
+ 
+     /// At rest: the outgoing page slides a whole width off one side, the incoming comes a whole width in from the other.
+diff --git a/PigTVUITests/SportHomeUITests.swift b/PigTVUITests/SportHomeUITests.swift
+index 458f001..19c5645 100644
+--- a/PigTVUITests/SportHomeUITests.swift
++++ b/PigTVUITests/SportHomeUITests.swift
+@@ -112,6 +112,26 @@ final class SportHomeUITests: XCTestCase {
+         XCTAssertTrue(card.hasFocus, "focus on \(card.identifier): \(focused(app).identifier)")
+     }
+ 
++    /// PigTV#671 (Mark, 25 Dec 2026): All recordings opens Recordings and the bar says so. Fails before: the focus landed on
++    /// the bar's Sport, which stayed marked (and here took the page back to Sport).
++    @MainActor
++    func testAllRecordingsOpensRecordingsWithItsTabChosen() throws {
++        let app = try launch()
++        _ = toFirstLive(app)
++        walk(app, to: app.buttons["sport.home.button.catchUp"])
++        XCUIRemote.shared.press(.select)
++        let recordings = app.tabBars.buttons["Recordings"], corner = app.descendants(matching: .any)["page.cornerMark"].firstMatch
++        XCTAssertTrue(waitUntil(5) { recordings.hasFocus }, "the focus is not on Recordings: \(focused(app).label)")
++        // The bar took the page back about half a second after the press.
++        Thread.sleep(forTimeInterval: 2)
++        XCTAssertTrue(recordings.hasFocus, "the focus left Recordings: \(focused(app).label)")
++        XCTAssertEqual(corner.label, "Recordings", "the page went back")
++        // The bar goes on from there.
++        XCUIRemote.shared.press(.left)
++        XCTAssertTrue(waitUntil(5) { app.tabBars.buttons["TV Guide"].hasFocus }, "left of Recordings: \(focused(app).label)")
++        attach(app, "sport-home-all-recordings")
++    }
++
+     // MARK: No empty columns (#489)
+ 
+     private static func sendNextFront() {
+-- 
+2.43.0
+

@@ -1,0 +1,33 @@
+From e8e026ee7136dd4fd5fd3395ed45efdb1b38d47c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 19:41:33 +0000
+Subject: [PATCH 12/13] Recordings: Change recording says why when its booking
+ has gone
+
+Refs maroge1990/PigTV#363
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTaDSVs3WufvBJCfzx
+---
+ PigKit/Sources/RecordingsUI/ScheduledSection.swift | 5 ++---
+ 1 file changed, 2 insertions(+), 3 deletions(-)
+
+diff --git a/PigKit/Sources/RecordingsUI/ScheduledSection.swift b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+index 9c6722d..1a87c57 100644
+--- a/PigKit/Sources/RecordingsUI/ScheduledSection.swift
++++ b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+@@ -387,9 +387,8 @@ struct RecordingsScheduledSection: View {
+             // #681: after this pop-up has closed (pop-ups never stack), the record page as Change recording.
+             let row = "s:\(current.id)"
+             after.choose {
+-                // The booking as the list has it once the pop-up has gone.
+-                guard let latest = model.schedules.first(where: { $0.id == current.id }),
+-                      let request = model.changeRequest(for: latest) else { return }
++                // The booking as the list has it once the pop-up has gone; one that has gone says so (#363).
++                guard let request = model.changeRequestOrSay(id: current.id) else { return }
+                 // Cancel recording or Stop on that page removes this row: focus leaves for its neighbour, as from here.
+                 removing = row
+                 presenter.present(.record(request))
+-- 
+2.43.0
+

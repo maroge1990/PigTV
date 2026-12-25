@@ -1,0 +1,118 @@
+From 15af8bc6402151121221756aa4122c10ee63dd0d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 19:41:32 +0000
+Subject: [PATCH 08/13] Recordings: a delete can't stop a recording that has
+ just restarted
+
+Refs maroge1990/PigTV#572
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTaDSVs3WufvBJCfzx
+---
+ .../RecordingsCore/RecordingsData.swift       | 13 +++++-
+ PigTVTests/RecordedDeleteTests.swift          | 44 +++++++++++++++++++
+ 2 files changed, 55 insertions(+), 2 deletions(-)
+
+diff --git a/PigKit/Sources/RecordingsCore/RecordingsData.swift b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+index a8620ea..b927c29 100644
+--- a/PigKit/Sources/RecordingsCore/RecordingsData.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+@@ -1202,6 +1202,10 @@ final package class RecordingsData {
+                 if case .unknown = outcome { await self.startReconciling(key).value }
+                 // Refused because it has started or moved (`CancelCondition`): shown as it is now.
+                 if case .failed = outcome, condition != nil { await self.readSchedulesNow() }
++                // #572: kept because it records again: the library is read, so its row says so.
++                if kind == .recording, outcome == .failed(Self.noLongerFailed), !self.isFixture, !self.isRetired {
++                    await self.loadRecordings(startedAfter: Date())
++                }
+             }
+         }
+     }
+@@ -1291,7 +1295,9 @@ final package class RecordingsData {
+ 
+     /// One removal's call. The item already gone (404, or the server's "not found") counts as done.
+     /// The server is asked just before a delete that nobody was asked to stop a recording with (`stops` false): one being
+-    /// made is kept, whatever the page says. PigTV #572 closes the moment between the answer and the delete.
++    /// made is kept, whatever the page says.
++    /// #572: such a delete also says `unlessRecording`, so one that starts between that answer and the delete is kept by the
++    /// server (409); an older server ignores it.
+     /// `takesSlot` false (1.12.0, Codex R1 #3): sent inside `record`'s operation, which holds the slot and releases it.
+     private func performRemoval(_ kind: PendingRemoval.Kind, id: Int, onlyFailed: Bool = false, stops: Bool, condition: CancelCondition? = nil,
+                                 takesSlot: Bool = true) async -> RemovalOutcome {
+@@ -1320,7 +1326,8 @@ final package class RecordingsData {
+                 // UI tests (Mac gate, 1.18.1): no server; the toast's end deletes it from the fixture's library.
+                 if isFixture { recordings.removeAll { $0.id == id }; return .done }
+                 #endif
+-                let result: ActionResult = try await client.request("recordings/\(id)", method: "DELETE")
++                let result: ActionResult = try await client.request("recordings/\(id)", method: "DELETE",
++                    query: stops ? [] : [URLQueryItem(name: "unlessRecording", value: "true")])
+                 guard result.success else { throw PigTVError.message("The server did not confirm the change.") }
+             case .cancelSchedule:
+                 // 1.18.0 (Codex R1, high): sent after its Undo (or replayed later), a cancel only: one that has failed or
+@@ -1341,6 +1348,8 @@ final package class RecordingsData {
+             return .done
+         } catch PigTVError.http(404) {
+             return .done
++        } catch PigTVError.http(409) where kind == .recording && !stops {
++            return .failed(Self.noLongerFailed) // #572
+         } catch let error as URLError {
+             // Codex sign-off of 320: no answer is not a refusal; the server may still have cancelled it.
+             return .unknown(Self.actionText(PageWords.removeFailed, error) ?? PageWords.removeFailed)
+diff --git a/PigTVTests/RecordedDeleteTests.swift b/PigTVTests/RecordedDeleteTests.swift
+index a5d53e1..eda6cc6 100644
+--- a/PigTVTests/RecordedDeleteTests.swift
++++ b/PigTVTests/RecordedDeleteTests.swift
+@@ -492,6 +492,50 @@ final class RecordedDeleteTests: XCTestCase {
+         model.deleteSeveralWithUndo(model.recordings, presenter: presenter)
+         XCTAssertEqual(presenter.pendingUndo?.message, "Day 40 deleted")
+     }
++
++    /// #572: a delete nobody was asked to stop a recording with says so; one that was asked about does not.
++    func testADeleteSaysUnlessRecordingUnlessAStopWasAsked() async throws {
++        for (status, query) in [("completed", Optional("unlessRecording=true")), ("recording", nil)] {
++            let log = Locked<[String]>([])
++            let http = try server(log, listed: "[]")
++            defer { http.stop() }
++            let model = try model(http)
++            model.recordings = [try JSONDecoder().decode(Recording.self, from: Data(#"{"id":40,"title":"Day 40","status":"\#(status)"}"#.utf8))]
++            let presenter = presenter()
++            model.deleteWithUndo(model.recordings[0], presenter: presenter)
++            presenter.commitPendingUndo()
++            await waitUntil { http.requests.contains { $0.method == "DELETE" } }
++            XCTAssertEqual(http.requests.first { $0.method == "DELETE" }?.query, query, status)
++        }
++    }
++
++    /// #572: the server keeps one that started recording after the list was read: it is back, shown recording, and the
++    /// page says why. Fails on the old code, which sends no condition and says the delete failed.
++    func testARecordingTheServerKeepsIsBackAndSaysWhy() async throws {
++        let deleted = Locked(false)
++        let http = try LocalHTTPServer { request in
++            switch (request.method, request.path) {
++            case ("DELETE", "/api/recordings/40"):
++                deleted.value = true
++                return .json(#"{"error":"That recording is being recorded now.","code":"recording"}"#, status: 409)
++            case ("GET", "/api/recordings"):
++                return .json(#"[{"id":40,"title":"Day 40","status":"\#(deleted.value ? "recording" : "completed")"}]"#)
++            default:
++                return .json("[]")
++            }
++        }
++        defer { http.stop() }
++        let model = try model(http)
++        model.recordings = try [recording(40)]
++        let presenter = presenter()
++        model.deleteWithUndo(model.recordings[0], presenter: presenter)
++        presenter.commitPendingUndo()
++        await waitUntil { model.recordings.first?.status == "recording" && !model.mutationBusy }
++        XCTAssertEqual(shownIDs(model), [40], "it is back")
++        XCTAssertEqual(model.recordings.first?.status, "recording", "as it is now")
++        XCTAssertEqual(model.actionError, RecordingsData.noLongerFailed)
++        XCTAssertTrue(model.removalLog.all().isEmpty, "decided: nothing runs later")
++    }
+ }
+ 
+ /// Every request is lost on its way: no answer (URLError), as a server that went away mid-request. But for the library, which
+-- 
+2.43.0
+

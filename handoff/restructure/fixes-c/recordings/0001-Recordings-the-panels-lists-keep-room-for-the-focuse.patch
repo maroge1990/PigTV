@@ -1,0 +1,109 @@
+From edb394293d5848e55387237a505e7f52e0c87a4c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 10:12:47 +0000
+Subject: [PATCH 1/7] Recordings: the panels' lists keep room for the focused
+ row's ring
+
+The filter panel's rows filled their scroll view, which cut the focused row's ring and lift at both sides.
+A group's parts panel had the same fault and gets the same room.
+
+Refs maroge1990/PigTV#669
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTaDSVs3WufvBJCfzx
+---
+ .../Sources/RecordingsUI/RecordedPage.swift   | 21 ++++++++++++
+ PigTVTests/RecordedPanelRoomTests.swift       | 33 +++++++++++++++++++
+ 2 files changed, 54 insertions(+)
+ create mode 100644 PigTVTests/RecordedPanelRoomTests.swift
+
+diff --git a/PigKit/Sources/RecordingsUI/RecordedPage.swift b/PigKit/Sources/RecordingsUI/RecordedPage.swift
+index 977c3b1..2cbea24 100644
+--- a/PigKit/Sources/RecordingsUI/RecordedPage.swift
++++ b/PigKit/Sources/RecordingsUI/RecordedPage.swift
+@@ -1402,7 +1402,9 @@ struct RecordedGroupPanel: View {
+                     }
+                 }
+                 .padding(.vertical, PigSpacing.xs)
++                .padding(.horizontal, RecordedPanelMetrics.partRoom)
+             }
++            .padding(.horizontal, -RecordedPanelMetrics.partRoom)
+             .scrollIndicators(.hidden)
+         }
+         .recordedPanel()
+@@ -1460,6 +1462,23 @@ struct RecordedGroupPanel: View {
+     }
+ }
+ 
++/// #669: the room the panels' lists keep on each side, so a focused row's lift and ring are never cut by the list's
++/// scroll view. The list is widened by as much into the panel's own padding, so its rows stay in line with the title.
++/// Touch draws no focus: none.
++nonisolated enum RecordedPanelMetrics {
++    #if os(tvOS)
++    /// The widest a row can be: the panel less its own padding.
++    static let rowWidth = RecordedLayout(width: 0).panelWidth - 2 * PigSpacing.l
++    /// The filter's rows (`RecordedRowStyle`, `.control`).
++    static let rowRoom = PigFocusLift.control.focusRoom(forWidth: rowWidth)
++    /// A group's parts (`SportGameTileStyle`, `.tile`).
++    static let partRoom = PigFocusLift.tile.focusRoom(forWidth: rowWidth)
++    #else
++    static let rowRoom: CGFloat = 0
++    static let partRoom: CGFloat = 0
++    #endif
++}
++
+ /// The filter (Mock 16): a right panel "Filter recordings", "Library · N matches", the rows (Content type, Watch status,
+ /// Sport, League, Team when they have something to choose, Sort) with their value and ›, then Reset filters. A row opens
+ /// its options in the panel; a choice applies at once (no Show button) and goes back to the rows. Back or a tap outside
+@@ -1490,7 +1509,9 @@ struct RecordedFilterPanel: View {
+                     if let row { options(row) } else { rows }
+                 }
+                 .padding(.vertical, PigSpacing.xs)
++                .padding(.horizontal, RecordedPanelMetrics.rowRoom)
+             }
++            .padding(.horizontal, -RecordedPanelMetrics.rowRoom)
+             .scrollIndicators(.hidden)
+         }
+         .recordedPanel()
+diff --git a/PigTVTests/RecordedPanelRoomTests.swift b/PigTVTests/RecordedPanelRoomTests.swift
+new file mode 100644
+index 0000000..c5bf04d
+--- /dev/null
++++ b/PigTVTests/RecordedPanelRoomTests.swift
+@@ -0,0 +1,33 @@
++import XCTest
++@testable import PigBase
++@testable import RecordingsUI
++
++/// maroge1990/PigTV#669: the Recorded page's panels keep room at their lists' sides for the focused row.
++final class RecordedPanelRoomTests: XCTestCase {
++    private typealias M = RecordedPanelMetrics
++
++    /// A focused row's ring and lift fit inside the list's scroll view, and the list widens no further than the panel's
++    /// own padding. Fails before the fix: the rows filled the scroll view, which cut the ring at both sides.
++    func testAFocusedRowsRingFitsInsideThePanelsList() {
++        #if os(tvOS)
++        for (lift, room) in [(PigFocusLift.control, M.rowRoom), (.tile, M.partRoom)] {
++            let width = M.rowWidth - 2 * room
++            let growth = (lift.scale(forWidth: width) - 1) * width / 2
++            XCTAssertGreaterThanOrEqual(room, PigFocus.ringOutset + growth)
++            XCTAssertLessThanOrEqual(room, PigSpacing.l, "the list never passes the panel's edge")
++        }
++        #else
++        XCTAssertEqual(M.rowRoom, 0, "touch draws no focus")
++        XCTAssertEqual(M.partRoom, 0)
++        #endif
++    }
++
++    /// Both panels' lists use the room, inside the scroll view and widened by as much outside it.
++    func testBothPanelsListsKeepTheRoom() throws {
++        let source = try SourceFiles.text("RecordedPage.swift")
++        for name in ["rowRoom", "partRoom"] {
++            XCTAssertTrue(source.contains(".padding(.horizontal, RecordedPanelMetrics.\(name))"), name)
++            XCTAssertTrue(source.contains(".padding(.horizontal, -RecordedPanelMetrics.\(name))"), name)
++        }
++    }
++}
+-- 
+2.43.0
+
