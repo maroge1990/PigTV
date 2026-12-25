@@ -1114,7 +1114,9 @@ test('#570: a new recording given the same number never gets another recording\'
     assert.equal(row.id, id);
     assert.equal(keptOf(id).length, 1);
     assert.deepEqual(fs.readdirSync(row.work_dir).filter(n => /^e\d+$/.test(n)), ['e1']);
-    assert.notEqual(fs.readFileSync(path.join(row.work_dir, 'e1', 'a000000.ts'), 'utf8'), 'ANOTHER PROGRAMME');
+    const first = path.join(row.work_dir, 'e1', 'a000000.ts');
+    await until(() => fs.existsSync(first), 'its first piece'); // the fake ffmpeg logs its start before it writes one
+    assert.notEqual(fs.readFileSync(first, 'utf8'), 'ANOTHER PROGRAMME');
 });
 
 test('#570: a folder that cannot be renamed is passed over, and never deleted', async () => {
