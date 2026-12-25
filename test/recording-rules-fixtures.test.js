@@ -109,9 +109,9 @@ test('#594: the times do not settle it: the channel\'s name does, never one that
 });
 
 test('#594: a listing that starts with the women\'s game and runs on through the men\'s is booked for it, and stays so', async () => {
-    for (const kind of ['game', 'sport']) for (const [women, from, hours] of [[29, 29, 3.5], [29.5, 29.5, 2.5]]) {
+    for (const kind of ['game', 'sport']) for (const [women, from, hours, name] of [[29, 29, 3.5], [29.5, 29.5, 2.5], [29, 28.9, 3.6, 'Sky WSL']]) {
         for (const t of ['scheduled_recordings', 'recording_rule_hits', 'recording_rules', 'sport_games']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
-        const r = RULES[kind](EPL), e = named(from, { league: 'EPL' });
+        const r = RULES[kind](EPL), e = named(from, { league: 'EPL', name });
         events = [{ ...e, end: e.start + hours * H }];
         clubs(30, women);
         await rules.evaluate({ now: NOW, fresh: true });
@@ -176,6 +176,14 @@ test('#502: a booking of a later showing goes in its last hour once ESPN has sai
     assert.equal(booked(r.id).length, 1, 'chosen');
     r = await start(); over(); sqlite.getDb().exec("UPDATE scheduled_recordings SET status = 'failed' WHERE title = 'Own'"); rules.checkOffGames(late - 0.5 * H);
     assert.equal(booked(r.id).length, 1, 'a delayed broadcast, with no other recording of it');
+    const run = sql => sqlite.getDb().exec(sql), OWN = "(SELECT id FROM scheduled_recordings WHERE title = 'Own')", began = ms => run(`INSERT INTO recordings (scheduled_id, title, file_path, started_at, status) VALUES (${OWN}, 'Own', '/x', ${ms}, 'completed')`);
+    for (const [part, left, why] of [[() => run(`INSERT INTO schedule_joined (schedule_id) VALUES (${OWN})`), 1, 'joined under way'],
+        [() => run("UPDATE scheduled_recordings SET error = 'Stopped early: free space in appdata ran low' WHERE title = 'Own'"), 1, 'out of room'],
+        [() => began(at + H), 1, 'its second half'], [() => began(at - H / 4), 0, 'all of it']]) {
+        r = await start(); part(); over(); rules.checkOffGames(late - 0.5 * H);
+        assert.equal(booked(r.id).length, left, why);
+        run('DELETE FROM recordings');
+    }
 });
 
 test('#502: a later showing in one event with the match is not booked and cancelled in turn', async () => {

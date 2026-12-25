@@ -63,7 +63,7 @@ const wordsOf = (...said: unknown[]): string[] => said.flatMap(t => normText(spo
 /** What a category, a subtitle or a race's title says of a repeat, a programme about the sport, or a race that is not the main one. */
 const OTHER_RE = /(?:^| )(?:r|delay(?:ed)?|as live|news|magazines?|previews?|reviews?|talk|documentar[a-z]*|tracker|companion|xfinity|trucks?|arca|nxt|indy lights|moto ?[23e]|f ?[234]|formula ?[234e]|archives?|vault|(?:pre ?)?recorded|greatest|originally|flashback|not live|catch ?up)(?= |$)/;
 /** What only a repeat's subtitle says. Not "classic", "encore" or "delayed", which a live game's may ("Winter Classic"), nor a repeat it only mentions. */
-const REPEAT_RE = /^(?:replay|repeat|re ?run|highlights)(?= |$)|(?:^| )(?:as live|archives?|vault|(?:pre ?)?recorded|originally|flashback|not live|catch ?up)(?= |$)/;
+const REPEAT_RE = /^(?:replay|repeat|re ?run|highlights)(?= |$)|(?:^| )(?:as live|archives?|vault|pre ?recorded|originally (?:aired|broadcast|shown|televised)|flashback|not live)(?= |$)|^(?:recorded|catch ?up)$/;
 const isOther = (said: unknown): boolean => sportsClassify.replayOrHighlights(normText(said)) || OTHER_RE.test(normText(said));
 const json = (text: string | null): unknown => { try { return JSON.parse(text || 'null'); } catch (e) { return null; } };
 const subOf = (l: Listing): string => { const { sub } = (json(l.data) ?? {}) as { sub?: unknown }; return typeof sub === 'string' ? sub : ''; };
@@ -168,9 +168,21 @@ function saysAnother(g: OfficialGame, sub: string): boolean {
     return Boolean(named && SESSION_NAMES.test(named) && named !== its && !(named === 'practice' && its.startsWith('practice')));
 }
 
+const STAGE = new Set(wordsOf('season round rd week wk game match day race qualifying grand final finals semi preliminary elimination quarter the from v vs live'));
+/**
+ * Is a subtitle only an old season's name, with a round, a final or the game's own names at most? Not when it says more, as a live game's
+ * may ("2023 Grand Final rematch", "World Test Championship 2024-26"), nor a year to come ("2030 World Cup Qualifying").
+ */
+function isOldSeason(g: OfficialGame, sub: string): boolean {
+    const own = new Set(wordsOf(g.league, g.title, g.session, ...g.competitors.flatMap(c => [c.name, ...(c.aliases || [])]))), year = new Date(g.start).getUTCFullYear();
+    const said = wordsOf(sub), last = Math.max(...said.flatMap((w, i) => (/^(?:19|20)\d\d$/.test(w) ? [Number(w), ...(/^\d\d$/.test(said[i + 1] ?? '') ? [Number(w.slice(0, 2) + said[i + 1])] : [])] : [])));
+    return Number.isFinite(last) && year - last > 1 && said.every(w => /^\d+$/.test(w) || STAGE.has(w) || own.has(w));
+}
+
 /**
  * #680: does the guide now say that what is in the booking's slot is a repeat? Only by what no live game's listing says, as its end would
- * be lost: a year two or more away (a season is often named by the year it began in), and never another round, which guides have wrong. One
+ * be lost: a season two or more back (one is often named by the year it began in) and nothing else (isOldSeason), and never another round,
+ * which guides have wrong. One
  * noted from its listing (`noted`) also by the guide's own mark or category. Not when the guide has nothing there.
  */
 export function isNoLonger(s: ScheduledRow, id: string, noted: boolean): boolean {
@@ -178,12 +190,11 @@ export function isNoLonger(s: ScheduledRow, id: string, noted: boolean): boolean
     if (!guide) return false;
     const its = db.prepare<[string, number], Listing>('SELECT title, start_time AS start, end_time AS end, categories, flags, data FROM epg_live WHERE channel_id = ? AND start_time = ?').all(guide, s.program_start)
         .filter(l => normTitle(l.title) === normTitle(s.title));
-    const isOld = (years: Set<number>): boolean => Boolean(g && [...years].every(y => Math.abs(y - new Date(g.start).getUTCFullYear()) > 1));
     const marked = (l: Listing): boolean => {
         const categories = json(l.categories);
         return Boolean((l.flags ?? 0) & PREVIOUSLY_SHOWN) || (Array.isArray(categories) && categories.some(isOther));
     };
-    return its.length > 0 && its.every(l => REPEAT_RE.test(normText(subOf(l))) || yearsIn(subOf(l)).some(isOld) || (noted && marked(l)));
+    return its.length > 0 && its.every(l => REPEAT_RE.test(normText(subOf(l))) || Boolean(g && isOldSeason(g, subOf(l))) || (noted && marked(l)));
 }
 
 const sidesOf = (g: OfficialGame): string => g.competitors.map(c => String(c.id ?? c.name)).sort().join('|');

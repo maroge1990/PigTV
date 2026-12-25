@@ -1117,12 +1117,12 @@ function fixtureVerdict(a: Airing, leagueData: LeagueFixtures | null | undefined
         // ("South Africa" holds the letters of Sri Lanka's "SRI").
         // Two names for one club (Lyon, Olympique Lyonnais) are one team by ESPN's id, whatever each list calls it.
         const roster = (leagueData.teamsAliases || []).map((aliases, i) => ({ aliases, id: leagueData.teamIds?.[i] ?? null }));
-        const known = p.teams.map(side => roster.filter(t => aliasExact(t.aliases, side))).filter(teams => teams.length);
+        const sides = p.teams.map(side => roster.filter(t => aliasExact(t.aliases, side))), known = sides.filter(teams => teams.length);
         const plays = (f: Fixture, teams: typeof roster) => f.teamsAliases!.some((side, i) => teams.some(t => (t.id !== null && t.id === f.teamIds?.[i])
             || t.aliases.some(alias => aliasExact(side, alias))));
         // #504: and whatever the fixture calls it, when the two names have no word in common
         const isTeam = (f: Fixture, i: number, side: Side): boolean => typeof f.teamIds?.[i] === 'string'
-            && roster.some(t => t.id === f.teamIds![i] && aliasExact(t.aliases, side));
+            && sides[p.teams!.indexOf(side)]!.some(t => t.id === f.teamIds![i]);
         const pairs = (f: Fixture, hit: (aliases: Side[], side: Side) => boolean): boolean => [p.teams!, [p.teams![1], p.teams![0]]].some(teams =>
             f.teamsAliases!.every((aliases, i) => hit(aliases, teams[i]!) || isTeam(f, i, teams[i]!)));
         const candidates = (leagueData.fixtures || []).filter(f => f.teamsAliases && pairs(f, aliasHit) && known.every(teams => plays(f, teams)));

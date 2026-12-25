@@ -376,7 +376,9 @@ test('#680: a listing that becomes a repeat in the same slot no longer has the r
         return on;
     };
     for (const [g, title, more, on] of [[f1, RACE, {}, true], [f1, RACE, { sub: '2019' }, false], [f1, RACE, { categories: ['Sport', 'Replay'] }, false], [f1, RACE, { sub: 'Live from Las Vegas' }, true],
-        ...[['2008', false], ['From the vault', false], ['Replay', false], ['Round 4', true], [`Round 5, ${year}`, true], ['Friday night: news and previews from the MCG', true], ['Winter Classic', true], [`${year - 1} NFC Wild Card Playoff`, true], ['Repeat', false]].map(([sub, is]) => [afl, 'AFL: Geelong v Hawthorn', { sub }, is]),
+        ...[['2008', false], ['From the vault', false], ['Replay', false], ['Round 4', true], [`Round 5, ${year}`, true], ['Friday night: news and previews from the MCG', true], ['Winter Classic', true], [`${year - 1} NFC Wild Card Playoff`, true], ['Repeat', false],
+            ['2028 World Cup Qualifier', true], ['World Test Championship 2024-26', true], ['2008 Grand Final rematch', true], ['Originally scheduled for April 3', true], ['The best start ever recorded', true],
+            ['Originally aired 3 April', false], ['2008 Grand Final', false], ['Geelong v Hawthorn, Round 5, 2008', false], ['2018-19 season', false], ['Pre-recorded', false], ['Recorded', false], ['Catch up', false]].map(([sub, is]) => [afl, 'AFL: Geelong v Hawthorn', { sub }, is]),
         [afl, 'AFL: Geelong v Hawthorn', { flags: 1 }, true], [f1, RACE, { flags: 1 }, false], [f1, RACE, { sub: 'Winter Classic' }, true]]) assert.equal(await views(g, title, more), on, `${title} ${JSON.stringify(more)}`);
 });
 

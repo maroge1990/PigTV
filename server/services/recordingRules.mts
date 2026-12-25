@@ -25,7 +25,7 @@
 import { getDb } from '../db/sqlite.mts';
 import { bareChannelId } from './channelIds.mts';
 import { disabledProviders } from './channelNumbers.mts';
-import { scheduled as scheduledDb, initSchema } from '../db/recordingsDb.mts';
+import { scheduled as scheduledDb, initSchema, JOINED, NO_ROOM } from '../db/recordingsDb.mts';
 import { recordingWindow } from './recordingWindow.mts';
 import { gameRuleSpent } from './gameRuleLife.mts'; // #234: a game rule is spent 36 h after its game's start
 import * as engine from './recordingEngine.mts';
@@ -106,18 +106,19 @@ const MADE = `SELECT s.id, s.source_id, s.channel_item_id, s.channel_stable_id, 
     WHERE COALESCE(s.sport_game_id, f.game_id) IS NOT NULL`;
 const pendingMade = (): MadeBooking[] => db().prepare<[], MadeBooking>(`${MADE} AND s.status IN ('scheduled', 'waiting') AND COALESCE(s.cancelling, 0) = 0`).all();
 
-const LAST_LOOK_MS = 60 * 60 * 1000;
+const LAST_LOOK_MS = 60 * 60 * 1000, FROM_START_MS = 15 * 60 * 1000;
 const startsSoon = (s: MadeBooking, now: number): boolean => s.program_start - s.pre_buffer_min * 60e3 - now <= LAST_LOOK_MS;
 /**
  * #502: whether a booking is of a match already played: ESPN has said twice that it is over (seenOver), and the listing starts so long
  * after it that a rule would take it for a repeat (ruleCandidates.joinOf). Only by what ESPN has said: a game it leaves out, or an
  * ESPN that cannot be read, takes nothing back. Never one a viewer chose or changed, nor the only showing: with no recording of the
- * match, made or under way, a delayed broadcast is all there is.
+ * match from about its start, made or under way (a join, or one that ran out of room, has a part), a delayed broadcast is all there is.
  */
 function isRepeat(s: MadeBooking): boolean {
     const game = sportsFixtures.enabled() ? officialGames.game(s.game) : null;
     return Boolean(game && game.state === 'finished' && fixtureListings.oneMatch(game) && isLate(game, s.program_start) && sportsFixtures.seenOver(game.id) && !scheduledDb.isKept(s.id)
-        && db().prepare("SELECT 1 FROM scheduled_recordings WHERE sport_game_id = ? AND id <> ? AND status IN ('completed', 'recording')").get(game.id, s.id));
+        && db().prepare(`SELECT 1 FROM scheduled_recordings s WHERE s.sport_game_id = ? AND s.id <> ? AND s.status IN ('completed', 'recording') AND NOT ${NO_ROOM} AND NOT ${JOINED}
+            AND COALESCE((SELECT MIN(r.started_at) FROM recordings r WHERE r.scheduled_id = s.id), 0) <= ?`).get(game.id, s.id, game.start + FROM_START_MS));
 }
 
 /** The guide as it is now, or null while a source is being synced or its guide could not be read: what it lists may be old. */

@@ -47,9 +47,10 @@ export interface Listings<E> { joined: Map<string, E[]>; loose: Set<E> }
  * #594: whose an airing is, when its listing names two sides and no competition and those sides have a game in another
  * competition of the sport about then (a club's men's and women's sides). Each channel's own start decides first: one at
  * the start of one of the games is that game's, unless it runs on through this one too (the women's game first, on one
- * listing): then it may be either's. Then the channel's name, if it names one of the competitions alone. Else
+ * listing, whenever it starts): then it may be either's. Then the channel's name, if it names one of the competitions alone. Else
  * it is not known ('unsure').
  */
+const APART_MS = 45 * MIN;
 export type Whose = 'own' | 'other' | 'unsure';
 type Dated = JoinCandidate & { startKnown?: boolean | undefined; state?: string | undefined; was?: number[] | undefined };
 export function whoseOf(games: Dated[]): (g: Dated, e: GuideEvent, airing: { start: number; end: number; name?: string | undefined }) => Whose {
@@ -80,7 +81,9 @@ export function whoseOf(games: Dated[]): (g: Dated, e: GuideEvent, airing: { sta
         const ours = isAt(g, start), theirs = rivals.some(o => isAt(o, start));
         if (ours !== theirs) return ours ? 'own' : showsGame(g, { start, end }) ? 'unsure' : 'other';
         const named = classify.leaguesNamed(name).filter(l => l === g.league || rivals.some(o => o.league === l));
-        return named.length !== 1 ? 'unsure' : named[0] === g.league ? 'own' : 'other';
+        if (named.length === 1 && named[0] === g.league) return 'own';
+        const through = rivals.every(o => g.start - o.start >= APART_MS) && showsGame(g, { start, end });
+        return named.length !== 1 || through ? 'unsure' : 'other';
     };
 }
 
