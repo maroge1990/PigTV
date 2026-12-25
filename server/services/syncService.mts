@@ -135,12 +135,14 @@ class SyncService {
 
         this.stopSyncTimer();
         this._currentInterval = intervalHours;
+        let mine: NodeJS.Timeout | null = null;
         const schedule = () => {
             const next = nextRunAt(Date.now(), intervalHours);
             console.log(`[Sync] Next scheduled sync at: ${new Date(next).toLocaleString()} (every ${intervalHours} h from 04:30)`);
-            this._syncTimer = setTimeout(async () => {
+            this._syncTimer = mine = setTimeout(async () => {
                 console.log('[Sync] Scheduled sync triggered');
-                try { await this.syncAll({ retry: true, ifChanged: true }); } finally { if (this._syncTimer) schedule(); }
+                // #655: only while it is still the timer: an interval changed while this sync ran has started its own
+                try { await this.syncAll({ retry: true, ifChanged: true }); } finally { if (mine && this._syncTimer === mine) schedule(); }
             }, Math.max(1000, next - Date.now()));
             if (this._syncTimer.unref) this._syncTimer.unref();
         };

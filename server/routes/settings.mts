@@ -3,6 +3,7 @@ import express from 'express';
 import { settings } from '../db.mts';
 import syncService from '../services/syncService.mts';
 import { requireAuth, requireAdmin } from '../auth.mts';
+import { checkSettings } from '../services/settingsCheck.mts';
 
 const lazyRequire = createRequire(import.meta.url);
 const router = express.Router();
@@ -41,7 +42,9 @@ router.get('/', async (req, res) => {
  */
 router.put('/', requireAdmin, async (req, res) => {
     try {
-        const updates = { ...req.body };
+        const checked = checkSettings(req.body || {});
+        if ('why' in checked) return res.status(400).json({ error: checked.why });
+        const updates: Record<string, any> = checked.updates;
         if ('notifyWebhookUrl' in updates) {
             const clean = lazyRequire('../services/notify.mts').cleanUrl(updates.notifyWebhookUrl);
             if (clean === null) return res.status(400).json({ error: 'The notification webhook must be an http or https address.' });
