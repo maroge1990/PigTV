@@ -516,14 +516,6 @@ class EpgGuide {
         return row ? row.tvgId || null : null;
     }
 
-    /**
-     * Get current program for a channel by tvg-id, else by name
-     * @returns {object|null} Program object with title, start, stop, description
-     */
-    getCurrentProgram(tvgId, channelName) {
-        return this.getCurrentProgramFor({ tvgId, name: channelName });
-    }
-
     /** The programme as the menu takes it (the strings a guide cell carries as data-*). */
     programmeData(channel, prog) {
         const canRecord = !!(channel && channel.sourceId && channel.id);

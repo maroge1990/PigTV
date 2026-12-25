@@ -245,17 +245,6 @@
     </div>
 
     <script>
-        // Check for URL Error params
-        const urlParams = new URLSearchParams(window.location.search);
-        const error = urlParams.get('error');
-        if (error) {
-            const errorMessage = document.getElementById('error-message');
-            errorMessage.textContent = error;
-            errorMessage.classList.add('show');
-            // Clean URL
-            window.history.replaceState({}, document.title, window.location.pathname);
-        }
-
         // Check if setup is required
         let isSetupMode = false;
 

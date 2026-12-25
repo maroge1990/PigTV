@@ -210,10 +210,8 @@ test('B11: Reduce Motion, Reduce Transparency, Increase Contrast and forced colo
     assert.ok(forced.some((r) => r.sel.includes(':focus-visible') && /Highlight/.test(r.body)));
     assert.ok(forced.some((r) => r.sel.includes('.settings-row.active') && /Highlight/.test(r.body)));
     assert.ok(!ALL.some((r) => r.sel.split(',').map((s) => s.trim()).includes('*') && /user-select:\s*none/.test(r.body)), 'no user-select: none on *');
-    const ui = read('js/ui.js');
-    assert.match(ui, /scrollBehavior\(\) \{[\s\S]*prefers-reduced-motion: reduce/);
     for (const f of ['js/components/ChannelList.js', 'js/pages/RecordingsPage.js', 'js/pages/SportsPage.js', 'js/components/EpgGuide.js']) {
-        assert.doesNotMatch(read(f), /behavior:\s*'smooth'/, `${f} asks UI.scrollBehavior()`);
+        assert.doesNotMatch(read(f), /behavior:\s*'smooth'/, `${f} scrolls at once`);
     }
 });
 

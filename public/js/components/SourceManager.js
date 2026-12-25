@@ -760,24 +760,12 @@ class SourceManager {
                 return;
             }
 
-            console.log(`[SourceManager] Saving changes: ${itemsToShow.length} to show, ${itemsToHide.length} to hide`);
-
-            if (itemsToHide.length > 0) {
-                console.log('[SourceManager] Items to hide:', itemsToHide.map(i => `${i.itemType}:${i.itemId}`));
-                // Check if any groups are being hidden
-                const hiddenGroups = itemsToHide.filter(i => i.itemType === 'group' || i.itemType.includes('category'));
-                if (hiddenGroups.length > 0) {
-                    console.warn('[SourceManager] WARNING: Hiding groups:', hiddenGroups);
-                }
-            }
-
             // Batch large operations to avoid timeouts (5000 items per batch)
             const BATCH_SIZE = 5000;
 
-            const processBatches = async (items, apiFn, label) => {
+            const processBatches = async (items, apiFn) => {
                 for (let i = 0; i < items.length; i += BATCH_SIZE) {
                     const batch = items.slice(i, i + BATCH_SIZE);
-                    console.log(`[SourceManager] ${label}: batch ${Math.floor(i / BATCH_SIZE) + 1}/${Math.ceil(items.length / BATCH_SIZE)} (${batch.length} items)`);
                     await apiFn(batch);
                     sent++;
 
@@ -791,13 +779,11 @@ class SourceManager {
 
             // Process show and hide operations sequentially to avoid overwhelming the server
             if (itemsToShow.length > 0) {
-                await processBatches(itemsToShow, API.channels.bulkShow, 'Showing');
+                await processBatches(itemsToShow, API.channels.bulkShow);
             }
             if (itemsToHide.length > 0) {
-                await processBatches(itemsToHide, API.channels.bulkHide, 'Hiding');
+                await processBatches(itemsToHide, API.channels.bulkHide);
             }
-
-            console.log('[SourceManager] Bulk operations completed');
 
             // Update originalHiddenSet to reflect saved state
             this.originalHiddenSet = target;

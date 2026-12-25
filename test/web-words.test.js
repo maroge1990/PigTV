@@ -57,18 +57,15 @@ test('no raw err.message is appended to a notice or a status line anywhere in th
 
 // ---- one date and time format ----------------------------------------------------------------------------------------
 
-test('UI.date, UI.dateParts and the year option: the same words as UI.dateTime, in any time zone', () => {
+test('UI.date and the year option: the same words as UI.dateTime, in any time zone', () => {
     const UI = sandbox().UI || vm.runInContext('UI', sandbox());
     const at = Date.UTC(2026, 10, 6, 16, 50); // Sat 7 Nov 2026, 3:50 am in Melbourne
     const o = { locale: 'en-AU', timeZone: 'Australia/Melbourne', now: Date.UTC(2026, 5, 1) };
     assert.equal(UI.date(at, o), 'Sat 7 Nov');
     assert.equal(UI.date(at, { ...o, now: Date.UTC(2027, 5, 1) }), 'Sat 7 Nov 2026', 'the year when it is not this year');
     assert.equal(UI.date(at, { ...o, year: true }), 'Sat 7 Nov 2026', 'an expiry date always carries its year');
-    assert.deepEqual(plain(UI.dateParts(at, o)), { day: 'Sat 7 Nov', clock: UI.clock(at, o) });
-    assert.equal(`${UI.dateParts(at, o).day}, ${UI.dateParts(at, o).clock}`, UI.dateTime(at, o));
     assert.equal(UI.date(null), '');
     assert.equal(UI.date('not a date'), '');
-    assert.equal(UI.dateParts(undefined), null);
     assert.doesNotMatch(UI.dateTime(at, o), /:\d\d:\d\d/, 'never seconds');
 });
 
