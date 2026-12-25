@@ -1,0 +1,61 @@
+From ce726d0e3e2167ded4c9c130ee43f2e8c79553f6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 09:01:46 +0000
+Subject: [PATCH 2/7] shared: a category hidden in Settings leaves the iPhone's
+ Guide too
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/PigState/AppModel.swift | 24 ++++--------------------
+ 1 file changed, 4 insertions(+), 20 deletions(-)
+
+diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
+index bb1d7414..c6f618e2 100644
+--- a/PigKit/Sources/PigState/AppModel.swift
++++ b/PigKit/Sources/PigState/AppModel.swift
+@@ -550,8 +550,7 @@ final package class AppModel: ChangeSuppressing {
+         do {
+             // C-AB: every category with `hidden`, so the Guide's All can leave the hidden ones' channels out itself (the
+             // feed stays whole: Favourites are filtered from it).
+-            // The Apple TV (1.2.0) and the iPad (1.9.0) leave hidden categories out of All; the iPhone keeps the plain list.
+-            let all = Self.honoursHiddenCategories && client.info?.features.guideCategories == true
++            let all = client.info?.features.guideCategories == true
+             let answer: [PigBase.Category] = try await client.request("library/categories",
+                                                               query: all ? [URLQueryItem(name: "all", value: "1")] : [])
+             guard !Task.isCancelled, self.client === client else { return }
+@@ -565,26 +564,11 @@ final package class AppModel: ChangeSuppressing {
+         }
+     }
+ 
+-    /// Hidden categories leave the Guide (C1): the Apple TV since 1.2.0, the iPad since 1.9.0; the iPhone keeps them all.
+-    nonisolated package static var honoursHiddenCategories: Bool {
+-        #if os(tvOS)
+-        true
+-        #else
+-        PadIdiom.isPad
+-        #endif
+-    }
+-
+     /// C-AB: the account's categories (shown and hidden) as the Guide uses them. `confirmed` false: a change made here,
+-    /// not yet saved. 1.2.0 is the Apple TV's, 1.9.0 (G3) the iPad's: the iPhone keeps every category and leaves nothing
+-    /// out of All.
++    /// not yet saved. Hidden categories leave the Guide (C1) on every device.
+     package func setCategories(_ all: [PigBase.Category], confirmed: Bool = true) {
+-        if Self.honoursHiddenCategories {
+-            categories = all.filter { !$0.hidden }
+-            hiddenCategories = all.filter(\.hidden)
+-        } else {
+-            categories = all
+-            hiddenCategories = []
+-        }
++        categories = all.filter { !$0.hidden }
++        hiddenCategories = all.filter(\.hidden)
+         categoriesLoaded = true
+         categoriesSettled = confirmed
+         if confirmed, browse?.guideCategoriesEnabled == true { browse?.guideCategories.seed(all) }
+-- 
+2.43.0
+

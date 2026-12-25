@@ -1,0 +1,152 @@
+From 6ef78d9c9ad6a2cfc7823e189331609e59c4df67 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 09:01:47 +0000
+Subject: [PATCH 4/6] Player: what Codex found on the iPhone's players (round
+ 1)
+
+The narrow card holds one place on its progress line, Back to stays in reach beside an open list, and a drag cut short
+leaves no preview behind.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/PlayerUI/PlayerExtras.swift |  6 +++-
+ PigKit/Sources/PlayerUI/PlayerPhone.swift  | 34 ++++++++++++++++------
+ PigTVTests/PlayerPhoneTests.swift          | 27 +++++++++++++++++
+ 3 files changed, 57 insertions(+), 10 deletions(-)
+
+diff --git a/PigKit/Sources/PlayerUI/PlayerExtras.swift b/PigKit/Sources/PlayerUI/PlayerExtras.swift
+index 94daffe5..451f10f2 100644
+--- a/PigKit/Sources/PlayerUI/PlayerExtras.swift
++++ b/PigKit/Sources/PlayerUI/PlayerExtras.swift
+@@ -103,7 +103,11 @@ struct TouchScrubBar: View {
+         }
+         .frame(height: 44)
+         .onChange(of: dragging) { _, down in hold?.set(down); if !down { released?() } }
+-        .onDisappear { if dragging { hold?.set(false) } }
++        // A bar taken away mid-drag never says it let go: what the drag showed goes with it.
++        .onDisappear {
++            if dragging { hold?.set(false) }
++            released?()
++        }
+         .accessibilityElement()
+         .accessibilityAdjustableAction { direction in
+             skip(direction == .increment ? 15 : -15)
+diff --git a/PigKit/Sources/PlayerUI/PlayerPhone.swift b/PigKit/Sources/PlayerUI/PlayerPhone.swift
+index 08ca9a6c..ac9d7add 100644
+--- a/PigKit/Sources/PlayerUI/PlayerPhone.swift
++++ b/PigKit/Sources/PlayerUI/PlayerPhone.swift
+@@ -97,6 +97,23 @@ nonisolated enum PlayerPhoneLayout {
+         return CGRect(x: right - width, y: card.minY - listGap - height, width: width, height: height)
+     }
+ 
++    /// "Jumped to live · Back to …" above the card's right end; with a list open, beside it, or over it on a narrow card.
++    static func notice(card: CGRect, list: CGRect?) -> CGRect {
++        let row = CGRect(x: card.minX, y: card.minY - PigSpacing.s - PigTouch.minTarget, width: card.width, height: PigTouch.minTarget)
++        guard let list else { return row }
++        guard tiers(cardWidth: card.width) == 1 else {
++            return CGRect(x: row.minX, y: list.minY - PigSpacing.s - row.height, width: row.width, height: row.height)
++        }
++        return CGRect(x: row.minX, y: row.minY, width: list.minX - PigSpacing.s - row.minX, height: row.height)
++    }
++
++    /// The buttons with a place on a recording's progress line. A narrow card has one place, Skip break's or Go to live's,
++    /// held while either could come, so the bar never changes length under a finger.
++    static func slots(_ kinds: [PlayerButton], inBreak: Bool, cardWidth: CGFloat) -> [PlayerButton] {
++        guard tiers(cardWidth: cardWidth) == 2, !kinds.isEmpty else { return kinds }
++        return [inBreak || !kinds.contains(.goLive) ? .skipBreak : .goLive]
++    }
++
+     // MARK: Progress line
+ 
+     static let lineGap: CGFloat = 12
+@@ -568,6 +585,8 @@ extension PadRecordingChrome {
+         let card = layout.card(in: screen.size, safe: screen.safe)
+         let buttons = self.buttons
+         let bar = layout.recordingBar(cardWidth: card.width, slots: phoneSlots(cardWidth: card.width).count)
++        let tracks = state.tracks
++            ? layout.list(card: card, height: PlayerPhoneTracks.height(audio: model.audioTracks, subtitles: model.subtitleTracks)) : nil
+         ZStack(alignment: .topLeading) {
+             HStack(spacing: PigSpacing.xs) {
+                 PadGlassPill(title: "Close", icon: "xmark") { close() }
+@@ -594,10 +613,11 @@ extension PadRecordingChrome {
+                 phoneProgress(timeline: timeline, bar: bar, cardWidth: card.width)
+             }
+             .offset(x: card.minX, y: card.minY)
+-            if let undo = model.goLiveUndo, !state.panelOpen {
++            if let undo = model.goLiveUndo {
++                let place = layout.notice(card: card, list: tracks)
+                 undoNotice(undo)
+-                    .frame(width: card.width, alignment: .trailing)
+-                    .offset(x: card.minX, y: card.minY - PigSpacing.s - PigTouch.minTarget)
++                    .frame(width: place.width, height: place.height, alignment: tracks == nil ? .trailing : .leading)
++                    .offset(x: place.minX, y: place.minY)
+                     .transition(.opacity)
+             }
+             if let drag = dragFraction, let timeline, let store = model.thumbnails {
+@@ -607,8 +627,7 @@ extension PadRecordingChrome {
+                     .offset(x: min(max(x, card.minX), card.maxX - 192), y: card.minY - PigSpacing.s - 108)
+                     .allowsHitTesting(false)
+             }
+-            if state.tracks {
+-                let frame = layout.list(card: card, height: PlayerPhoneTracks.height(audio: model.audioTracks, subtitles: model.subtitleTracks))
++            if let frame = tracks {
+                 PlayerPhoneTracks(audio: model.audioTracks, subtitles: model.subtitleTracks) { touch(); model.selectTrack($0) }
+                     .frame(width: frame.width, height: frame.height)
+                     .offset(x: frame.minX, y: frame.minY)
+@@ -619,11 +638,8 @@ extension PadRecordingChrome {
+         .environment(\.playerControlLook, .phone(cell: layout.cell(cardWidth: card.width, count: buttons.count)))
+     }
+ 
+-    /// The places held on the progress line; a narrow card has room for one, Skip break first.
+     private func phoneSlots(cardWidth: CGFloat) -> [PlayerButton] {
+-        guard PlayerPhoneLayout.tiers(cardWidth: cardWidth) == 2 else { return slotKinds }
+-        let first: PlayerButton? = model.inBreak != nil ? .skipBreak : (model.canGoLive ? .goLive : nil)
+-        return first.map { [$0] } ?? []
++        PlayerPhoneLayout.slots(slotKinds, inBreak: model.inBreak != nil, cardWidth: cardWidth)
+     }
+ 
+     @ViewBuilder
+diff --git a/PigTVTests/PlayerPhoneTests.swift b/PigTVTests/PlayerPhoneTests.swift
+index af46b7b1..b3391a4c 100644
+--- a/PigTVTests/PlayerPhoneTests.swift
++++ b/PigTVTests/PlayerPhoneTests.swift
+@@ -73,6 +73,33 @@ final class PlayerPhoneLayoutTests: XCTestCase {
+         XCTAssertEqual(layout.tiers(cardWidth: 635), 1, "the smallest iPhone, sideways, has one")
+     }
+ 
++    /// Fails before the review's fix: a break beginning or ending mid-drag changed the narrow card's bar.
++    func testTheNarrowCardHoldsOnePlaceWhateverTheBreaksDo() {
++        let kinds: [PlayerButton] = [.skipBreak, .goLive]
++        XCTAssertEqual(layout.slots(kinds, inBreak: true, cardWidth: 360), [.skipBreak])
++        XCTAssertEqual(layout.slots(kinds, inBreak: false, cardWidth: 360), [.goLive])
++        XCTAssertEqual(layout.slots([.skipBreak], inBreak: false, cardWidth: 360), [.skipBreak], "held empty between breaks")
++        XCTAssertEqual(layout.slots([], inBreak: false, cardWidth: 360), [])
++        XCTAssertEqual(layout.slots(kinds, inBreak: false, cardWidth: 726), kinds, "a wide card has both")
++    }
++
++    /// Fails before the review's fix: Back to hid while Audio & subtitles was open, and its eight seconds ran out unseen.
++    func testBackToIsClearOfTheOpenList() {
++        let screens = [(CGSize(width: 844, height: 390), EdgeInsets(top: 0, leading: 47, bottom: 21, trailing: 47)),
++                       (CGSize(width: 667, height: 375), EdgeInsets()),
++                       (CGSize(width: 390, height: 844), EdgeInsets(top: 47, leading: 0, bottom: 34, trailing: 0))]
++        for (size, safe) in screens {
++            let card = layout.card(in: size, safe: safe)
++            let list = layout.list(card: card, height: layout.tracksHeight(rows: 4, sections: 2))
++            let notice = layout.notice(card: card, list: list)
++            XCTAssertFalse(notice.intersects(list), "\(size)")
++            XCTAssertFalse(notice.intersects(card), "\(size)")
++            XCTAssertGreaterThan(notice.width, 280, "\(size): room for its words")
++            XCTAssertGreaterThan(notice.minY, layout.pillTop(safe: safe) + 44, "\(size): under Close")
++            XCTAssertEqual(layout.notice(card: card, list: nil).maxX, card.maxX, "\(size): the card's right end without one")
++        }
++    }
++
+     /// The parts the two players share are the iPad's sizes unless the iPhone's player asks for its own.
+     func testTheIPadsPartsKeepTheirSizes() {
+         let pad = PlayerControlLook.pad
+-- 
+2.43.0
+

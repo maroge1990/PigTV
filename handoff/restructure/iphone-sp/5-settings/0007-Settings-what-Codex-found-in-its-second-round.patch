@@ -1,0 +1,87 @@
+From e6b69ea78c0348620e2957a7e054b703b3613f74 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 12:14:20 +0000
+Subject: [PATCH 7/7] Settings: what Codex found in its second round
+
+Undo of a tile's follow is offered only on the server's own answer to it.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/SportCore/SportFollowSettingsModel.swift | 8 ++++++--
+ PigTVTests/SettingsSportHomeTests.swift                 | 7 +++++++
+ 2 files changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/PigKit/Sources/SportCore/SportFollowSettingsModel.swift b/PigKit/Sources/SportCore/SportFollowSettingsModel.swift
+index b6e22374..4c9b4c41 100644
+--- a/PigKit/Sources/SportCore/SportFollowSettingsModel.swift
++++ b/PigKit/Sources/SportCore/SportFollowSettingsModel.swift
+@@ -282,9 +282,11 @@ final package class SportFollowSettingsModel: ObservableObject {
+     /// `kept` (optional) runs on the list the server answered (or, its answer lost, the list read again), just before it
+     /// is shown (before any further await), so
+     /// what the change leaves behind (a stop's Undo snapshot) is in place by the time a press can see it.
++    /// `answered` (optional): as `kept`, but only on the answer to this change, never on a list read again after it was lost.
+     package func save(_ next: @escaping @MainActor (SportFollows) -> SportFollows?, order: [String]? = nil,
+               check: (@MainActor (SportFollows) async -> Bool)? = nil,
+               kept: (@MainActor (SportFollows) -> Void)? = nil,
++              answered: (@MainActor (SportFollows) -> Void)? = nil,
+               done: @escaping @MainActor () -> String = { "" }) async -> Bool {
+         pending += 1
+         let previous = queue
+@@ -313,6 +315,7 @@ final package class SportFollowSettingsModel: ObservableObject {
+             if !self.isFixture, order == nil, SportFollowsPatch.between(current, body) == nil { return true }
+             if self.isFixture {
+                 kept?(body)
++                answered?(body)
+                 self.follows = body
+                 self.showDone(done())
+                 return true
+@@ -331,6 +334,7 @@ final package class SportFollowSettingsModel: ObservableObject {
+                 }
+                 self.answers += 1
+                 kept?(answer)
++                answered?(answer)
+                 self.follows = answer
+                 self.keepCopy()
+                 self.showDone(done())
+@@ -881,7 +885,7 @@ final package class SportFollowSettingsModel: ObservableObject {
+     package func followSportNow(_ sport: String) async -> Bool { await followSportAdding(sport).followed }
+ 
+     /// `followSportNow`, and what this press added for its own Undo: nil when the save found the sport followed already (on
+-    /// another device), or brought back a stopped one.
++    /// another device), brought back a stopped one, or had no answer (what a later read finds may be another device's).
+     package func followSportAdding(_ sport: String) async -> (followed: Bool, added: SportFollows.Entry?) {
+         guard canEdit else { message = Self.cannotChange; return (false, nil) }
+         let stopped = stoppedSports[sport]
+@@ -890,7 +894,7 @@ final package class SportFollowSettingsModel: ObservableObject {
+         await save({ [catalog] state in
+             adds.value = stopped == nil && state.entry(sport) == nil
+             return SettingsSportHome.followingSport(state, sport, stopped: stopped, catalog: catalog)
+-        }, kept: { answer in
++        }, answered: { answer in
+             if adds.value == true { added.value = answer.entry(sport) }
+         })
+         let followed = entry(sport) != nil
+diff --git a/PigTVTests/SettingsSportHomeTests.swift b/PigTVTests/SettingsSportHomeTests.swift
+index da235b00..49bd411c 100644
+--- a/PigTVTests/SettingsSportHomeTests.swift
++++ b/PigTVTests/SettingsSportHomeTests.swift
+@@ -1656,6 +1656,13 @@ final class SettingsSportStopTests: XCTestCase {
+         let undone = await model.stopFollowingNow("Football", only: added)
+         XCTAssertNotNil(undone)
+         XCTAssertNil(model.entry("Football"))
++        model.forgetStopped(try XCTUnwrap(undone))
++
++        // Fails before the review's second round: with its answer lost, whatever the next read found was taken as added here.
++        server.putAnswerLost.value = true
++        let unsure = await model.followSportAdding("Football")
++        XCTAssertTrue(unsure.followed, "the read again found it")
++        XCTAssertNil(unsure.added, "perhaps another device's: no Undo")
+     }
+ 
+     /// Codex fix check (#408): an older server (no `sportTeamIds`) books every competition for a team rule whose maker
+-- 
+2.43.0
+

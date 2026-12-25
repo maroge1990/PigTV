@@ -1,0 +1,1689 @@
+From a1cf157dd6407bc9b454a87e7f49179c95783483 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 05:19:15 +0000
+Subject: [PATCH 2/6] Player: the iPhone's slim card, for live TV, sport and
+ recordings
+
+The iPad's two players drawn as a slim card along the foot of a sideways iPhone (SPEC-iphone section 5, board 6 B): the same
+buttons and rules, back and forward 10 seconds, lists above the card, dark plates. The iPad's own drawing is unchanged.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/PigKit/ContentView.swift       | 100 +--
+ PigKit/Sources/PlayerUI/PadPlayerChrome.swift | 127 ++--
+ PigKit/Sources/PlayerUI/PadPlayerModel.swift  |   4 +-
+ PigKit/Sources/PlayerUI/PlayerPhone.swift     | 673 ++++++++++++++++++
+ .../PlayerUI/RecordingTouchChrome.swift       | 167 +----
+ PigTVTests/BrandRulesTests.swift              |   2 +-
+ PigTVTests/PlayerPhoneTests.swift             | 247 +++++++
+ 7 files changed, 1033 insertions(+), 287 deletions(-)
+ create mode 100644 PigKit/Sources/PlayerUI/PlayerPhone.swift
+ create mode 100644 PigTVTests/PlayerPhoneTests.swift
+
+diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
+index cbc8fd54..ed3c422d 100644
+--- a/PigKit/Sources/PigKit/ContentView.swift
++++ b/PigKit/Sources/PigKit/ContentView.swift
+@@ -392,29 +392,20 @@ struct PlayerScreen: View {
+     @ObservedObject var playback: PlaybackModel
+     let app: AppModel
+     @Environment(\.dismiss) private var dismiss
+-    @State private var showingGuide = false
+-    /// A play from Sport: which of its two lists the panel shows (Live games or the game's Other channels).
+-    @State private var listSection: PlayerListSection = .liveGames
+     /// tvOS: the button that holds focus in the tuning, reconnecting, error and conflict states. Without a claim the
+     /// focus engine could stay in the page under the player until the picture took focus (Mark, build 61).
+     @FocusState private var stateFocus: Bool
+     #if os(iOS)
+-    // C-A: iOS "Go to number" (tvOS has no digit entry).
+-    @State private var enteringNumber = false
+-    @State private var typedNumber = ""
+-    @State private var numberNotFound: String?
+-    // Build 31: PigTV's controls are the only ones (AVKit's are off); a tap
+-    // on the picture shows/hides them, see PlayerChromeTimer.
+-    @State private var chromeVisible = true
+     @State private var lastInput = Date()
+     /// Codex review of 406: a finger on a control or the scrub bar keeps the controls up.
+     @State private var hold = PlayerControlHold()
+     @StateObject private var pip = PiPHandle()
+     @Environment(\.horizontalSizeClass) private var sizeClass
+     @Environment(\.verticalSizeClass) private var verticalSizeClass
+-    /// 1.10.0 (SPEC-1.10.0 P1, P6): the iPad's card, pills, transport and open list.
++    /// 1.10.0 (SPEC-1.10.0 P1, P6): the card, pills, transport and open list. Build 31: PigTV's controls are the only
++    /// ones (AVKit's are off); a tap on the picture shows or hides them, `PlayerChromeTimer` hides them.
+     @State private var padChrome = PadPlayerChromeState()
+-    /// The iPad player (1.10.0) rather than the touch chrome the iPhone keeps.
++    /// The iPad's card (1.10.0) rather than the iPhone's slim one.
+     private var padPlayer: Bool { PadPlayerGate.applies(horizontal: sizeClass, vertical: verticalSizeClass) }
+     #endif
+ 
+@@ -549,39 +540,11 @@ struct PlayerScreen: View {
+         .onAppear {
+             // Fixture (PIGTV_UI_TEST_SCREEN=player-channels, #334 player-games): open the panel.
+             if ["player-channels", "player-games"].contains(ProcessInfo.processInfo.environment["PIGTV_UI_TEST_SCREEN"] ?? "") {
+-                // PIGTV_UI_TEST_LIST=other-channels (with PIGTV_UI_TEST_GAME_CHANNELS=1): the game's Other channels list.
+-                if ProcessInfo.processInfo.environment["PIGTV_UI_TEST_LIST"] == "other-channels" { listSection = .otherChannels }
+-                if padPlayer {
+-                    // 1.10.0: the iPad opens the list above its button (Quality for the game's other channels).
+-                    let screen = ProcessInfo.processInfo.environment["PIGTV_UI_TEST_SCREEN"]
+-                    padChrome.tapListButton(screen == "player-channels" ? .channels
+-                                            : listSection == .otherChannels ? .quality : .liveGames)
+-                } else {
+-                    showingGuide = true
+-                }
+-            }
+-        }
+-        #endif
+-        #if os(iOS)
+-        .alert("Go to channel", isPresented: $enteringNumber) {
+-            TextField("Channel number", text: $typedNumber)
+-                .keyboardType(.numberPad)
+-            Button("Go") {
+-                let text = typedNumber
+-                typedNumber = ""
+-                if !app.goToChannel(numberText: text) {
+-                    numberNotFound = text.trimmingCharacters(in: .whitespacesAndNewlines)
+-                }
++                // PIGTV_UI_TEST_LIST=other-channels (with PIGTV_UI_TEST_GAME_CHANNELS=1): the game's other channels (Quality).
++                let environment = ProcessInfo.processInfo.environment
++                padChrome.tapListButton(environment["PIGTV_UI_TEST_SCREEN"] == "player-channels" ? .channels
++                                        : environment["PIGTV_UI_TEST_LIST"] == "other-channels" ? .quality : .liveGames)
+             }
+-            Button("Cancel", role: .cancel) { typedNumber = "" }
+-        } message: {
+-            Text("Enter a channel number.")
+-        }
+-        .alert("No channel \(numberNotFound ?? "")", isPresented: Binding(
+-            get: { numberNotFound != nil }, set: { if !$0 { numberNotFound = nil } })) {
+-            Button("OK", role: .cancel) { numberNotFound = nil }
+-        } message: {
+-            Text("No channel in the guide has that number.")
+         }
+         #endif
+         .onAppear { app.playerAppeared(playback); playback.start() }
+@@ -603,8 +566,7 @@ struct PlayerScreen: View {
+     }
+ 
+     #if os(iOS)
+-    /// The picture (AVKit, with its own controls off) and PigTV's controls
+-    /// over it (build 31); the channel side panel on iPad.
++    /// The picture (AVKit, with its own controls off) and PigTV's controls over it (build 31).
+     private var touchPlayer: some View {
+         ZStack {
+             NativePlayer(player: playback.player, pip: pip, onClosed: { Task { await app.endPlayback(playback) } })
+@@ -615,59 +577,29 @@ struct PlayerScreen: View {
+                 .contentShape(Rectangle())
+                 .ignoresSafeArea()
+                 .onTapGesture {
+-                    // 1.10.0 (P1): on iPad the card, the pills and the transport show and hide together.
+-                    if padPlayer { padChrome.tapPicture() }
+-                    else { chromeVisible = PlayerChromeTimer.afterTap(visible: chromeVisible) }
++                    // 1.10.0 (P1): the card, the pills and the transport show and hide together.
++                    padChrome.tapPicture()
+                     lastInput = Date()
+                 }
+                 .accessibilityLabel("Video")
+                 .accessibilityHint("Shows or hides the player controls")
+-            if padPlayer {
+-                // #349: no controls under the tuning card until the picture shows.
+-                if padChrome.visible, playback.hasPlayed, let browse = app.browse {
+-                    PadLivePlayerChrome(playback: playback, app: app, browse: browse, pip: pip, state: $padChrome,
+-                                        close: { dismiss() }, touch: { lastInput = Date() })
+-                        .transition(.opacity)
+-                }
+-            }
+             // #349: no controls under the tuning card (its Close is the only one) until the picture shows.
+-            else if chromeVisible, playback.hasPlayed, let browse = app.browse {
+-                TouchPlayerChrome(playback: playback, app: app, browse: browse, pip: pip,
+-                                  close: { dismiss() },
+-                                  openChannels: { section in listSection = section; showingGuide = true; lastInput = Date() },
+-                                  enterNumber: { enteringNumber = true; lastInput = Date() },
+-                                  touch: { lastInput = Date() })
++            if padChrome.visible, playback.hasPlayed, let browse = app.browse {
++                PadLivePlayerChrome(playback: playback, app: app, browse: browse, pip: pip, slim: !padPlayer, state: $padChrome,
++                                    close: { dismiss() }, touch: { lastInput = Date() })
+                     .transition(.opacity)
+             }
+-            // The channel list (#334: the live games for a play from Sport): the iPad's side panel, and on iPhone
+-            // (compact width) the same see-through panel from the bottom edge (it was the opaque system sheet).
+-            if showingGuide, !padPlayer {
+-                if sizeClass == .regular {
+-                    PlayerSidePanel(app: app, section: listSection) { showingGuide = false; lastInput = Date() }
+-                        .pigSlide(from: .leading)
+-                } else {
+-                    PlayerSidePanel(app: app, section: listSection, bottom: true) { showingGuide = false; lastInput = Date() }
+-                        .pigSlide(from: .bottom)
+-                }
+-            }
+         }
+         .environment(\.playerControlHold, hold)
+-        .pigAnimation(value: chromeVisible)
+-        .pigAnimation(value: showingGuide, moves: true)
+         .pigAnimation(value: padChrome.visible) // 1.10.0: card, pills and transport fade together (standard, 0.2 s)
+         .task(id: lastInput) {
+             while !Task.isCancelled {
+                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                 let paused = playback.player.timeControlStatus == .paused
+                 guard !UIAccessibility.isVoiceOverRunning else { continue }
+-                if padPlayer {
+-                    if PlayerChromeTimer.shouldHide(visible: padChrome.visible, lastInput: hold.lastInput(lastInput), now: Date(),
+-                                                    paused: paused, panelOpen: padChrome.panelOpen, held: hold.held) {
+-                        padChrome.hide()
+-                    }
+-                } else if PlayerChromeTimer.shouldHide(visible: chromeVisible, lastInput: hold.lastInput(lastInput), now: Date(),
+-                                                       paused: paused, panelOpen: showingGuide || enteringNumber, held: hold.held) {
+-                    chromeVisible = false
++                if PlayerChromeTimer.shouldHide(visible: padChrome.visible, lastInput: hold.lastInput(lastInput), now: Date(),
++                                                paused: paused, panelOpen: padChrome.panelOpen, held: hold.held) {
++                    padChrome.hide()
+                 }
+             }
+         }
+diff --git a/PigKit/Sources/PlayerUI/PadPlayerChrome.swift b/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
+index b10c3a64..d416aa27 100644
+--- a/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
++++ b/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
+@@ -12,11 +12,11 @@ import AVFoundation
+ // P2-P3: a play from Sport has Live games and Quality as two buttons, no Favourite and no Next. P4: back 10 s, Pause/Play,
+ // forward 10 s as glass circles in the middle; Close and Picture in Picture top-left. P5: the TV's card at the iPad's
+ // grid. P6: the lists open above their button. Removed on iPad (they stay on iPhone): the top bar's game-channels and
+-// live-games pills, the side panel, Go to number, the previous/next chevrons, Start over and ±15 s. iPhone keeps
+-// `TouchPlayerChrome` and `RecordingTouchPlayer`'s own controls; the rules are PadPlayerModel.swift.
++// live-games pills, the side panel, Go to number, the previous/next chevrons, Start over and ±15 s. The iPhone
++// draws the same players as a slim card (`slim`, PlayerPhone.swift); the rules are PadPlayerModel.swift.
+ 
+-/// The iPad player when the window is regular both ways (an iPad full screen or in a wide split); a narrow split keeps
+-/// the touch chrome.
++/// The iPad player when the window is regular both ways (an iPad full screen or in a wide split); a narrow split has
++/// the iPhone's slim card.
+ package enum PadPlayerGate {
+     @MainActor package static func applies(horizontal: UserInterfaceSizeClass?, vertical: UserInterfaceSizeClass?) -> Bool {
+         UIDevice.current.userInterfaceIdiom == .pad && horizontal == .regular && vertical == .regular
+@@ -24,9 +24,10 @@ package enum PadPlayerGate {
+ }
+ 
+ /// The screen the chrome lays out on: the full screen and the safe area's top (the pills sit 16 under it).
+-private struct PadScreen {
++struct PadScreen {
+     let size: CGSize
+-    let safeTop: CGFloat
++    let safe: EdgeInsets
++    var safeTop: CGFloat { safe.top }
+     var orientation: PadPlayerLayout.Orientation { PadPlayerLayout.orientation(size) }
+     var card: CGRect { PadPlayerLayout.card(in: size) }
+ }
+@@ -39,16 +40,18 @@ package struct PadLivePlayerChrome: View {
+     /// Not observed (audit R05), as `TouchPlayerChrome`'s.
+     package let browse: BrowseModel
+     package let pip: PiPHandle?
++    /// The iPhone's slim card (PlayerPhone.swift) in place of the iPad's card.
++    package let slim: Bool
+     @Binding package var state: PadPlayerChromeState
+     package let close: () -> Void
+     /// Any interaction (keeps the chrome up).
+     package let touch: () -> Void
+-    @State private var dragFraction: Double?
++    @State var dragFraction: Double?
+     @State private var busy = false
+-    @State private var notice: String?
++    @State var notice: String?
+     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+     /// #268: Labs › Sync marker (the warning pill top-right).
+-    @AppStorage(Labs.syncMarker) private var syncMarker = false
++    @AppStorage(Labs.syncMarker) var syncMarker = false
+ 
+     /// A play from Sport (P2): Live games and Quality.
+     private var sportMode: Bool { app.playerShowsGames }
+@@ -57,14 +60,14 @@ package struct PadLivePlayerChrome: View {
+         // Codex 1.10.0: the safe area's top is read outside the reader that ignores it (that one reports none).
+         GeometryReader { safe in
+             GeometryReader { geometry in
+-                let screen = PadScreen(size: geometry.size, safeTop: safe.safeAreaInsets.top)
++                let screen = PadScreen(size: geometry.size, safe: safe.safeAreaInsets)
+                 TimelineView(.periodic(from: .now, by: 0.5)) { context in
+                     if sportMode {
+                         PlayerGamesReader(front: browse.sportFront, preferences: browse.f1Page) { games in
+-                            layers(screen: screen, now: context.date, games: games)
++                            content(screen: screen, now: context.date, games: games)
+                         }
+                     } else {
+-                        layers(screen: screen, now: context.date, games: [])
++                        content(screen: screen, now: context.date, games: [])
+                     }
+                 }
+             }
+@@ -99,6 +102,11 @@ package struct PadLivePlayerChrome: View {
+         .accessibilityIdentifier("player.pad")
+     }
+ 
++    @ViewBuilder
++    private func content(screen: PadScreen, now: Date, games: [PlayerGame]) -> some View {
++        if slim { phoneLayers(screen: screen, now: now, games: games) } else { layers(screen: screen, now: now, games: games) }
++    }
++
+     @ViewBuilder
+     private func layers(screen: PadScreen, now: Date, games: [PlayerGame]) -> some View {
+         let card = screen.card
+@@ -179,16 +187,16 @@ package struct PadLivePlayerChrome: View {
+ 
+     /// Codex 1.10.0 (C-E): the time on screen: once behind live, the playhead's, so a rewind across a programme boundary
+     /// shows the programme being watched, its start and what follows it.
+-    private func viewing(_ now: Date) -> Date { playback.viewing(now) }
++    func viewing(_ now: Date) -> Date { playback.viewing(now) }
+ 
+     private var hasLastChannel: Bool { app.previousChannel.map { $0.id != playback.channel.id } ?? false }
+ 
+-    private func cardButtons() -> [PadPlayerButton] {
++    func cardButtons() -> [PadPlayerButton] {
+         sportMode ? PadPlayerButton.liveSport(tracks: playback.hasTrackChoice, lastChannel: hasLastChannel)
+             : PadPlayerButton.liveGeneral(tracks: playback.hasTrackChoice, lastChannel: hasLastChannel)
+     }
+ 
+-    private func playingGame(_ games: [PlayerGame]) -> Int? {
++    func playingGame(_ games: [PlayerGame]) -> Int? {
+         // Codex round 2: with the Sport event known, only that event (a channel match could pick another game on it).
+         let event = app.sportPlay?.eventID
+         return PlayerGames.playing(games, eventID: event, channelID: event == nil ? playback.channel.id : nil)
+@@ -212,7 +220,7 @@ package struct PadLivePlayerChrome: View {
+     }
+ 
+     /// The game playing, when it is a play from Sport of a game with two sides: the sport identity.
+-    private func sportGame(_ games: [PlayerGame]) -> PlayerGame? {
++    func sportGame(_ games: [PlayerGame]) -> PlayerGame? {
+         guard sportMode, let at = playingGame(games), games[at].sides?.count == 2 else { return nil }
+         return games[at]
+     }
+@@ -255,12 +263,12 @@ package struct PadLivePlayerChrome: View {
+         }
+     }
+ 
+-    private func team(_ side: PlayerGame.Side) -> PadCardTeam {
++    func team(_ side: PlayerGame.Side) -> PadCardTeam {
+         PadCardTeam(name: side.name, shortName: side.shortName, logo: side.logo, code: side.code)
+     }
+ 
+     @ViewBuilder
+-    private func cardButton(_ button: PadPlayerButton, games: [PlayerGame], now: Date) -> some View {
++    func cardButton(_ button: PadPlayerButton, games: [PlayerGame], now: Date) -> some View {
+         let open = state.list == button
+         switch button {
+         case .liveGames:
+@@ -316,7 +324,11 @@ package struct PadLivePlayerChrome: View {
+                 touch(); app.returnToPreviousChannelWithItsGame()
+             }
+         case .tracks:
+-            PadCardButton(button: button) { touch(); state.openTracks() }
++            // On the iPhone the tracks open above the card like a list, so the button shows it and closes it.
++            PadCardButton(button: button, open: slim && state.tracks) {
++                touch()
++                if state.tracks { state.tracks = false } else { state.openTracks() }
++            }
+         case .autoSkip:
+             EmptyView() // a recording's
+         }
+@@ -375,7 +387,7 @@ package struct PadLivePlayerChrome: View {
+     }
+ 
+     /// The programme's start time; while the bar is dragged behind live, how far behind.
+-    private func startText(programme: GuideProgramme?, window: PlayerSeekWindow?, fraction: Double?, now: Date) -> String {
++    func startText(programme: GuideProgramme?, window: PlayerSeekWindow?, fraction: Double?, now: Date) -> String {
+         if let window, let fraction, dragFraction != nil, !window.isLive(at: fraction) {
+             return "−\(PlayerTimeMath.behindText(window.behindLive(at: fraction)))"
+         }
+@@ -398,36 +410,44 @@ package struct PadLivePlayerChrome: View {
+             let feeds = qualityFeeds
+             placedList(title: "Quality", count: feeds.count, screen: screen, buttonX: buttonX,
+                        scrollTo: feeds.firstIndex { $0.id == playback.channel.id }, identifier: "player.pad.list.quality") { index in
+-                if feeds.indices.contains(index) {
+-                    let feed = feeds[index]
+-                    // 1.11.1 (item 16): the quality is the main line, the channel's name (no number, item 15) the sub text.
+-                    let row = PadPlayerCard.qualityListRow(
+-                        quality: PadPlayerCard.feedDetail(measured: browse.measured(for: feed) ?? feed.measured,
+-                                                          server: feed.serverQuality, channelName: feed.name),
+-                        channelName: feed.name)
+-                    channelRow(feed, title: row.title, detail: row.detail,
+-                               identifier: "player.pad.feed.\(index)", feed: true)
+-                }
++                qualityRow(feeds, index)
+             }
+         case .channels:
+             let channels = app.playerChannels
+             placedList(title: PlayerGames.channelsHeader, count: channels.count, screen: screen, buttonX: buttonX,
+                        scrollTo: channels.firstIndex { $0.id == playback.channel.id }, identifier: "player.pad.list.channels") { index in
+-                if channels.indices.contains(index) {
+-                    let channel = channels[index]
+-                    let row = PadPlayerCard.channelListRow(
+-                        channelName: channel.name, programme: GuideNavigation.programme(in: browse.programmes(for: channel), at: now)?.title)
+-                    channelRow(channel, title: row.title, detail: row.detail,
+-                               identifier: "player.pad.channel.\(index)")
+-                }
++                zapRow(channels, index, now: now)
+             }
+         default:
+             EmptyView()
+         }
+     }
+ 
++    @ViewBuilder
++    func qualityRow(_ feeds: [Channel], _ index: Int) -> some View {
++        if feeds.indices.contains(index) {
++            let feed = feeds[index]
++            // 1.11.1 (item 16): the quality is the main line, the channel's name (no number, item 15) the sub text.
++            let row = PadPlayerCard.qualityListRow(
++                quality: PadPlayerCard.feedDetail(measured: browse.measured(for: feed) ?? feed.measured,
++                                                  server: feed.serverQuality, channelName: feed.name),
++                channelName: feed.name)
++            channelRow(feed, title: row.title, detail: row.detail, identifier: "player.pad.feed.\(index)", feed: true)
++        }
++    }
++
++    @ViewBuilder
++    func zapRow(_ channels: [Channel], _ index: Int, now: Date) -> some View {
++        if channels.indices.contains(index) {
++            let channel = channels[index]
++            let row = PadPlayerCard.channelListRow(
++                channelName: channel.name, programme: GuideNavigation.programme(in: browse.programmes(for: channel), at: now)?.title)
++            channelRow(channel, title: row.title, detail: row.detail, identifier: "player.pad.channel.\(index)")
++        }
++    }
++
+     /// P2: this match on its feeds (the one playing included, with the ring); without a list of them, the one playing.
+-    private var qualityFeeds: [Channel] {
++    var qualityFeeds: [Channel] {
+         let feeds = app.playerGameChannels
+         // Codex 1.10.0: a server fallback can play a channel outside the game's list: it is listed (and ringed) first.
+         return feeds.contains { $0.id == playback.channel.id } ? feeds : [playback.channel] + feeds
+@@ -490,6 +510,7 @@ package struct PadLivePlayerChrome: View {
+         app: AppModel,
+         browse: BrowseModel,
+         pip: PiPHandle?,
++        slim: Bool = false,
+         state: Binding<PadPlayerChromeState>,
+         close: @escaping () -> Void,
+         touch: @escaping () -> Void
+@@ -498,6 +519,7 @@ package struct PadLivePlayerChrome: View {
+         self.app = app
+         self.browse = browse
+         self.pip = pip
++        self.slim = slim
+         _state = state
+         self.close = close
+         self.touch = touch
+@@ -513,19 +535,25 @@ package struct PadLivePlayerChrome: View {
+ struct PadRecordingChrome: View {
+     @ObservedObject var model: RecordingPlayerModel
+     @ObservedObject var pip: PiPHandle
++    /// The iPhone's slim card (PlayerPhone.swift) in place of the iPad's card.
++    var slim = false
+     @Binding var state: PadPlayerChromeState
+     let close: () -> Void
+     let touch: () -> Void
+-    @State private var dragFraction: Double?
+-    @Environment(\.pigRecordingSport) private var sport
++    @State var dragFraction: Double?
++    @Environment(\.pigRecordingSport) var sport
+     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+ 
+     var body: some View {
+         GeometryReader { safe in
+             GeometryReader { geometry in
+-                let screen = PadScreen(size: geometry.size, safeTop: safe.safeAreaInsets.top)
++                let screen = PadScreen(size: geometry.size, safe: safe.safeAreaInsets)
+                 TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+-                    layers(screen: screen, timeline: model.timeline())
++                    if slim {
++                        phoneLayers(screen: screen, timeline: model.timeline())
++                    } else {
++                        layers(screen: screen, timeline: model.timeline())
++                    }
+                 }
+             }
+             .ignoresSafeArea()
+@@ -588,12 +616,12 @@ struct PadRecordingChrome: View {
+         .frame(width: screen.size.width, height: screen.size.height, alignment: .topLeading)
+     }
+ 
+-    private var buttons: [PadPlayerButton] {
++    var buttons: [PadPlayerButton] {
+         PadPlayerButton.recording(hasBreaks: !model.breaks.isEmpty, tracks: model.hasTrackChoice)
+     }
+ 
+     /// The fixed slots: Skip break's while the recording has breaks, Go to live's while it is still being made (#335).
+-    private var slotKinds: [PlayerButton] {
++    var slotKinds: [PlayerButton] {
+         (model.breaks.isEmpty ? [] : [.skipBreak]) + (model.holdsGoLive || model.canGoLive ? [.goLive] : [])
+     }
+ 
+@@ -643,7 +671,7 @@ struct PadRecordingChrome: View {
+     }
+ 
+     @ViewBuilder
+-    private func cardButton(_ button: PadPlayerButton) -> some View {
++    func cardButton(_ button: PadPlayerButton) -> some View {
+         switch button {
+         case .autoSkip:
+             // #369: the state in the icon; the spoken label keeps "Auto-skip breaks: On/Off".
+@@ -652,7 +680,10 @@ struct PadRecordingChrome: View {
+                 touch(); model.autoSkip.toggle()
+             }
+         case .tracks:
+-            PadCardButton(button: button, identifier: "recording.tracks") { touch(); state.openTracks() }
++            PadCardButton(button: button, open: slim && state.tracks, identifier: "recording.tracks") {
++                touch()
++                if state.tracks { state.tracks = false } else { state.openTracks() }
++            }
+         default:
+             EmptyView()
+         }
+@@ -695,7 +726,7 @@ struct PadRecordingChrome: View {
+     }
+ 
+     @ViewBuilder
+-    private func slotButton(_ kind: PlayerButton) -> some View {
++    func slotButton(_ kind: PlayerButton) -> some View {
+         switch kind {
+         case .skipBreak:
+             if model.inBreak != nil {
+@@ -715,7 +746,7 @@ struct PadRecordingChrome: View {
+     }
+ 
+     /// #335: "Jumped to live" and the way back to exactly where the viewer was, for 8 s.
+-    private func undoNotice(_ undo: RecordingGoLive.Undo) -> some View {
++    func undoNotice(_ undo: RecordingGoLive.Undo) -> some View {
+         HStack(spacing: PigSpacing.m) {
+             Text(RecordingGoLive.notice).font(.system(size: PigType.secondary, weight: .semibold))
+             Button { touch(); model.undoGoLive() } label: {
+diff --git a/PigKit/Sources/PlayerUI/PadPlayerModel.swift b/PigKit/Sources/PlayerUI/PadPlayerModel.swift
+index 792c9a28..3ee4612b 100644
+--- a/PigKit/Sources/PlayerUI/PadPlayerModel.swift
++++ b/PigKit/Sources/PlayerUI/PadPlayerModel.swift
+@@ -8,8 +8,8 @@ import CoreGraphics
+ // App 1.10.0 (iPad parity, part 3: the players; SPEC-1.10.0 P1-P6): the iPad's live sport, live TV and recording players
+ // translate the Apple TV's info card. One tap on the picture shows the card, the top pills and the middle transport (P1);
+ // the card's buttons open the lists above themselves (P6). These are the rules behind them, pure so they are tested
+-// without a player (`PadPlayerModelTests`); the views are PadPlayerViews.swift and PadPlayerChrome.swift. iPhone keeps
+-// `TouchPlayerChrome` and `RecordingTouchPlayer` unchanged.
++// without a player (`PadPlayerModelTests`); the views are PadPlayerViews.swift and PadPlayerChrome.swift. The iPhone's
++// slim card has its own numbers (PlayerPhone.swift) and the same rules.
+ //
+ // The spec gives the numbers for the 13-inch in landscape (1376 × 1032) and the 11-inch upright (820 × 1180). The other
+ // two (Claude's call, approved 14 Dec): the card stays pinned to the bottom with the same margins and stretches to the
+diff --git a/PigKit/Sources/PlayerUI/PlayerPhone.swift b/PigKit/Sources/PlayerUI/PlayerPhone.swift
+new file mode 100644
+index 00000000..08ca9a6c
+--- /dev/null
++++ b/PigKit/Sources/PlayerUI/PlayerPhone.swift
+@@ -0,0 +1,673 @@
++import AVFoundation
++import GuideCore
++import PigBase
++import PigState
++import PlayerCore
++import SportCore
++#if os(iOS)
++import SwiftUI
++
++// The iPhone's players (SPEC-iphone section 5, board 6 B): the iPad's live and recording players (`PadLivePlayerChrome`,
++// `PadRecordingChrome`: the same buttons, rules and identifiers) drawn as a slim card along the foot of a sideways iPhone.
++// One tap on the picture shows Close and Picture in Picture, the transport and the card; a second hides them. The lists
++// open above the card at its right. An iPad window too narrow for the iPad's card draws it too, in two tiers.
++
++// MARK: Layout
++
++/// The slim card's numbers (a 844 x 390 iPhone: the card 726 x 113 at x 59, y 256).
++nonisolated enum PlayerPhoneLayout {
++    /// The gap to the screen's edge where there is no safe area to keep clear of.
++    static let edge: CGFloat = 16
++    static let bottom: CGFloat = 21
++    static let inset: CGFloat = 16
++    static let paddingTop: CGFloat = 9
++    static let paddingBottom: CGFloat = 10
++    /// The buttons: a 42 circle and up to two lines of words.
++    static let buttonRow: CGFloat = 72
++    static let buttonGap: CGFloat = 4
++    static let cell: CGFloat = 58
++    static let rowGap: CGFloat = 6
++    static let progress: CGFloat = 16
++    static let identity: CGFloat = 40
++    /// Under this width the identity has its own tier above the buttons.
++    static let oneTierWidth: CGFloat = 560
++
++    static let badge: CGFloat = 34
++    static let name: CGFloat = 17
++    static let score: CGFloat = 30
++    static let small: CGFloat = 12.5
++    static let clock: CGFloat = 13
++    /// A game's words in a list.
++    static let gameWords: CGFloat = 14
++
++    static func tiers(cardWidth: CGFloat) -> Int { cardWidth < oneTierWidth ? 2 : 1 }
++
++    static func cardHeight(cardWidth: CGFloat) -> CGFloat {
++        let one = paddingTop + buttonRow + rowGap + progress + paddingBottom
++        return tiers(cardWidth: cardWidth) == 1 ? one : one + identity + rowGap
++    }
++
++    /// The card, in the screen's points: as wide as the safe area, the same both sides whichever way the phone is turned.
++    static func card(in screen: CGSize, safe: EdgeInsets) -> CGRect {
++        let side = max(edge, safe.leading, safe.trailing)
++        let width = max(0, screen.width - side * 2)
++        let height = cardHeight(cardWidth: width)
++        return CGRect(x: side, y: screen.height - max(bottom, safe.bottom) - height, width: width, height: height)
++    }
++
++    /// A button's cell: 58, less where five would not fit (a narrow iPad window).
++    static func cell(cardWidth: CGFloat, count: Int) -> CGFloat {
++        guard count > 0 else { return cell }
++        let gaps = CGFloat(count - 1) * buttonGap
++        return min(cell, ((cardWidth - inset * 2 - gaps) / CGFloat(count)).rounded(.down))
++    }
++
++    static func pillTop(safe: EdgeInsets) -> CGFloat { max(edge, safe.top) }
++
++    /// Pause's centre: midway down the picture, higher where the card would crowd it.
++    static func transportCentre(in screen: CGSize, card: CGRect) -> CGPoint {
++        CGPoint(x: screen.width / 2, y: min(screen.height / 2, card.minY - 91))
++    }
++
++    // MARK: Lists
++
++    static let listWidth: CGFloat = 330
++    static let listGap: CGFloat = 6
++    static let listPadding: CGFloat = 6
++    static let listRow: CGFloat = 52
++    static let listRowGap: CGFloat = 3
++    /// The rows that show; the rest scroll.
++    static let listRows = 4
++    static let trackRow: CGFloat = 44
++    static let trackHeader: CGFloat = 26
++
++    static func rowsHeight(_ rows: Int) -> CGFloat { CGFloat(rows) * listRow + CGFloat(max(0, rows - 1)) * listRowGap }
++
++    static func listHeight(count: Int) -> CGFloat { rowsHeight(min(max(1, count), listRows)) + listPadding * 2 }
++
++    /// Audio & subtitles: its rows and headings, no higher than four rows of the other lists.
++    static func tracksHeight(rows: Int, sections: Int) -> CGFloat {
++        min(CGFloat(rows) * trackRow + CGFloat(sections) * trackHeader, rowsHeight(listRows)) + listPadding * 2
++    }
++
++    /// Above the card, in from its right edge.
++    static func list(card: CGRect, height: CGFloat) -> CGRect {
++        let width = min(listWidth, card.width)
++        let right = card.maxX - min(inset, card.width - width)
++        return CGRect(x: right - width, y: card.minY - listGap - height, width: width, height: height)
++    }
++
++    // MARK: Progress line
++
++    static let lineGap: CGFloat = 12
++    static let startSlot: CGFloat = 60
++    /// "● Live" or Go to live: one width, so the bar never changes length under a finger.
++    static let liveSlot: CGFloat = 86
++    static let timeSlot: CGFloat = 56
++    static let recordingSlot: CGFloat = 92
++
++    /// A recording's bar, in the card: between the times, and before `slots` places held for Skip break and Go to live. A
++    /// narrow card leaves out the time remaining.
++    static func recordingBar(cardWidth: CGFloat, slots: Int) -> ClosedRange<CGFloat> {
++        let left = inset + timeSlot + lineGap
++        let remaining = tiers(cardWidth: cardWidth) == 1 ? timeSlot + lineGap : 0
++        let right = cardWidth - inset - remaining - CGFloat(slots) * (recordingSlot + lineGap)
++        return left...max(left, right)
++    }
++}
++
++nonisolated extension PlayerControlLook {
++    /// The iPhone's (board 6 B). A button's words are 11, the smallest the app draws on touch.
++    static func phone(cell: CGFloat = PlayerPhoneLayout.cell) -> PlayerControlLook {
++        PlayerControlLook(buttonCell: cell, buttonCircle: 42, buttonLabel: PigType.micro, buttonLabelGap: 4,
++                          circleType: 16, circleTypeLong: 14, skipCircle: 48, pauseCircle: 62, skipOffset: 94,
++                          pillHeight: 40, pillText: 14.5, barPillHeight: 26, barPillText: PlayerPhoneLayout.small, plain: true)
++    }
++}
++
++// MARK: The card
++
++/// The slim card: who or what is playing, the buttons, and the progress line under them.
++struct PlayerPhoneCard<Identity: View, Buttons: View, Line: View>: View {
++    let size: CGSize
++    @ViewBuilder let identity: () -> Identity
++    @ViewBuilder let buttons: () -> Buttons
++    @ViewBuilder let line: () -> Line
++    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
++
++    var body: some View {
++        let layout = PlayerPhoneLayout.self
++        VStack(spacing: layout.rowGap) {
++            if layout.tiers(cardWidth: size.width) == 1 {
++                HStack(spacing: PigSpacing.m) {
++                    identity().frame(maxWidth: .infinity, alignment: .leading)
++                    HStack(alignment: .top, spacing: layout.buttonGap) { buttons() }
++                        .frame(height: layout.buttonRow, alignment: .top)
++                }
++                .frame(height: layout.buttonRow)
++                .zIndex(1) // the scrub bar's touch area reaches up under the buttons' words
++            } else {
++                identity().frame(maxWidth: .infinity, alignment: .leading).frame(height: layout.identity)
++                HStack(alignment: .top, spacing: layout.buttonGap) { buttons() }
++                    .frame(maxWidth: .infinity).frame(height: layout.buttonRow, alignment: .top)
++                    .zIndex(1)
++            }
++            HStack(spacing: layout.lineGap) { line() }
++                .font(.system(size: layout.small, weight: .semibold))
++                .lineLimit(1)
++                .frame(height: layout.progress)
++        }
++        .padding(.horizontal, layout.inset)
++        .padding(.top, layout.paddingTop)
++        .padding(.bottom, layout.paddingBottom)
++        .frame(width: size.width, height: size.height, alignment: .top)
++        .background(reduceTransparency ? Color.pigMediaSolidPanel : Color.pigMediaPanel,
++                    in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
++        .contentShape(Rectangle()) // a tap beside a button is not a tap on the picture
++        .accessibilityElement(children: .contain)
++        .accessibilityIdentifier("player.pad.card")
++    }
++}
++
++/// The two sides on one line: badge, short name, score, short name, badge, then where the game is up to. No league or
++/// channel line. Names that don't fit are drawn a little smaller, then as codes.
++struct PlayerPhoneSides: View {
++    let home: PadCardTeam
++    let away: PadCardTeam
++    let league: String
++    let client: APIClient?
++    let score: String?
++    /// Live: red, with the dot.
++    var clock: String? = nil
++    var caption: String? = nil
++
++    var body: some View {
++        ViewThatFits(in: .horizontal) {
++            row(scale: 1) { $0.shortName ?? $0.name }
++            row(scale: PadPlayerCard.nameScale) { $0.shortName ?? $0.name }
++            row(scale: 1) { $0.code ?? $0.shortName ?? $0.name }
++            row(scale: 1, tight: true) { $0.code ?? $0.shortName ?? $0.name }
++        }
++    }
++
++    private func row(scale: CGFloat, tight: Bool = false, words: (PadCardTeam) -> String) -> some View {
++        HStack(spacing: tight ? PigSpacing.xs : PigSpacing.s) {
++            badge(home)
++            name(words(home), home, scale: scale, tight: tight)
++            scoreView(tight: tight).padding(.horizontal, tight ? 0 : PigSpacing.xs)
++            name(words(away), away, scale: scale, tight: tight)
++            badge(away)
++            Group {
++                if let clock {
++                    PigLiveLabel(text: clock, font: .system(size: PlayerPhoneLayout.clock, weight: .bold), identifier: "player.card.clock")
++                        .pigFigures()
++                } else if let caption {
++                    Text(caption).font(.system(size: PlayerPhoneLayout.clock, weight: .semibold))
++                }
++            }
++            .lineLimit(1).fixedSize(horizontal: !tight, vertical: false)
++        }
++        .environment(\.colorScheme, .dark)
++    }
++
++    private func badge(_ team: PadCardTeam) -> some View {
++        SportBadge(name: team.name, logo: team.logo, league: league, client: client, size: PlayerPhoneLayout.badge,
++                   monogram: team.code)
++            .frame(width: PlayerPhoneLayout.badge, height: PlayerPhoneLayout.badge)
++    }
++
++    private func name(_ words: String, _ team: PadCardTeam, scale: CGFloat, tight: Bool) -> some View {
++        Text(words).font(.system(size: PlayerPhoneLayout.name * scale, weight: .bold)).lineLimit(1)
++            .minimumScaleFactor(tight ? 0.6 : 1).fixedSize(horizontal: !tight, vertical: false)
++            .accessibilityLabel(team.name)
++    }
++
++    @ViewBuilder private func scoreView(tight: Bool) -> some View {
++        if let score {
++            Text(SportScoreText.card(score)).font(.system(size: PlayerPhoneLayout.score, weight: .heavy)).pigFigures()
++                .lineLimit(1).minimumScaleFactor(tight ? 0.5 : 1).fixedSize(horizontal: !tight, vertical: false)
++                .accessibilityLabel(score)
++                .accessibilityIdentifier("player.card.score")
++        } else {
++            Text(PlayerRecordingScore.hiddenMark).font(.system(size: PigType.sectionTitle, weight: .regular))
++                .accessibilityIdentifier("player.card.versus")
++        }
++    }
++}
++
++/// Anything else: the channel's logo, what is on, and when.
++struct PlayerPhoneTitle: View {
++    let logo: String?
++    let channelName: String
++    let client: APIClient?
++    let title: String
++    let time: String?
++
++    var body: some View {
++        HStack(spacing: PigSpacing.m) {
++            LogoTile(logo: logo, client: client, name: channelName)
++                .frame(width: 60, height: PlayerPhoneLayout.badge)
++                .accessibilityElement(children: .ignore)
++                .accessibilityLabel(channelName)
++            VStack(alignment: .leading, spacing: PigSpacing.xxs) {
++                Text(title).font(.system(size: PlayerPhoneLayout.name, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
++                    .accessibilityIdentifier("player.card.title")
++                if let time {
++                    Text(time).font(.system(size: PlayerPhoneLayout.clock, weight: .semibold)).pigFigures().lineLimit(1)
++                        .accessibilityIdentifier("player.card.time")
++                }
++            }
++        }
++    }
++}
++
++// MARK: Lists
++
++/// A list above the card: four rows show and the rest scroll. The open button is rose, so it needs no heading.
++struct PlayerPhoneList<Content: View>: View {
++    var scrollTo: Int? = nil
++    let identifier: String
++    @ViewBuilder let content: () -> Content
++    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
++
++    var body: some View {
++        ScrollViewReader { proxy in
++            ScrollView(.vertical) {
++                LazyVStack(spacing: PlayerPhoneLayout.listRowGap) { content() }
++            }
++            .scrollBounceBehavior(.basedOnSize)
++            .scrollIndicatorsFlash(onAppear: true)
++            .onAppear { if let scrollTo { proxy.scrollTo(scrollTo, anchor: .center) } }
++        }
++        .padding(PlayerPhoneLayout.listPadding)
++        .background(Color.pigMediaSolidPanel.opacity(reduceTransparency ? 1 : 0.93),
++                    in: RoundedRectangle(cornerRadius: PigRadius.hero - PigSpacing.xs, style: .continuous))
++        .foregroundStyle(Color.pigMediaText)
++        .accessibilityElement(children: .contain)
++        .accessibilityIdentifier(identifier)
++    }
++}
++
++/// A live game: its sides one above the other with their scores, and its clock at the right. A race has its title and league.
++struct PlayerPhoneGameRow: View {
++    let game: PlayerGame
++    let client: APIClient?
++    let action: () -> Void
++
++    var body: some View {
++        Button(action: action) {
++            HStack(spacing: PigSpacing.s) {
++                VStack(alignment: .leading, spacing: PigSpacing.xxs) {
++                    if let sides = game.sides, sides.count == 2 {
++                        side(sides[0])
++                        side(sides[1])
++                    } else {
++                        Text(game.title).font(.system(size: PlayerPhoneLayout.gameWords, weight: .semibold))
++                        Text(game.league).font(.system(size: PigType.caption, weight: .medium))
++                    }
++                }
++                .frame(maxWidth: .infinity, alignment: .leading)
++                Group {
++                    let status = PlayerGame.statusText(game.clock, live: game.live)
++                    if game.live {
++                        PigLiveLabel(text: status, font: .system(size: PlayerPhoneLayout.clock, weight: .bold),
++                                     identifier: "player.pad.game.\(game.id).clock").pigFigures()
++                    } else {
++                        Text(status).font(.system(size: PigType.caption, weight: .semibold)).pigFigures()
++                    }
++                }
++                .minimumScaleFactor(0.8)
++                .frame(width: 88, alignment: .trailing)
++            }
++            .lineLimit(1)
++            .padding(.horizontal, PigSpacing.s)
++            .frame(maxWidth: .infinity).frame(height: PlayerPhoneLayout.listRow)
++            .contentShape(Rectangle())
++        }
++        .buttonStyle(PlayerPressStyle())
++        .accessibilityIdentifier("player.pad.game.\(game.id)")
++    }
++
++    private func side(_ side: PlayerGame.Side) -> some View {
++        HStack(spacing: PigSpacing.s) {
++            SportBadge(name: side.name, logo: side.logo, league: game.game.league, client: client, size: 20, monogram: side.code)
++                .frame(width: 20, height: 20)
++            Text(side.switcherName).font(.system(size: PlayerPhoneLayout.gameWords, weight: .semibold))
++            Spacer(minLength: PigSpacing.xs)
++            if let score = side.score {
++                Text(score).font(.system(size: PlayerPhoneLayout.gameWords, weight: .bold)).pigFigures()
++            }
++        }
++        .frame(height: 22)
++    }
++}
++
++/// Audio & subtitles above the card: a tap chooses and the list stays, so both can be set.
++struct PlayerPhoneTracks: View {
++    let audio: [PlaybackModel.MediaTrack]
++    let subtitles: [PlaybackModel.MediaTrack]
++    let select: (String) -> Void
++
++    struct Section {
++        let title: String
++        let tracks: [PlaybackModel.MediaTrack]
++    }
++
++    static func sections(audio: [PlaybackModel.MediaTrack], subtitles: [PlaybackModel.MediaTrack]) -> [Section] {
++        [Section(title: "Audio", tracks: audio.count > 1 ? audio : []), Section(title: "Subtitles", tracks: subtitles)]
++            .filter { !$0.tracks.isEmpty }
++    }
++
++    static func height(audio: [PlaybackModel.MediaTrack], subtitles: [PlaybackModel.MediaTrack]) -> CGFloat {
++        let sections = sections(audio: audio, subtitles: subtitles)
++        return PlayerPhoneLayout.tracksHeight(rows: sections.reduce(0) { $0 + $1.tracks.count }, sections: sections.count)
++    }
++
++    var body: some View {
++        PlayerPhoneList(identifier: "player.tracks") {
++            VStack(spacing: 0) {
++                ForEach(Self.sections(audio: audio, subtitles: subtitles), id: \.title) { section in
++                    Text(section.title).font(.system(size: PlayerPhoneLayout.clock, weight: .semibold))
++                        .frame(maxWidth: .infinity, alignment: .leading).frame(height: PlayerPhoneLayout.trackHeader)
++                        .accessibilityAddTraits(.isHeader)
++                    ForEach(section.tracks) { track in row(track) }
++                }
++            }
++            .padding(.horizontal, PigSpacing.s)
++        }
++    }
++
++    private func row(_ track: PlaybackModel.MediaTrack) -> some View {
++        Button { select(track.id) } label: {
++            HStack {
++                Text(track.name).font(.system(size: PigType.secondary, weight: .semibold)).lineLimit(1)
++                Spacer()
++                if track.selected { Image(systemName: "checkmark").font(.system(size: PigType.secondary, weight: .semibold)) }
++            }
++            .frame(height: PlayerPhoneLayout.trackRow).contentShape(Rectangle())
++        }
++        .buttonStyle(PlayerPressStyle())
++        .accessibilityAddTraits(track.selected ? .isSelected : [])
++    }
++}
++
++// MARK: Live
++
++extension PadLivePlayerChrome {
++    /// The iPhone's: the same buttons and lists as the iPad's `layers`, around the slim card.
++    @ViewBuilder
++    func phoneLayers(screen: PadScreen, now: Date, games: [PlayerGame]) -> some View {
++        let layout = PlayerPhoneLayout.self
++        let card = layout.card(in: screen.size, safe: screen.safe)
++        let buttons = cardButtons()
++        ZStack(alignment: .topLeading) {
++            HStack(spacing: PigSpacing.xs) {
++                PadGlassPill(title: "Close", icon: "xmark") { close() }
++                    .accessibilityIdentifier("player.close")
++                if let pip, pip.supported {
++                    PadGlassPill(title: "Picture in Picture", icon: "pip.enter") { touch(); pip.start() }
++                        .accessibilityIdentifier("player.pip")
++                }
++                Spacer(minLength: 0)
++                // #268: under an open list there is no room for it.
++                if syncMarker, !state.panelOpen {
++                    PadGlassPill(title: SyncMarker.label, icon: "waveform.badge.exclamationmark") {
++                        touch()
++                        if playback.markSoundOutOfStep() { notice = SyncMarker.confirmation }
++                    }
++                    .accessibilityIdentifier("player.syncMarker")
++                }
++            }
++            .frame(width: card.width)
++            .offset(x: card.minX, y: layout.pillTop(safe: screen.safe))
++            if state.showsTransport {
++                PadTransport(paused: playback.player.timeControlStatus == .paused, canSkip: playback.seekWindow() != nil,
++                             back: { touch(); playback.skip(-PadPlayerLayout.skipSeconds) },
++                             playPause: {
++                                 touch()
++                                 if playback.player.rate == 0 { playback.player.play() } else { playback.player.pause() }
++                             },
++                             forward: { touch(); playback.skip(PadPlayerLayout.skipSeconds) })
++                    .position(layout.transportCentre(in: screen.size, card: card))
++                    .transition(.opacity)
++            }
++            PlayerPhoneCard(size: card.size) {
++                phoneIdentity(games: games, now: now)
++            } buttons: {
++                ForEach(buttons, id: \.self) { cardButton($0, games: games, now: now) }
++            } line: {
++                phoneProgress(now: now)
++            }
++            .offset(x: card.minX, y: card.minY)
++            if let notice {
++                PadNotice(text: notice)
++                    .frame(width: screen.size.width)
++                    .offset(y: card.minY - PigSpacing.s - 40)
++                    .transition(.opacity)
++            }
++            if let open = state.list {
++                phoneList(open, card: card, games: games, now: now)
++            } else if state.tracks {
++                placed(card: card, height: PlayerPhoneTracks.height(audio: playback.audioTracks, subtitles: playback.subtitleTracks)) {
++                    PlayerPhoneTracks(audio: playback.audioTracks, subtitles: playback.subtitleTracks) { touch(); playback.selectTrack($0) }
++                }
++            }
++        }
++        .frame(width: screen.size.width, height: screen.size.height, alignment: .topLeading)
++        .environment(\.playerControlLook, .phone(cell: layout.cell(cardWidth: card.width, count: buttons.count)))
++    }
++
++    @ViewBuilder
++    private func phoneIdentity(games: [PlayerGame], now: Date) -> some View {
++        if let game = sportGame(games), let sides = game.sides {
++            let status = PlayerGame.statusText(game.clock, live: game.live)
++            let score = sides.allSatisfy { $0.score != nil } ? "\(sides[0].score ?? "") – \(sides[1].score ?? "")" : nil
++            PlayerPhoneSides(home: team(sides[0]), away: team(sides[1]), league: game.game.league, client: browse.client,
++                             score: score, clock: game.live ? status : nil, caption: game.live ? nil : status)
++        } else {
++            // Once rewound, what is on screen, not what is live.
++            let programme = playback.programme(at: viewing(now))
++            PlayerPhoneTitle(logo: browse.logo(for: playback.channel) ?? playback.channel.logo,
++                             channelName: playback.channel.name, client: browse.client,
++                             title: programme?.title ?? "No programme information",
++                             time: programme.map { PlayerInfoText.timeRange($0) })
++        }
++    }
++
++    @ViewBuilder
++    private func phoneProgress(now: Date) -> some View {
++        let layout = PlayerPhoneLayout.self
++        let watched = viewing(now)
++        let programme = playback.programme(at: watched)
++        let window = playback.seekWindow()
++        let fraction = dragFraction ?? window?.fraction
++        let live = window.map { $0.isLive(at: fraction ?? $0.fraction) } ?? true
++        Text(startText(programme: programme, window: window, fraction: fraction, now: watched)).pigFigures()
++            .minimumScaleFactor(0.8)
++            .frame(width: layout.startSlot, alignment: .leading)
++        if let window {
++            TouchScrubBar(fraction: fraction ?? window.fraction, changed: { value in
++                dragFraction = value; touch()
++            }, ended: { value in
++                playback.seek(toFraction: value); dragFraction = nil; touch()
++            }, skip: { seconds in touch(); playback.skip(seconds) }, released: { dragFraction = nil })
++            .accessibilityLabel("Position")
++            .accessibilityValue(window.readout(at: fraction ?? window.fraction))
++        } else {
++            PigProgressBar(fraction: programme.map { PlayerInfoText.progress($0, at: watched) } ?? 0, height: 6)
++        }
++        Group {
++            if live && dragFraction == nil {
++                PigLiveLabel(text: "Live", font: .system(size: layout.small, weight: .semibold), identifier: "player.live")
++            } else {
++                PadBarPill(title: "Go to live") { touch(); playback.goToLive() }
++                    .accessibilityIdentifier("player.goToLive")
++            }
++        }
++        .frame(width: layout.liveSlot, alignment: .trailing)
++    }
++
++    @ViewBuilder
++    private func phoneList(_ button: PadPlayerButton, card: CGRect, games: [PlayerGame], now: Date) -> some View {
++        switch button {
++        case .liveGames:
++            let rows = PadPlayerCard.liveGames(games, playing: playingGame(games))
++            placed(card: card, height: PlayerPhoneLayout.listHeight(count: rows.count)) {
++                PlayerPhoneList(identifier: "player.pad.list.liveGames") {
++                    if rows.isEmpty {
++                        // The last other game ended while the list was open.
++                        Text(PlayerGames.noOthers).font(.system(size: PigType.secondary, weight: .semibold))
++                            .frame(height: PlayerPhoneLayout.listRow)
++                    }
++                    ForEach(rows) { game in
++                        PlayerPhoneGameRow(game: game, client: browse.client) {
++                            touch(); state.choseRow()
++                            app.playSportGame(game)
++                        }
++                    }
++                }
++            }
++        case .quality:
++            let feeds = qualityFeeds
++            placed(card: card, height: PlayerPhoneLayout.listHeight(count: feeds.count)) {
++                PlayerPhoneList(scrollTo: feeds.firstIndex { $0.id == playback.channel.id }, identifier: "player.pad.list.quality") {
++                    ForEach(Array(feeds.enumerated()), id: \.offset) { index, _ in
++                        qualityRow(feeds, index).frame(height: PlayerPhoneLayout.listRow).id(index)
++                    }
++                }
++            }
++        case .channels:
++            let channels = app.playerChannels
++            placed(card: card, height: PlayerPhoneLayout.listHeight(count: channels.count)) {
++                PlayerPhoneList(scrollTo: channels.firstIndex { $0.id == playback.channel.id }, identifier: "player.pad.list.channels") {
++                    ForEach(0..<channels.count, id: \.self) { index in
++                        zapRow(channels, index, now: now).frame(height: PlayerPhoneLayout.listRow).id(index)
++                    }
++                }
++            }
++        default:
++            EmptyView()
++        }
++    }
++
++    private func placed<Content: View>(card: CGRect, height: CGFloat, @ViewBuilder _ content: () -> Content) -> some View {
++        let frame = PlayerPhoneLayout.list(card: card, height: height)
++        return content()
++            .frame(width: frame.width, height: frame.height)
++            .offset(x: frame.minX, y: frame.minY)
++            .transition(.opacity)
++    }
++}
++
++// MARK: Recordings
++
++extension PadRecordingChrome {
++    @ViewBuilder
++    func phoneLayers(screen: PadScreen, timeline: RecordingTimeline?) -> some View {
++        let layout = PlayerPhoneLayout.self
++        let card = layout.card(in: screen.size, safe: screen.safe)
++        let buttons = self.buttons
++        let bar = layout.recordingBar(cardWidth: card.width, slots: phoneSlots(cardWidth: card.width).count)
++        ZStack(alignment: .topLeading) {
++            HStack(spacing: PigSpacing.xs) {
++                PadGlassPill(title: "Close", icon: "xmark") { close() }
++                    .accessibilityIdentifier("recording.close")
++                if pip.supported {
++                    PadGlassPill(title: "Picture in Picture", icon: "pip.enter") { touch(); pip.start() }
++                        .accessibilityIdentifier("recording.pip")
++                }
++            }
++            .offset(x: card.minX, y: layout.pillTop(safe: screen.safe))
++            if state.showsTransport {
++                PadTransport(paused: model.paused, canSkip: true, playPauseID: "recording.playPause",
++                             back: { touch(); model.skip(-PadPlayerLayout.skipSeconds) },
++                             playPause: { touch(); model.togglePause() },
++                             forward: { touch(); model.skip(PadPlayerLayout.skipSeconds) })
++                    .position(layout.transportCentre(in: screen.size, card: card))
++                    .transition(.opacity)
++            }
++            PlayerPhoneCard(size: card.size) {
++                phoneIdentity
++            } buttons: {
++                ForEach(buttons, id: \.self) { cardButton($0) }
++            } line: {
++                phoneProgress(timeline: timeline, bar: bar, cardWidth: card.width)
++            }
++            .offset(x: card.minX, y: card.minY)
++            if let undo = model.goLiveUndo, !state.panelOpen {
++                undoNotice(undo)
++                    .frame(width: card.width, alignment: .trailing)
++                    .offset(x: card.minX, y: card.minY - PigSpacing.s - PigTouch.minTarget)
++                    .transition(.opacity)
++            }
++            if let drag = dragFraction, let timeline, let store = model.thumbnails {
++                // The picture under the finger, above the knob.
++                let x = card.minX + bar.lowerBound + (bar.upperBound - bar.lowerBound) * CGFloat(drag) - 96
++                PadThumbnailPreview(store: store, time: timeline.end * drag)
++                    .offset(x: min(max(x, card.minX), card.maxX - 192), y: card.minY - PigSpacing.s - 108)
++                    .allowsHitTesting(false)
++            }
++            if state.tracks {
++                let frame = layout.list(card: card, height: PlayerPhoneTracks.height(audio: model.audioTracks, subtitles: model.subtitleTracks))
++                PlayerPhoneTracks(audio: model.audioTracks, subtitles: model.subtitleTracks) { touch(); model.selectTrack($0) }
++                    .frame(width: frame.width, height: frame.height)
++                    .offset(x: frame.minX, y: frame.minY)
++                    .transition(.opacity)
++            }
++        }
++        .frame(width: screen.size.width, height: screen.size.height, alignment: .topLeading)
++        .environment(\.playerControlLook, .phone(cell: layout.cell(cardWidth: card.width, count: buttons.count)))
++    }
++
++    /// The places held on the progress line; a narrow card has room for one, Skip break first.
++    private func phoneSlots(cardWidth: CGFloat) -> [PlayerButton] {
++        guard PlayerPhoneLayout.tiers(cardWidth: cardWidth) == 2 else { return slotKinds }
++        let first: PlayerButton? = model.inBreak != nil ? .skipBreak : (model.canGoLive ? .goLive : nil)
++        return first.map { [$0] } ?? []
++    }
++
++    @ViewBuilder
++    private var phoneIdentity: some View {
++        let recording = model.recording
++        if let card = RecordingSportCard.make(recording, context: sport()) {
++            PlayerPhoneSides(home: PadCardTeam(name: card.home.name, logo: card.home.logo),
++                             away: PadCardTeam(name: card.away.name, logo: card.away.logo),
++                             league: card.league, client: model.artworkClient, score: card.score, caption: card.caption)
++        } else {
++            PlayerPhoneTitle(logo: recording.channel_logo, channelName: recording.channel_name ?? "Recording",
++                             client: model.artworkClient, title: recording.title,
++                             time: recording.started.map { $0.formatted(date: .abbreviated, time: .shortened) })
++        }
++    }
++
++    @ViewBuilder
++    private func phoneProgress(timeline: RecordingTimeline?, bar: ClosedRange<CGFloat>, cardWidth: CGFloat) -> some View {
++        let layout = PlayerPhoneLayout.self
++        let end = timeline?.end ?? 0
++        let fraction = dragFraction ?? timeline?.fraction ?? 0
++        Text(RecordingTimeline.clock(end * fraction)).pigFigures().minimumScaleFactor(0.8)
++            .frame(width: layout.timeSlot, alignment: .leading)
++        Group {
++            if let timeline {
++                TouchScrubBar(fraction: fraction, changed: { value in
++                    dragFraction = value; touch()
++                }, ended: { value in
++                    model.seek(toFraction: value); dragFraction = nil; touch()
++                }, skip: { seconds in touch(); model.skip(seconds) }, released: { dragFraction = nil })
++                .accessibilityLabel("Position")
++                .accessibilityValue("\(RecordingTimeline.clock(timeline.end * fraction)) of \(RecordingTimeline.clock(timeline.end))")
++            } else {
++                Color.clear
++            }
++        }
++        .frame(width: bar.upperBound - bar.lowerBound)
++        if layout.tiers(cardWidth: cardWidth) == 1 {
++            Text("−" + RecordingTimeline.clock(max(0, end * (1 - fraction)))).pigFigures().minimumScaleFactor(0.8)
++                .frame(width: layout.timeSlot, alignment: .trailing)
++        }
++        ForEach(phoneSlots(cardWidth: cardWidth), id: \.self) { kind in
++            ZStack { slotButton(kind) }.frame(width: layout.recordingSlot)
++        }
++    }
++}
++#endif
+diff --git a/PigKit/Sources/PlayerUI/RecordingTouchChrome.swift b/PigKit/Sources/PlayerUI/RecordingTouchChrome.swift
+index c2d0efa5..c8376154 100644
+--- a/PigKit/Sources/PlayerUI/RecordingTouchChrome.swift
++++ b/PigKit/Sources/PlayerUI/RecordingTouchChrome.swift
+@@ -7,35 +7,24 @@ import SportCore
+ 
+ #if os(iOS)
+ /// The recording player on iPhone and iPad: the picture (an AVPlayerLayer view,
+-/// so Picture in Picture can be started from here) and PigTV's controls over it:
+-/// the single close button, play/pause with ±15 s, the scrubber, Picture in
+-/// Picture and, whenever the playhead is inside a detected break, Skip break.
+-/// A tap on the picture shows or hides the controls (`PlayerChromeTimer`);
+-/// Skip break stays up for the whole break: at the scrub bar's end with the controls, on its own without them.
+-/// #58 option B (`PlayerButtons`): Skip break and Go to live at the bar's end, Auto-skip breaks (#369: any recording with
+-/// breaks found) in the row: above the bar on iPad, below it on iPhone, as the live player's row.
++/// so Picture in Picture can be started from here) and PigTV's controls over it (`PadRecordingChrome`: the iPad's card,
++/// or the iPhone's slim one). A tap on the picture shows or hides them (`PlayerChromeTimer`); Skip break stays up for the
++/// whole break: at the scrub bar's end with the controls, on its own without them.
+ /// #335: a recording still being made, played more than 30 s short of its live point, offers Go to live (red); for 8 s
+ /// after the jump "Back to …" sits where Skip break does.
+ struct RecordingTouchPlayer: View {
+     @ObservedObject var model: RecordingPlayerModel
+     let close: () -> Void
+     @StateObject private var pip = PiPHandle()
+-    @State private var chromeVisible = true
+     @State private var lastInput = Date()
+-    @State private var dragFraction: Double?
+     /// Codex review of 406: a finger on a control or the scrub bar keeps the controls up (Skip break is in them now).
+     @State private var hold = PlayerControlHold()
+-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+     @Environment(\.horizontalSizeClass) private var sizeClass
+     @Environment(\.verticalSizeClass) private var verticalSizeClass
+ 
+-    /// iPad (both size classes regular), as the live player's: the row above the bar, labels on the bar's buttons.
+-    private var regular: Bool { sizeClass == .regular && verticalSizeClass == .regular }
+-    /// 1.10.0 (SPEC-1.10.0): the iPad's recordings card (`PadRecordingChrome`); the iPhone keeps these controls.
++    /// 1.10.0 (SPEC-1.10.0): the iPad's recordings card rather than the iPhone's slim one (both `PadRecordingChrome`).
+     private var padPlayer: Bool { PadPlayerGate.applies(horizontal: sizeClass, vertical: verticalSizeClass) }
+     @State private var padChrome = PadPlayerChromeState()
+-    /// The controls are up (the iPad's card, pills and transport, or the touch chrome).
+-    private var shown: Bool { padPlayer ? padChrome.visible : chromeVisible }
+ 
+     var body: some View {
+         ZStack {
+@@ -44,21 +33,18 @@ struct RecordingTouchPlayer: View {
+                 .contentShape(Rectangle())
+                 .ignoresSafeArea()
+                 .onTapGesture {
+-                    if padPlayer { padChrome.tapPicture() }
+-                    else { chromeVisible = PlayerChromeTimer.afterTap(visible: chromeVisible) }
++                    padChrome.tapPicture()
+                     lastInput = Date()
+                 }
+                 .accessibilityLabel("Video")
+                 .accessibilityHint("Shows or hides the player controls")
+-            if padPlayer {
+-                if padChrome.visible {
+-                    PadRecordingChrome(model: model, pip: pip, state: $padChrome, close: close, touch: { lastInput = Date() })
+-                        .transition(.opacity)
+-                }
+-            } else if chromeVisible { chrome.transition(.opacity) }
+-            // #335: with the controls up, the Back to notice sits in them, above the scrub panel (never over its edge).
+-            // #58: with the controls up, Skip break is on the bar.
+-            if !shown, model.inBreak != nil || model.goLiveUndo != nil {
++            if padChrome.visible {
++                PadRecordingChrome(model: model, pip: pip, slim: !padPlayer, state: $padChrome, close: close,
++                                   touch: { lastInput = Date() })
++                    .transition(.opacity)
++            }
++            // With the controls up, the Back to notice (#335) sits above the card and Skip break (#58) is on its bar.
++            if !padChrome.visible, model.inBreak != nil || model.goLiveUndo != nil {
+                 VStack(alignment: .trailing, spacing: PigSpacing.s) {
+                     Spacer()
+                     if let undo = model.goLiveUndo { undoNotice(undo) }
+@@ -79,7 +65,6 @@ struct RecordingTouchPlayer: View {
+             }
+         }
+         .environment(\.playerControlHold, hold)
+-        .pigAnimation(value: chromeVisible)
+         .pigAnimation(value: padChrome.visible) // 1.10.0: card, pills and transport fade together (standard, 0.2 s)
+         .pigAnimation(value: model.inBreak != nil)
+         .pigAnimation(value: model.goLiveUndo)
+@@ -87,93 +72,14 @@ struct RecordingTouchPlayer: View {
+             while !Task.isCancelled {
+                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                 guard !UIAccessibility.isVoiceOverRunning else { continue }
+-                if padPlayer {
+-                    if PlayerChromeTimer.shouldHide(visible: padChrome.visible, lastInput: hold.lastInput(lastInput), now: Date(),
+-                                                    paused: model.paused, panelOpen: padChrome.panelOpen, held: hold.held) {
+-                        padChrome.hide()
+-                    }
+-                } else if PlayerChromeTimer.shouldHide(visible: chromeVisible, lastInput: hold.lastInput(lastInput), now: Date(),
+-                                                       paused: model.paused, panelOpen: false, held: hold.held) {
+-                    chromeVisible = false
++                if PlayerChromeTimer.shouldHide(visible: padChrome.visible, lastInput: hold.lastInput(lastInput), now: Date(),
++                                                paused: model.paused, panelOpen: padChrome.panelOpen, held: hold.held) {
++                    padChrome.hide()
+                 }
+             }
+         }
+     }
+ 
+-    private var chrome: some View {
+-        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+-            let timeline = model.timeline()
+-            VStack(spacing: 0) {
+-                HStack(spacing: PigSpacing.m) {
+-                    PlayerCircleButton(icon: "xmark", label: "Close player", size: 44, action: close)
+-                        .accessibilityIdentifier("recording.close")
+-                    Text(model.recording.title).font(.headline).lineLimit(1)
+-                        .shadow(color: .black.opacity(0.5), radius: 4)
+-                    Spacer(minLength: 8)
+-                    if pip.supported {
+-                        PlayerCircleButton(icon: "pip.enter", label: "Picture in Picture", size: 44) {
+-                            lastInput = Date(); pip.start()
+-                        }
+-                        .accessibilityIdentifier("recording.pip")
+-                    }
+-                }
+-                Spacer(minLength: 8)
+-                HStack(spacing: PigSpacing.section) {
+-                    PlayerCircleButton(icon: "gobackward.15", label: "Back 15 seconds", size: 56) {
+-                        lastInput = Date(); model.skip(-15)
+-                    }
+-                    PlayerCircleButton(icon: model.paused ? "play.fill" : "pause.fill",
+-                                       label: model.paused ? "Play" : "Pause", size: 68) {
+-                        lastInput = Date(); model.togglePause()
+-                    }
+-                    .accessibilityIdentifier("recording.playPause")
+-                    PlayerCircleButton(icon: "goforward.15", label: "Forward 15 seconds", size: 56) {
+-                        lastInput = Date(); model.skip(15)
+-                    }
+-                }
+-                Spacer(minLength: 8)
+-                if let undo = model.goLiveUndo {
+-                    // #335: above the scrub panel, the panel's own spacing apart.
+-                    undoNotice(undo).frame(maxWidth: .infinity, alignment: .trailing).padding(.bottom, PigSpacing.m)
+-                }
+-                scrubPanel(timeline)
+-            }
+-            .padding(.horizontal, PigSpacing.l).padding(.vertical, PigSpacing.s)
+-        }
+-        .foregroundStyle(.white)
+-        .environment(\.colorScheme, .dark)
+-    }
+-
+-    /// #58: a button on the bar's end: Skip break white (as the Apple TV's), Go to live red (#335: it leaves where the
+-    /// viewer is; Back to undoes it for 8 s). The iPhone shows the icon alone.
+-    private func barButton(_ title: String, icon: String, red: Bool, action: @escaping () -> Void) -> some View {
+-        Button { lastInput = Date(); action() } label: {
+-            Group {
+-                if regular {
+-                    Label(title, systemImage: icon).lineLimit(1).fixedSize().padding(.horizontal, PigSpacing.l)
+-                } else {
+-                    Image(systemName: icon).frame(width: 44)
+-                }
+-            }
+-            .font(.subheadline.weight(.semibold))
+-            .frame(minHeight: 44)
+-            .background(Capsule().fill(red ? Color.pigDanger : Color.white))
+-            .foregroundStyle(red ? Color.white : Color.black)
+-            .contentShape(Capsule())
+-        }
+-        .buttonStyle(PlayerPressStyle())
+-        .accessibilityLabel(title)
+-    }
+-
+-    /// #369: Auto-skip breaks on iPad and iPhone (the model already honours it); "Auto-skip: Off" on the iPhone.
+-    private var autoSkipButton: some View {
+-        PlayerPillButton(title: PlayerButtonText.autoSkip(on: model.autoSkip, short: !regular),
+-                         icon: PlayerButtonText.autoSkipIcon(on: model.autoSkip)) {
+-            lastInput = Date(); model.autoSkip.toggle()
+-        }
+-        .accessibilityIdentifier("recording.autoSkip")
+-    }
+-
+     /// #335: "Jumped to live" and the way back to exactly where the viewer was, for 8 s.
+     private func undoNotice(_ undo: RecordingGoLive.Undo) -> some View {
+         HStack(spacing: PigSpacing.m) {
+@@ -194,48 +100,5 @@ struct RecordingTouchPlayer: View {
+         .background(Color.pigMediaPanel, in: Capsule())
+         .foregroundStyle(.white)
+     }
+-
+-    @ViewBuilder
+-    private func scrubPanel(_ timeline: RecordingTimeline?) -> some View {
+-        if let timeline {
+-            let buttons = PlayerButtons.recording(inBreak: model.inBreak != nil, hasBreaks: !model.breaks.isEmpty,
+-                                                  canGoLive: model.canGoLive, pause: false)
+-            VStack(alignment: .leading, spacing: regular ? PigSpacing.m : PigSpacing.s) {
+-                if regular, buttons.row.contains(.autoSkip) { autoSkipButton }
+-                scrubRow(timeline, buttons: buttons)
+-                if !regular, buttons.row.contains(.autoSkip) { autoSkipButton }
+-            }
+-            .padding(PigSpacing.m)
+-            .background(reduceTransparency ? AnyShapeStyle(Color.pigMediaSolidPanel) : AnyShapeStyle(Color.pigMediaPanel),
+-                        in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
+-        }
+-    }
+-
+-    private func scrubRow(_ timeline: RecordingTimeline, buttons: PlayerButtons) -> some View {
+-        let fraction = dragFraction ?? timeline.fraction
+-        return HStack(spacing: PigSpacing.m) {
+-            Text(RecordingTimeline.clock(timeline.end * fraction))
+-                .font(.footnote.weight(.semibold)).pigFigures()
+-                .frame(minWidth: 56, alignment: .leading)
+-            TouchScrubBar(fraction: fraction, changed: { value in
+-                dragFraction = value; lastInput = Date()
+-            }, ended: { value in
+-                model.seek(toFraction: value); dragFraction = nil; lastInput = Date()
+-            }, skip: { seconds in lastInput = Date(); model.skip(seconds) })
+-            .accessibilityLabel("Position")
+-            .accessibilityValue("\(RecordingTimeline.clock(timeline.end * fraction)) of \(RecordingTimeline.clock(timeline.end))")
+-            Text("−" + RecordingTimeline.clock(timeline.end * (1 - fraction)))
+-                .font(.footnote.weight(.semibold)).pigFigures()
+-                .frame(minWidth: 56, alignment: .trailing)
+-            if buttons.bar.contains(.skipBreak) {
+-                barButton(PlayerButtonText.skipBreak, icon: PlayerButtonText.icon(.skipBreak), red: false) { model.skipBreak() }
+-                    .accessibilityIdentifier("recording.skipBreak")
+-            }
+-            if buttons.bar.contains(.goLive) {
+-                barButton(RecordingGoLive.label, icon: RecordingGoLive.icon, red: true) { model.goLive() }
+-                    .accessibilityIdentifier("recording.goLive")
+-            }
+-        }
+-    }
+ }
+ #endif
+diff --git a/PigTVTests/BrandRulesTests.swift b/PigTVTests/BrandRulesTests.swift
+index 1763fe19..8f65c58a 100644
+--- a/PigTVTests/BrandRulesTests.swift
++++ b/PigTVTests/BrandRulesTests.swift
+@@ -38,7 +38,7 @@ final class BrandRulesTests: XCTestCase {
+         "CustomPlayer.swift", "PlayerControls.swift", "PlayerExtras.swift", "PlayerShared.swift",
+         "RecordingPlayer.swift", "RecordingTouchChrome.swift", "PlayerTVViews.swift",
+         // 1.10.0: the iPad players.
+-        "PadPlayerViews.swift", "PadPlayerChrome.swift",
++        "PadPlayerViews.swift", "PadPlayerChrome.swift", "PlayerPhone.swift",
+     ]
+ 
+     private struct Line { let file: String; let number: Int; let text: String }
+diff --git a/PigTVTests/PlayerPhoneTests.swift b/PigTVTests/PlayerPhoneTests.swift
+new file mode 100644
+index 00000000..af46b7b1
+--- /dev/null
++++ b/PigTVTests/PlayerPhoneTests.swift
+@@ -0,0 +1,247 @@
++#if os(iOS)
++import SwiftUI
++import XCTest
++@testable import PigBase
++@testable import PigState
++@testable import PlayerCore
++@testable import PlayerUI
++@testable import SportCore
++
++/// The iPhone's slim card (iPhone design spec, section 5; `iphone-design/6-player`, B1 and B2): its numbers.
++final class PlayerPhoneLayoutTests: XCTestCase {
++    private let layout = PlayerPhoneLayout.self
++    /// The board's phone, sideways.
++    private let phone = CGSize(width: 844, height: 390)
++    private let safe = EdgeInsets(top: 0, leading: 59, bottom: 21, trailing: 59)
++    /// The other iPhones PigTV runs on, sideways, with their safe areas.
++    private var phones: [(CGSize, EdgeInsets)] {
++        [(phone, safe), (CGSize(width: 956, height: 440), EdgeInsets(top: 20, leading: 62, bottom: 21, trailing: 62)),
++         (CGSize(width: 874, height: 402), EdgeInsets(top: 20, leading: 62, bottom: 21, trailing: 62)),
++         (CGSize(width: 667, height: 375), EdgeInsets())]
++    }
++
++    func testTheCardIsTheBoards() {
++        XCTAssertEqual(layout.card(in: phone, safe: safe), CGRect(x: 59, y: 256, width: 726, height: 113))
++        XCTAssertEqual(layout.transportCentre(in: phone, card: layout.card(in: phone, safe: safe)), CGPoint(x: 422, y: 165))
++        XCTAssertEqual(layout.pillTop(safe: safe), 16)
++        XCTAssertEqual(layout.cell(cardWidth: 726, count: 5), 58)
++    }
++
++    /// The notch is on one side: the card stays in the middle whichever way the phone is turned.
++    func testTheCardIsTheSameBothWaysRound() {
++        let left = layout.card(in: phone, safe: EdgeInsets(top: 0, leading: 59, bottom: 21, trailing: 0))
++        let right = layout.card(in: phone, safe: EdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 59))
++        XCTAssertEqual(left, right)
++        XCTAssertEqual(left.midX, 422)
++    }
++
++    func testFourRowsShowAboveTheCardOnEveryIPhone() {
++        XCTAssertEqual(layout.listHeight(count: 9), layout.listHeight(count: 4), "the fifth game scrolls")
++        XCTAssertLessThan(layout.listHeight(count: 2), layout.listHeight(count: 3))
++        XCTAssertEqual(layout.tracksHeight(rows: 20, sections: 2), layout.listHeight(count: 4), "many subtitles scroll too")
++        for (size, safe) in phones {
++            let card = layout.card(in: size, safe: safe)
++            let list = layout.list(card: card, height: layout.listHeight(count: 9))
++            XCTAssertGreaterThanOrEqual(list.minY, 0, "\(size)")
++            XCTAssertLessThan(list.maxY, card.minY, "\(size)")
++            XCTAssertLessThan(list.maxX, card.maxX, "\(size)")
++            XCTAssertEqual(list.width, 330, "\(size)")
++        }
++    }
++
++    func testTheTransportIsClearOfThePillsAndTheCard() {
++        let look = PlayerControlLook.phone()
++        for (size, safe) in phones {
++            let card = layout.card(in: size, safe: safe)
++            let y = layout.transportCentre(in: size, card: card).y
++            XCTAssertGreaterThanOrEqual(y - look.pauseCircle / 2, layout.pillTop(safe: safe) + look.pillHeight, "\(size)")
++            XCTAssertLessThan(y + look.pauseCircle / 2, card.minY, "\(size)")
++        }
++    }
++
++    /// An iPad window too narrow for the iPad's card: who is playing over the buttons, all five inside it.
++    func testANarrowWindowHasTwoTiersAndFitsFiveButtons() {
++        for width: CGFloat in [320, 375, 507] {
++            let card = layout.card(in: CGSize(width: width, height: 1000), safe: EdgeInsets(top: 24, leading: 0, bottom: 20, trailing: 0))
++            XCTAssertEqual(layout.tiers(cardWidth: card.width), 2)
++            let cell = layout.cell(cardWidth: card.width, count: 5)
++            XCTAssertGreaterThanOrEqual(cell, 44, "\(width)")
++            XCTAssertLessThanOrEqual(cell * 5 + layout.buttonGap * 4 + layout.inset * 2, card.width, "\(width)")
++            let bar = layout.recordingBar(cardWidth: card.width, slots: 1)
++            XCTAssertGreaterThan(bar.upperBound - bar.lowerBound, 40, "\(width): a bar to drag")
++        }
++        XCTAssertEqual(layout.tiers(cardWidth: 635), 1, "the smallest iPhone, sideways, has one")
++    }
++
++    /// The parts the two players share are the iPad's sizes unless the iPhone's player asks for its own.
++    func testTheIPadsPartsKeepTheirSizes() {
++        let pad = PlayerControlLook.pad
++        XCTAssertEqual([pad.buttonCell, pad.buttonCircle, pad.buttonLabel, pad.buttonLabelGap], [80, 52, 12, 6])
++        XCTAssertEqual([pad.skipCircle, pad.pauseCircle, pad.skipOffset], [60, 80, 120])
++        XCTAssertEqual([pad.pillHeight, pad.pillText, pad.barPillHeight, pad.barPillText], [44, 15, 36, PigType.secondary])
++        XCTAssertEqual([pad.circleType, pad.circleTypeLong], [PigType.cardTitle, PigType.secondary])
++        XCTAssertFalse(pad.plain, "glass, with its symbols")
++        XCTAssertTrue(PlayerControlLook.phone().plain)
++    }
++
++    @MainActor
++    func testAudioAndSubtitlesListsOnlyWhatThereIsToChoose() {
++        func track(_ id: String) -> PlaybackModel.MediaTrack { .init(id: id, name: id, selected: false) }
++        XCTAssertEqual(PlayerPhoneTracks.sections(audio: [track("a")], subtitles: [track("off"), track("en")]).map(\.title), ["Subtitles"],
++                       "one sound track is not a choice")
++        XCTAssertEqual(PlayerPhoneTracks.sections(audio: [track("a"), track("b")], subtitles: []).map(\.title), ["Audio"])
++    }
++}
++
++/// The real players in a sideways iPhone's window, on the offline fixtures.
++@MainActor
++final class PlayerPhoneTests: XCTestCase {
++    private static let size = CGSize(width: 844, height: 390)
++    private var screen: HostedScreen?
++
++    override func tearDown() async throws {
++        screen?.close()
++        screen = nil
++    }
++
++    private struct Live: View {
++        let app: AppModel
++        let playback: PlaybackModel
++        let browse: BrowseModel
++        @State var state = PadPlayerChromeState()
++        var body: some View {
++            PadLivePlayerChrome(playback: playback, app: app, browse: browse, pip: nil, slim: true, state: $state, close: {}, touch: {})
++        }
++    }
++
++    private struct Recorded: View {
++        let model: RecordingPlayerModel
++        @StateObject var pip = PiPHandle()
++        @State var state = PadPlayerChromeState()
++        var body: some View {
++            PadRecordingChrome(model: model, pip: pip, slim: true, state: $state, close: {}, touch: {})
++        }
++    }
++
++    private func live(sport: Bool, oneFeed: Bool = false) throws -> (HostedScreen, AppModel) {
++        let app = AppModel()
++        app.injectPlayerFixture(media: nil, sportFront: sport)
++        if oneFeed { app.zapList = [try XCTUnwrap(app.playback).channel] }
++        if sport { app.injectPlayerGamesFixture(PlayerGamesFixture.front(), playing: PlayerGamesFixture.playing) }
++        let shown = try HostedScreen(Live(app: app, playback: try XCTUnwrap(app.playback), browse: try XCTUnwrap(app.browse)),
++                                     size: Self.size)
++        screen = shown
++        return (shown, app)
++    }
++
++    private func recorded(live: Bool) throws -> HostedScreen {
++        let recording = try JSONDecoder().decode(Recording.self, from: Data(
++            #"{"id":7,"title":"Evening film","channel_name":"Seven","status":"\#(live ? "recording" : "completed")","started_at":1766300000000}"#.utf8))
++        let client = APIClient(address: try ServerAddress(AppModel.unreachableFixtureServer), token: "fixture")
++        let model = RecordingPlayerModel(recording: recording, client: client)
++        model.playReviewMedia(URL(fileURLWithPath: "/dev/null"), live: live)
++        let shown = try HostedScreen(Recorded(model: model), size: Self.size)
++        screen = shown
++        return shown
++    }
++
++    private func press(_ screen: HostedScreen, _ identifier: String, file: StaticString = #filePath, line: UInt = #line) async throws {
++        let element = try await screen.find(identifier, file: file, line: line)
++        XCTAssertTrue(element.press(), "\(identifier) does nothing", file: file, line: line)
++    }
++
++    func testAGameHasItsScoreAndButtonsOnOneCard() async throws {
++        let (screen, _) = try live(sport: true)
++        let score = try await screen.find("player.card.score")
++        XCTAssertEqual(score.label, "21 – 17")
++        XCTAssertTrue(screen.exists("player.card.clock"))
++        XCTAssertFalse(screen.exists("player.card.grey"), "no league or channel line")
++        XCTAssertFalse(screen.exists("player.pad.favourite"), "the favourite is a channel's")
++        let names = ["player.pad.record", "player.pad.lastChannel", "player.pad.liveGames", "player.pad.quality"]
++        let card = try await screen.find("player.pad.card").frame
++        var last = score.frame.maxX
++        for name in names {
++            let button = try await screen.find(name)
++            XCTAssertGreaterThan(button.frame.minX, last, "\(name): left to right after the score")
++            XCTAssertTrue(card.insetBy(dx: -1, dy: -1).contains(button.frame), "\(name) \(button.frame) in \(card)")
++            XCTAssertGreaterThanOrEqual(min(button.frame.width, button.frame.height), 44, name)
++            last = button.frame.minX
++        }
++        XCTAssertLessThan(card.height, Self.size.height / 3, "under a third of the picture")
++    }
++
++    func testQualityIsPressedOnlyWhenThereIsAChoice() async throws {
++        for oneFeed in [false, true] {
++            let (screen, app) = try live(sport: true, oneFeed: oneFeed)
++            XCTAssertEqual(app.playerGameChannels.count > 1, !oneFeed)
++            let quality = try await screen.find("player.pad.quality")
++            XCTAssertEqual(quality.isEnabled, !oneFeed)
++            screen.close()
++        }
++    }
++
++    /// The panel round the list a row is in: the scroll view as it is on the screen, and the panel's padding. (The panel's own
++    /// name is its scroll view's, which a test inside the app may not see.)
++    private func panel(_ screen: HostedScreen, _ prefix: String) async throws -> CGRect {
++        try await screen.until("the list") { !screen.identifiers(startingWith: prefix).isEmpty }
++        let rows = screen.elements.filter { $0.identifier.hasPrefix(prefix) }.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
++        var found: [CGRect] = [], views: [UIView] = [screen.window]
++        while let view = views.popLast() {
++            let frame = view.convert(view.bounds, to: screen.window)
++            if view is UIScrollView, rows.contains(where: frame.contains) { found.append(frame) }
++            views += view.subviews
++        }
++        let list = try XCTUnwrap(found.min { $0.width * $0.height < $1.width * $1.height }, "no list round \(prefix)")
++        return list.insetBy(dx: -PlayerPhoneLayout.listPadding, dy: -PlayerPhoneLayout.listPadding)
++    }
++
++    func testLiveGamesOpensAboveTheCardWithoutTheGamePlaying() async throws {
++        let (screen, _) = try live(sport: true)
++        try await screen.find("player.playPause")
++        try await press(screen, "player.pad.liveGames")
++        let list = try await panel(screen, "player.pad.game.")
++        let card = try await screen.find("player.pad.card").frame
++        XCTAssertEqual(list.width, 330, accuracy: 1)
++        XCTAssertLessThan(list.maxY, card.minY, "all of it clears the card")
++        XCTAssertGreaterThanOrEqual(list.minY, 0)
++        try await screen.until("the transport makes room") { !screen.exists("player.playPause") }
++        XCTAssertTrue(screen.exists("player.pad.game.fixture:f1-mex"), "a race too")
++        XCTAssertTrue(screen.exists("player.pad.game.fixture:nba-lal-bos"))
++        XCTAssertFalse(screen.exists("player.pad.game.\(PlayerGamesFixture.playing)"), "the game playing is not listed")
++        let row = try await screen.find("player.pad.game.fixture:nfl-kc-buf")
++        XCTAssertTrue(row.label.contains("Chiefs") && row.label.contains("Bills"), row.label)
++        XCTAssertFalse(row.label.contains("14"), "a game being recorded gives no score away: \(row.label)")
++        try await press(screen, "player.pad.liveGames")
++        try await screen.until("the button closes it") { screen.identifiers(startingWith: "player.pad.game.").isEmpty }
++        try await screen.find("player.playPause", "the transport is back")
++    }
++
++    func testLiveTVHasTheProgrammeFavouriteAndChannels() async throws {
++        let (screen, app) = try live(sport: false)
++        let title = try await screen.find("player.card.title")
++        let playback = try XCTUnwrap(app.playback)
++        XCTAssertEqual(title.label, playback.programme(at: Date())?.title)
++        XCTAssertTrue(screen.exists("player.card.time"))
++        XCTAssertTrue(screen.exists("player.pad.favourite"))
++        XCTAssertFalse(screen.exists("player.pad.liveGames"))
++        XCTAssertTrue(screen.exists("player.live"))
++        for gone in ["player.startOver", "player.otherChannels"] { XCTAssertFalse(screen.exists(gone), gone) }
++        XCTAssertFalse(screen.says("Go to number"))
++        try await press(screen, "player.channels")
++        let list = try await panel(screen, "player.pad.channel.")
++        let card = try await screen.find("player.pad.card").frame
++        XCTAssertLessThan(list.maxY, card.minY)
++    }
++
++    func testARecordingHasAutoSkipAndItsTitle() async throws {
++        let screen = try recorded(live: false)
++        let title = try await screen.find("player.card.title")
++        XCTAssertEqual(title.label, "Evening film")
++        XCTAssertTrue(screen.exists("player.card.time"))
++        for name in ["recording.close", "recording.playPause", "recording.autoSkip"] { XCTAssertTrue(screen.exists(name), name) }
++        XCTAssertFalse(screen.exists("player.pad.record"))
++        XCTAssertFalse(screen.exists("recording.goLive"), "it is finished")
++        XCTAssertTrue(screen.elements.contains { $0.label == "Back 10 seconds" }, "10 seconds, as on the iPad")
++    }
++}
++#endif
+-- 
+2.43.0
+

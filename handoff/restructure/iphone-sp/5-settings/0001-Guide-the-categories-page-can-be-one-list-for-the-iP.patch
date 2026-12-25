@@ -1,0 +1,64 @@
+From 827fd39dfefa65f2101d52c41f8ee7c228eaa831 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 05:09:42 +0000
+Subject: [PATCH 1/7] Guide: the categories page can be one list, for the
+ iPhone's Settings
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/GuideUI/GuidePadViews.swift | 18 +++++++++++++-----
+ 1 file changed, 13 insertions(+), 5 deletions(-)
+
+diff --git a/PigKit/Sources/GuideUI/GuidePadViews.swift b/PigKit/Sources/GuideUI/GuidePadViews.swift
+index 298d4f8c..0e37f0d7 100644
+--- a/PigKit/Sources/GuideUI/GuidePadViews.swift
++++ b/PigKit/Sources/GuideUI/GuidePadViews.swift
+@@ -194,6 +194,8 @@ struct GuidePadCategoryList: View {
+ /// page's (`GuideCategoriesModel`), so each change saves the whole list as there (a drag saves once, at its drop).
+ package struct GuideCategoriesTouchPage: View {
+     @ObservedObject package var model: GuideCategoriesModel
++    /// The iPhone's: one list the page's width (`iphone-design/9-settings`); the iPad splits it in two.
++    package let oneColumn: Bool
+     /// The ≡ drag under way: the dragged category and the order previewed (saved at the drop, cleared at any other end).
+     @State private var drag = GuideCategoryDrag()
+     /// Codex r2: the ≡ handles' drag delegate, one for the editor's life (a row's own would go when a drag across the
+@@ -213,13 +215,18 @@ package struct GuideCategoriesTouchPage: View {
+             if let failed = model.failed, !model.fresh {
+                 PigErrorState(failure: failed, retry: { await model.refresh() }, identifier: "settings.categories.error")
+             } else if let categories = model.categories {
+-                let columns = GuideCategoryColumns.split(arranged(categories))
++                let rows = arranged(categories)
++                let columns = GuideCategoryColumns.split(rows)
+                 ScrollView {
+                     HStack(alignment: .top, spacing: Self.columnGap) {
+-                        column(columns.left, id: "left")
+-                        column(columns.right, id: "right")
++                        if oneColumn {
++                            column(rows, id: "all")
++                        } else {
++                            column(columns.left, id: "left")
++                            column(columns.right, id: "right")
++                        }
+                     }
+-                    .padding(.horizontal, SettingsMetrics.pagePadding)
++                    .padding(.horizontal, oneColumn ? PigPageHeaderMetrics.edge : SettingsMetrics.pagePadding)
+                     .padding(.top, Self.topLine)
+                     .padding(.bottom, PigSpacing.xl)
+                     .animation(reduceMotion ? nil : PigMotion.reorder, value: drag.order)
+@@ -331,8 +338,9 @@ package struct GuideCategoriesTouchPage: View {
+         func performDrop(info: DropInfo) -> Bool { page.commitDrag() }
+     }
+ 
+-    package init(model: GuideCategoriesModel) {
++    package init(model: GuideCategoriesModel, oneColumn: Bool = false) {
+         _model = ObservedObject(wrappedValue: model)
++        self.oneColumn = oneColumn
+     }
+ }
+ 
+-- 
+2.43.0
+

@@ -1,0 +1,250 @@
+From b7b61f0036f761f5ba8543d3b6cf1d84b089225f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 05:15:49 +0000
+Subject: [PATCH 1/6] Player: the shared controls take their sizes and plate
+ from a look
+
+The iPad's stay as they were (PlayerControlLook.pad); the iPhone's slim card sets its own next.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/PlayerUI/PadPlayerModel.swift | 25 ++++++
+ PigKit/Sources/PlayerUI/PadPlayerViews.swift | 90 ++++++++++++++------
+ 2 files changed, 89 insertions(+), 26 deletions(-)
+
+diff --git a/PigKit/Sources/PlayerUI/PadPlayerModel.swift b/PigKit/Sources/PlayerUI/PadPlayerModel.swift
+index f8cf4705..792c9a28 100644
+--- a/PigKit/Sources/PlayerUI/PadPlayerModel.swift
++++ b/PigKit/Sources/PlayerUI/PadPlayerModel.swift
+@@ -212,6 +212,31 @@ nonisolated enum PadPlayerLayout {
+     static let pillTopGap: CGFloat = 16
+ }
+ 
++// MARK: The controls' sizes
++
++/// The sizes and the plate of the parts the iPad's and the iPhone's players share (`PadCardButton`, `PadGlassPill`,
++/// `PadTransport`, `PadBarPill`): the iPad's glass at its P4 and P5 sizes, or the iPhone's slim card's (PlayerPhone.swift).
++nonisolated struct PlayerControlLook: Equatable, Sendable {
++    var buttonCell = PadPlayerLayout.buttonCell
++    var buttonCircle = PadPlayerLayout.buttonCircle
++    var buttonLabel = PadPlayerLayout.buttonLabel
++    var buttonLabelGap = PadPlayerLayout.buttonLabelGap
++    /// The symbol, or up to two characters, in a button's circle; and three or more characters.
++    var circleType = PigType.cardTitle
++    var circleTypeLong = PigType.secondary
++    var skipCircle = PadPlayerLayout.skipCircle
++    var pauseCircle = PadPlayerLayout.pauseCircle
++    var skipOffset = PadPlayerLayout.skipOffset
++    var pillHeight = PadPlayerLayout.pillHeight
++    var pillText = PadPlayerLayout.pillText
++    var barPillHeight: CGFloat = 36
++    var barPillText = PigType.secondary
++    /// The iPhone: words alone in the pills, and dark plates in place of glass (they read over a bright pitch).
++    var plain = false
++
++    static let pad = PlayerControlLook()
++}
++
+ // MARK: Lists (P6)
+ 
+ /// The lists the card's buttons open (Live games, Quality, Channels): above their button, attached by a caret, over a light
+diff --git a/PigKit/Sources/PlayerUI/PadPlayerViews.swift b/PigKit/Sources/PlayerUI/PadPlayerViews.swift
+index 6c8a35d8..d8223eb3 100644
+--- a/PigKit/Sources/PlayerUI/PadPlayerViews.swift
++++ b/PigKit/Sources/PlayerUI/PadPlayerViews.swift
+@@ -33,6 +33,39 @@ extension View {
+     }
+ }
+ 
++extension EnvironmentValues {
++    /// The players' control sizes and plate: the iPad's unless the iPhone's player sets its own.
++    var playerControlLook: PlayerControlLook {
++        get { self[PlayerControlLookKey.self] }
++        set { self[PlayerControlLookKey.self] = newValue }
++    }
++}
++
++private struct PlayerControlLookKey: EnvironmentKey {
++    static let defaultValue = PlayerControlLook.pad
++}
++
++/// What a pill or a round transport button sits on: clear glass on the iPad, a dark plate on the iPhone.
++private struct PlayerControlPlate<Outline: Shape>: ViewModifier {
++    let shape: Outline
++    var interactive = true
++    /// The transport's plate is lighter: its symbols are large and the picture's middle stays in view.
++    var light = false
++    @Environment(\.playerControlLook) private var look
++
++    @ViewBuilder func body(content: Content) -> some View {
++        if look.plain {
++            if light {
++                content.background(Color.pigMediaCanvas.opacity(0.62), in: shape) // brand: scrim (behind a large symbol, no text)
++            } else {
++                content.background(Color.pigMediaPanel, in: shape)
++            }
++        } else {
++            content.padGlass(clear: true, interactive: interactive, in: shape)
++        }
++    }
++}
++
+ /// The card's glass panel: regular glass, radius 28 (Layout).
+ struct PadCardSurface<Content: View>: View {
+     let size: CGSize
+@@ -56,7 +89,9 @@ struct PadCardSurface<Content: View>: View {
+ /// circle (the live count, the playing quality).
+ struct PadCardButton: View {
+     /// Words in the circle: the live count or "4K" at 20, three or more characters ("–", "12+") a step smaller.
+-    static func circleType(_ text: String) -> CGFloat { text.count > 2 ? PigType.secondary : PigType.cardTitle }
++    static func circleType(_ text: String, look: PlayerControlLook = .pad) -> CGFloat {
++        text.count > 2 ? look.circleTypeLong : look.circleType
++    }
+ 
+     let button: PadPlayerButton
+     var icon: String? = nil
+@@ -67,31 +102,31 @@ struct PadCardButton: View {
+     var value: String? = nil
+     var identifier: String? = nil
+     let action: () -> Void
++    @Environment(\.playerControlLook) private var look
+ 
+     var body: some View {
+-        let layout = PadPlayerLayout.self
+         Button(action: action) {
+-            VStack(spacing: layout.buttonLabelGap) {
++            VStack(spacing: look.buttonLabelGap) {
+                 ZStack {
+                     Circle().fill(open ? Color.pigMediaAccent : PlayerButtonFill.rest)
+                     if let circleText {
+                         Text(circleText)
+-                            .font(.system(size: Self.circleType(circleText), weight: .bold)).pigFigures()
++                            .font(.system(size: Self.circleType(circleText, look: look), weight: .bold)).pigFigures()
+                             .lineLimit(1).minimumScaleFactor(0.6)
+                             .padding(.horizontal, PigSpacing.xs)
+                     } else {
+-                        Image(systemName: icon ?? button.icon).font(.system(size: PigType.cardTitle, weight: .semibold))
++                        Image(systemName: icon ?? button.icon).font(.system(size: look.circleType, weight: .semibold))
+                     }
+                 }
+-                .frame(width: layout.buttonCircle, height: layout.buttonCircle)
++                .frame(width: look.buttonCircle, height: look.buttonCircle)
+                 .foregroundStyle(open ? Color.pigOnAccent : Color.pigMediaText)
+                 Text(label ?? button.label)
+-                    .font(.system(size: layout.buttonLabel, weight: .semibold))
++                    .font(.system(size: look.buttonLabel, weight: .semibold))
+                     .multilineTextAlignment(.center).lineLimit(2)
+                     .fixedSize(horizontal: false, vertical: true)
+                     .foregroundStyle(Color.pigMediaText)
+             }
+-            .frame(width: layout.buttonCell, alignment: .top)
++            .frame(width: look.buttonCell, alignment: .top)
+             .contentShape(Rectangle())
+         }
+         .buttonStyle(PlayerPressStyle())
+@@ -274,12 +309,13 @@ struct PadBarPill: View {
+     var red = false
+     var white = false
+     let action: () -> Void
++    @Environment(\.playerControlLook) private var look
+ 
+     var body: some View {
+         Button(action: action) {
+             Text(title)
+-                .font(.system(size: PigType.secondary, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+-                .padding(.horizontal, PigSpacing.m).frame(height: 36)
++                .font(.system(size: look.barPillText, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
++                .padding(.horizontal, PigSpacing.m).frame(height: look.barPillHeight)
+                 .background(Capsule().fill(red ? Color.pigDanger : white ? Color.pigMediaText : PlayerButtonFill.prominent))
+                 .foregroundStyle(white ? Color.pigMediaCanvas : Color.pigMediaText)
+                 .frame(minHeight: 44)
+@@ -314,21 +350,21 @@ struct PadTransport: View {
+     let back: () -> Void
+     let playPause: () -> Void
+     let forward: () -> Void
++    @Environment(\.playerControlLook) private var look
+ 
+     var body: some View {
+-        let layout = PadPlayerLayout.self
+         ZStack {
+             if canSkip {
+-                circle("gobackward.10", label: "Back 10 seconds", size: layout.skipCircle, action: back)
+-                    .offset(x: -layout.skipOffset)
+-                circle("goforward.10", label: "Forward 10 seconds", size: layout.skipCircle, action: forward)
+-                    .offset(x: layout.skipOffset)
++                circle("gobackward.10", label: "Back 10 seconds", size: look.skipCircle, action: back)
++                    .offset(x: -look.skipOffset)
++                circle("goforward.10", label: "Forward 10 seconds", size: look.skipCircle, action: forward)
++                    .offset(x: look.skipOffset)
+             }
+-            circle(paused ? "play.fill" : "pause.fill", label: paused ? "Play" : "Pause", size: layout.pauseCircle,
++            circle(paused ? "play.fill" : "pause.fill", label: paused ? "Play" : "Pause", size: look.pauseCircle,
+                    action: playPause)
+                 .accessibilityIdentifier(playPauseID)
+         }
+-        .frame(width: layout.skipOffset * 2 + layout.skipCircle, height: layout.pauseCircle)
++        .frame(width: look.skipOffset * 2 + look.skipCircle, height: look.pauseCircle)
+     }
+ 
+     private func circle(_ icon: String, label: String, size: CGFloat, action: @escaping () -> Void) -> some View {
+@@ -340,7 +376,7 @@ struct PadTransport: View {
+                 .contentShape(Circle())
+         }
+         .buttonStyle(PlayerPressStyle())
+-        .padGlass(clear: true, interactive: true, in: Circle())
++        .modifier(PlayerControlPlate(shape: Circle(), light: true))
+         .accessibilityLabel(label)
+     }
+ }
+@@ -353,24 +389,25 @@ struct PadGlassPill: View {
+     let icon: String
+     var iconOnly = false
+     let action: () -> Void
++    @Environment(\.playerControlLook) private var look
+ 
+     var body: some View {
+         Button(action: action) {
+             Group {
+-                if iconOnly {
+-                    Image(systemName: icon).frame(width: PadPlayerLayout.pillHeight)
++                if iconOnly, !look.plain {
++                    Image(systemName: icon).frame(width: look.pillHeight)
+                 } else {
+                     Text(title).padding(.horizontal, PigSpacing.l)
+                 }
+             }
+-            .font(.system(size: PadPlayerLayout.pillText, weight: .semibold))
++            .font(.system(size: look.pillText, weight: .semibold))
+             .lineLimit(1)
+             .foregroundStyle(Color.pigMediaText)
+-            .frame(height: PadPlayerLayout.pillHeight)
+-            .contentShape(Capsule())
++            .frame(height: look.pillHeight)
++            .contentShape(Capsule().inset(by: min(0, (look.pillHeight - PigTouch.minTarget) / 2)))
+         }
+         .buttonStyle(PlayerPressStyle())
+-        .padGlass(clear: true, interactive: true, in: Capsule())
++        .modifier(PlayerControlPlate(shape: Capsule()))
+         .accessibilityLabel(title)
+     }
+ }
+@@ -378,10 +415,11 @@ struct PadGlassPill: View {
+ /// A short message over the picture, above the card (favourite saved, record set, no other games live).
+ struct PadNotice: View {
+     let text: String
++    @Environment(\.playerControlLook) private var look
+     var body: some View {
+         Text(text).font(.system(size: PigType.secondary, weight: .semibold)).foregroundStyle(Color.pigMediaText)
+-            .padding(.horizontal, PigSpacing.l).frame(height: PadPlayerLayout.pillHeight)
+-            .padGlass(clear: true, in: Capsule())
++            .padding(.horizontal, PigSpacing.l).frame(height: look.pillHeight)
++            .modifier(PlayerControlPlate(shape: Capsule(), interactive: false))
+             .accessibilityIdentifier("player.pad.notice")
+     }
+ }
+-- 
+2.43.0
+

@@ -1,0 +1,219 @@
+From d77250a91ddcd411b8621844bfdd6f016d6ba230 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 09:01:46 +0000
+Subject: [PATCH 6/7] Settings: what Codex found on the iPhone's pages (round
+ 1)
+
+Undo of a tile's follow stops only what that press added, and only while it is unchanged; a save that ends late never
+closes a step opened again.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/SettingsUI/SettingsPhone.swift |  3 +-
+ PigKit/Sources/SettingsUI/SettingsView.swift  |  2 +-
+ .../SportCore/SportFollowSettingsModel.swift  | 25 +++++++++++----
+ .../SportUI/SettingsSportHomeView.swift       | 17 +++++-----
+ PigTVTests/SettingsPhoneTests.swift           | 21 ++++++++++++
+ PigTVTests/SettingsSportHomeTests.swift       | 32 +++++++++++++++++++
+ 6 files changed, 84 insertions(+), 16 deletions(-)
+
+diff --git a/PigKit/Sources/SettingsUI/SettingsPhone.swift b/PigKit/Sources/SettingsUI/SettingsPhone.swift
+index a1796e7c..ddd21561 100644
+--- a/PigKit/Sources/SettingsUI/SettingsPhone.swift
++++ b/PigKit/Sources/SettingsUI/SettingsPhone.swift
+@@ -12,7 +12,8 @@ import SportUI
+ /// A page moved to from the menu, or one further in (an older server's names for a sport).
+ nonisolated enum SettingsPhoneRoute: Hashable, Sendable {
+     case page(SettingsPage)
+-    case step(SettingsPadStep)
++    /// `opening`: which opening of it, so a save that ends after it was left never closes the same step opened again.
++    case step(SettingsPadStep, opening: UUID = UUID())
+ }
+ 
+ nonisolated enum SettingsPhoneMetrics {
+diff --git a/PigKit/Sources/SettingsUI/SettingsView.swift b/PigKit/Sources/SettingsUI/SettingsView.swift
+index 69c00869..be81669b 100644
+--- a/PigKit/Sources/SettingsUI/SettingsView.swift
++++ b/PigKit/Sources/SettingsUI/SettingsView.swift
+@@ -309,7 +309,7 @@ package struct LibrarySettings: View {
+                 SettingsPhonePageHeader(back: "Settings", title: item.title) { back(from: route) }
+                 pageView(item)
+                     .environment(\.settingsSteps, SettingsStepActions(open: { phonePath.append(.step($0)) }, close: {}))
+-            case .step(let step):
++            case .step(let step, _):
+                 SettingsPhonePageHeader(back: SettingsPage.sport.title, title: stepTitle(step)) { back(from: route) }
+                 stepView(step).settingsPushedPage()
+                     .environment(\.settingsSteps, SettingsStepActions(open: { phonePath.append(.step($0)) },
+diff --git a/PigKit/Sources/SportCore/SportFollowSettingsModel.swift b/PigKit/Sources/SportCore/SportFollowSettingsModel.swift
+index fe40a84a..b6e22374 100644
+--- a/PigKit/Sources/SportCore/SportFollowSettingsModel.swift
++++ b/PigKit/Sources/SportCore/SportFollowSettingsModel.swift
+@@ -878,14 +878,25 @@ final package class SportFollowSettingsModel: ObservableObject {
+     /// 1.19.0 Codex R1 (medium): while its stop's Undo is open, the stopped entry comes back instead (`followingSport`);
+     /// its snapshot is kept until the sport is followed again (a press that was not saved can be tried again, or Undone).
+     @discardableResult
+-    package func followSportNow(_ sport: String) async -> Bool {
+-        guard canEdit else { message = Self.cannotChange; return false }
++    package func followSportNow(_ sport: String) async -> Bool { await followSportAdding(sport).followed }
++
++    /// `followSportNow`, and what this press added for its own Undo: nil when the save found the sport followed already (on
++    /// another device), or brought back a stopped one.
++    package func followSportAdding(_ sport: String) async -> (followed: Bool, added: SportFollows.Entry?) {
++        guard canEdit else { message = Self.cannotChange; return (false, nil) }
+         let stopped = stoppedSports[sport]
+-        await save { [catalog] in SettingsSportHome.followingSport($0, sport, stopped: stopped, catalog: catalog) }
++        let adds = SaveDecision<Bool>()
++        let added = SaveDecision<SportFollows.Entry>()
++        await save({ [catalog] state in
++            adds.value = stopped == nil && state.entry(sport) == nil
++            return SettingsSportHome.followingSport(state, sport, stopped: stopped, catalog: catalog)
++        }, kept: { answer in
++            if adds.value == true { added.value = answer.entry(sport) }
++        })
+         let followed = entry(sport) != nil
+         if followed, let stopped { forgetStopped(stopped) }
+         if followed { PigHaptic.play(.follow) }
+-        return followed
++        return (followed, followed ? added.value : nil)
+     }
+ 
+     /// #436 (Board D2): a followed sport's tile pressed: the sport stopped at once, no question (Q4: act, then Undo),
+@@ -893,7 +904,8 @@ final package class SportFollowSettingsModel: ObservableObject {
+     /// they book nothing, Q2, and they resume with the Undo). An older server (no `sportTeamIds`) books every
+     /// competition for them, so there the stop waits while a team rule of the sport records (as Choose competitions'
+     /// last competition did, Codex fix check #408). -> the entry and its place for Undo; nil when nothing was stopped.
+-    package func stopFollowingNow(_ sport: String) async -> SettingsSportHome.RemovedSport? {
++    /// `only`: an Undo of following it stops the entry it added, never one changed since (a competition or a team chosen).
++    package func stopFollowingNow(_ sport: String, only: SportFollows.Entry? = nil) async -> SettingsSportHome.RemovedSport? {
+         guard canEdit else { message = Self.cannotChange; return nil }
+         let decided = SaveDecision<SettingsSportHome.RemovedSport>()
+         let blocked = SaveDecision<Bool>()
+@@ -922,7 +934,8 @@ final package class SportFollowSettingsModel: ObservableObject {
+         // 1.19.0 Codex R2 (high): the stop's snapshot is kept the moment the server confirms it, before the tile shows
+         // Off (the names and suggestions are read after that), so a press in that window restores the entry.
+         let known = await save({ state in
+-            guard let index = state.sports.firstIndex(where: { $0.sport == sport }) else { return nil }
++            guard let index = state.sports.firstIndex(where: { $0.sport == sport }),
++                  only == nil || state.sports[index] == only else { return nil }
+             decided.value = SettingsSportHome.RemovedSport(entry: state.sports[index], index: index)
+             return SportFollowLogic.removeSport(state, sport)
+         }, check: check, kept: { [self] answer in
+diff --git a/PigKit/Sources/SportUI/SettingsSportHomeView.swift b/PigKit/Sources/SportUI/SettingsSportHomeView.swift
+index 456cf740..f81427e6 100644
+--- a/PigKit/Sources/SportUI/SettingsSportHomeView.swift
++++ b/PigKit/Sources/SportUI/SettingsSportHomeView.swift
+@@ -249,11 +249,12 @@ enum SettingsSportUndo {
+                             undone: { Task { await model.restoreSport(removed) } }, commit: { model.forgetStopped(removed) })
+     }
+ 
+-    /// The iPhone: a sport followed from its tile. Undo stops it again, and leaves no Undo of its own.
+-    static func followed(_ sport: String, model: SportFollowSettingsModel, presenter: AppPresenter) {
+-        presenter.offerUndo(SettingsSportHome.followed(sport), key: "followed:\(sport)", undone: {
++    /// The iPhone: a sport followed from its tile. Undo stops it again (unless it has changed since), and leaves no Undo of
++    /// its own.
++    static func followed(_ added: SportFollows.Entry, model: SportFollowSettingsModel, presenter: AppPresenter) {
++        presenter.offerUndo(SettingsSportHome.followed(added.sport), key: "followed:\(added.sport)", undone: {
+             Task {
+-                if let removed = await model.stopFollowingNow(sport) { model.forgetStopped(removed) }
++                if let removed = await model.stopFollowingNow(added.sport, only: added) { model.forgetStopped(removed) }
+             }
+         }, commit: {})
+     }
+@@ -776,12 +777,12 @@ package struct SettingsSportHomePage: View {
+             popUp = .competitions(sport)
+         case .follow(let sport, let opensCompetitions):
+             Task {
+-                // A stop just undone by this press comes back as it was: that is the Undo, so it offers none of its own.
+-                let restores = model.stoppedSports[sport] != nil
+-                guard await model.followSportNow(sport) else { return }
++                let result = await model.followSportAdding(sport)
++                guard result.followed else { return }
+                 SettingsSportUndo.restoredByTile(sport, presenter: presenter)
+                 if offersUndo {
+-                    if !restores { SettingsSportUndo.followed(sport, model: model, presenter: presenter) }
++                    // None for a stop this press brought back (that is the Undo), nor for a sport another device had followed.
++                    if let added = result.added { SettingsSportUndo.followed(added, model: model, presenter: presenter) }
+                     return
+                 }
+                 // Opened once the sport is followed (a pop-up whose sport is not followed closes, `closeIfGone`).
+diff --git a/PigTVTests/SettingsPhoneTests.swift b/PigTVTests/SettingsPhoneTests.swift
+index 2865f9ec..b07d5098 100644
+--- a/PigTVTests/SettingsPhoneTests.swift
++++ b/PigTVTests/SettingsPhoneTests.swift
+@@ -39,6 +39,27 @@ final class SettingsPhoneRulesTests: XCTestCase {
+ }
+ 
+ #if os(iOS)
++/// Fails before the review's fix: a save that ended after its step was left closed the same step opened again.
++final class SettingsPhoneRouteTests: XCTestCase {
++    func testEachOpeningOfAStepIsItsOwn() {
++        XCTAssertNotEqual(SettingsPhoneRoute.step(.follow("Football")), .step(.follow("Football")))
++        XCTAssertEqual(SettingsPhoneRoute.page(.sport), .page(.sport))
++    }
++
++    /// Fails before the review's fix: the iPhone's Settings hid a category that its Guide went on listing.
++    @MainActor
++    func testACategoryHiddenInSettingsLeavesTheIPhonesGuide() {
++        let wasPad = PadIdiom.isPad
++        PadIdiom.isPad = false
++        defer { PadIdiom.isPad = wasPad }
++        let app = AppModel()
++        app.setCategories([PigBase.Category(rawID: "news", sourceId: 1, name: "News", channelCount: 3),
++                           PigBase.Category(rawID: "kids", sourceId: 1, name: "Kids", channelCount: 2, hidden: true)])
++        XCTAssertEqual(app.categories.map(\.name), ["News"])
++        XCTAssertEqual(app.hiddenCategories.map(\.name), ["Kids"])
++    }
++}
++
+ /// The real page in an iPhone's window, on the offline fixture (Football and Cricket followed; Arsenal, Liverpool,
+ /// Australia).
+ @MainActor
+diff --git a/PigTVTests/SettingsSportHomeTests.swift b/PigTVTests/SettingsSportHomeTests.swift
+index ec267819..da235b00 100644
+--- a/PigTVTests/SettingsSportHomeTests.swift
++++ b/PigTVTests/SettingsSportHomeTests.swift
+@@ -1626,6 +1626,38 @@ final class SettingsSportStopTests: XCTestCase {
+         XCTAssertEqual(model.entry("Football")?.teams, [], "no favourite revived")
+     }
+ 
++    /// Fails before the iPhone review's fix (high): Undo of a tile's follow stopped the sport whatever it had become, so one
++    /// followed on another device, or given a team since, lost everything it held.
++    func testUndoOfAFollowOnlyStopsWhatThatPressAdded() async throws {
++        let server = Server()
++        let http = try http(server)
++        defer { http.stop() }
++        let both = server.follows.value
++        server.follows.value = #"{"spoilerFree":false,"sports":[{"sport":"Cricket","leagues":["Cricket"],"teams":[]}]}"#
++        let client = APIClient(address: try ServerAddress(http.baseURL), token: "fixture", info: try info(teamIds: true), accountID: 1)
++        let model = SportFollowSettingsModel(client: client, defaults: defaults)
++        _ = await model.load()
++        XCTAssertNil(model.entry("Football"))
++        server.follows.value = both // another device follows it, with Arsenal
++        let late = await model.followSportAdding("Football")
++        XCTAssertTrue(late.followed)
++        XCTAssertNil(late.added, "no Undo")
++        XCTAssertEqual(model.entry("Football")?.teams, ["Arsenal"], "as the other device left it")
++
++        let removed = await model.stopFollowingNow("Football")
++        model.forgetStopped(try XCTUnwrap(removed))
++        let fresh = await model.followSportAdding("Football")
++        let added = try XCTUnwrap(fresh.added)
++        var changed = added
++        changed.teams = ["Arsenal"]
++        let kept = await model.stopFollowingNow("Football", only: changed)
++        XCTAssertNil(kept, "changed since: left alone")
++        XCTAssertNotNil(model.entry("Football"))
++        let undone = await model.stopFollowingNow("Football", only: added)
++        XCTAssertNotNil(undone)
++        XCTAssertNil(model.entry("Football"))
++    }
++
+     /// Codex fix check (#408): an older server (no `sportTeamIds`) books every competition for a team rule whose maker
+     /// follows none of its sport's: there the sport is not stopped while one records, and the page says why.
+     func testAnOlderServerKeepsASportWhileItsTeamsRecord() async throws {
+-- 
+2.43.0
+

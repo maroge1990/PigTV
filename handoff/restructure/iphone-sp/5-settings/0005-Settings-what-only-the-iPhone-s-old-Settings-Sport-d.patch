@@ -1,0 +1,734 @@
+From c209167dbdd1951eb680a0da2840af5dcdfa2873 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 05:10:34 +0000
+Subject: [PATCH 5/7] =?UTF-8?q?Settings:=20what=20only=20the=20iPhone's=20?=
+ =?UTF-8?q?old=20Settings=20=E2=80=BA=20Sport=20drew=20goes?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/SportCore/SettingsSport.swift  |   2 +-
+ PigKit/Sources/SportCore/SportTeamRow.swift   |   4 -
+ .../SportUI/SportFollowSettingsView.swift     | 485 +-----------------
+ PigTVTests/PolishTests.swift                  |  12 -
+ PigTVTests/SettingsSportTests.swift           |  17 -
+ PigTVTests/SportTeamRowTests.swift            |  18 -
+ docs/ARCHITECTURE.md                          |  24 +-
+ docs/areas/search-settings.md                 |   4 +-
+ 8 files changed, 16 insertions(+), 550 deletions(-)
+
+diff --git a/PigKit/Sources/SportCore/SettingsSport.swift b/PigKit/Sources/SportCore/SettingsSport.swift
+index c82c6205..27fecf3c 100644
+--- a/PigKit/Sources/SportCore/SettingsSport.swift
++++ b/PigKit/Sources/SportCore/SettingsSport.swift
+@@ -3,7 +3,7 @@ import Combine
+ import PigBase
+ 
+ // Settings › Sport (D-44 batch 6, R5-SetSport-*): Score delay and the logos beside your sports. The rest of the page
+-// (Hide scores, your sports in order, suggestions, Add a sport) is `SportSettingsSection` over `SportFollowSettingsModel`.
++// is `SettingsSportHomePage` over `SportFollowSettingsModel`.
+ 
+ /// Score delay's steps: 0–300 seconds in tens (C-O `scoreDelaySeconds`). Pure (`SettingsSportTests`).
+ nonisolated package enum ScoreDelay {
+diff --git a/PigKit/Sources/SportCore/SportTeamRow.swift b/PigKit/Sources/SportCore/SportTeamRow.swift
+index aea29921..13127051 100644
+--- a/PigKit/Sources/SportCore/SportTeamRow.swift
++++ b/PigKit/Sources/SportCore/SportTeamRow.swift
+@@ -54,10 +54,6 @@ nonisolated package struct SportTeamRow: Equatable, Sendable {
+         #endif
+     }
+ 
+-    /// 1.12.0 (Codex R2 #12, Q5b C): whether the Settings › Sport overview's followed names (`FollowedNames`) carry a ★:
+-    /// the iPhone only, as its team row. The Apple TV and the iPad show no ★ anywhere in Settings › Sport.
+-    package static func overviewShowsStar(isPad: Bool) -> Bool { !isSwitch(isPad: isPad) }
+-
+     package init(name: String, records: Bool, on: Bool, canEdit: Bool, busy: Bool, by: String) {
+         self.name = name
+         self.records = records
+diff --git a/PigKit/Sources/SportUI/SportFollowSettingsView.swift b/PigKit/Sources/SportUI/SportFollowSettingsView.swift
+index 8feb61bb..1cdaf965 100644
+--- a/PigKit/Sources/SportUI/SportFollowSettingsView.swift
++++ b/PigKit/Sources/SportUI/SportFollowSettingsView.swift
+@@ -6,11 +6,8 @@ import PlayerCore
+ import PlayerUI
+ import SportCore
+ 
+-// Settings › Sport (#200, C-U, D-41): the account's sports, leagues and teams, the spoiler-free switch, league suggestions
+-// and "Record every game", as the web's "Your sport" panel. tvOS first: surface rows like Labs, each sport a detail page
+-// (`detailCover`); on iPad and iPhone a Form section whose rows push their pages. #317: that Form is always in edit mode
+-// (the reorder handles always show), where a NavigationLink does not open, so its rows are buttons that set a
+-// `SportSettingsRoute`, which the page outside the Form pushes.
++// Settings › Sport (#200, C-U, D-41): Score delay, a sport's names (an older server's Add favourite), and one sport's page
++// with its leagues and teams. The page itself is `SettingsSportHomeView.swift` on every device.
+ 
+ // MARK: Questions
+ 
+@@ -107,12 +104,7 @@ extension View {
+ 
+ // MARK: Settings section
+ 
+-/// Settings › Sport (D-44 batch 6, R5-SetSport-*), only with the server's `sportFollows` flag. Round 53
+-/// (`SettingsSportOrder`): "Scores" first (Hide scores, then Score delay: a row with its value that opens its own page),
+-/// then your sport in the account's order (numbered on the TV; each with its leagues and its followed teams or people,
+-/// their logos where the loaded Sport data has them, else monograms, a ★ after each on the iPhone only), the league suggestions and Add a
+-/// sport. On the TV a sport opens its page as a cover; on iOS it is pushed.
+-/// A page one level down from Settings › Sport: a cover on the TV, pushed on iOS (by the page, outside its Form).
++/// A page one level down from Settings › Sport: a cover on the TV.
+ package enum SportSettingsRoute: Identifiable, Hashable {
+     case sport(String)
+     case addSport
+@@ -120,384 +112,6 @@ package enum SportSettingsRoute: Identifiable, Hashable {
+     package var id: Self { self }
+ }
+ 
+-package struct SportSettingsSection: View {
+-    @ObservedObject package var model: SportFollowSettingsModel
+-    /// The signed-in user's name, for "(set by …)" on a rule someone else made.
+-    package let me: String?
+-    /// The loaded Sport front page's follows, for their cached logos (C-R `follows[].logo`).
+-    package var frontFollows: [SportFront.Follow] = []
+-    /// Owned by the page, which pushes Score delay's page on iOS.
+-    @ObservedObject package var delay: ScoreDelaySetting
+-    /// The page open one level down (the page owns it: on iOS it pushes it from outside the Form).
+-    @Binding package var route: SportSettingsRoute?
+-
+-    #if os(iOS)
+-    /// The page a route opens (iPhone, iPad). 1.12.0 (Codex R2 #1): static, so the caller passes the cached follows.
+-    @ViewBuilder
+-    package static func destination(_ route: SportSettingsRoute, model: SportFollowSettingsModel, delay: ScoreDelaySetting,
+-                            me: String?, frontFollows: [SportFront.Follow]) -> some View {
+-        switch route {
+-        case .sport(let sport): SportFollowScreen(model: model, sport: sport, me: me, frontFollows: frontFollows)
+-        case .addSport: SportAddSportScreen(model: model) { _ in }
+-        case .scoreDelay: SportScoreDelayScreen(delay: delay)
+-        }
+-    }
+-    #endif
+-
+-    #if os(tvOS)
+-    /// The sport whose page opens once Add a sport has closed.
+-    @State private var afterClose = PendingUntil<String>()
+-    /// Build 2 D10/D14 (M4 option A): the sport being moved (hold Select), nil when none.
+-    @State private var reorder: SportReorder?
+-    /// The order just dropped, shown until its save answers, so the rows do not jump back while it is sent.
+-    @State private var savingOrder: [String]?
+-    /// The focused sport row: kept on the lifted one while it moves.
+-    @FocusState private var focusedSport: String?
+-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+-    #endif
+-
+-    package var body: some View {
+-        content
+-            #if os(tvOS)
+-            .detailCover(item: $route, onDismiss: {
+-                // #49 (#280): the new sport's page, to choose its leagues, once Add a sport has gone (it waited 600 ms).
+-                if let added = afterClose.take() { route = .sport(added) }
+-            }) { route in
+-                switch route {
+-                case .sport(let sport): SportFollowScreen(model: model, sport: sport, me: me, frontFollows: frontFollows)
+-                case .scoreDelay: SportScoreDelayScreen(delay: delay)
+-                case .addSport: SportAddSportScreen(model: model) { added in
+-                    if let added, !model.isOneLeague(added) { afterClose.request(added) }
+-                    self.route = nil
+-                }
+-                }
+-            }
+-            #endif
+-            .task { await model.load() }
+-            .task { await delay.load() }
+-            // The offline fixtures apply theirs after the page has appeared.
+-            .onReceive(model.$follows) { _ in if model.isFixture { delay.useFixture() } }
+-    }
+-
+-    @ViewBuilder
+-    private var content: some View {
+-        #if os(tvOS)
+-        VStack(alignment: .leading, spacing: PigSpacing.s) {
+-            statusLines
+-            if let follows = model.follows {
+-                ForEach(SettingsSportOrder.parts(empty: model.state.showsEmpty, suggestions: !model.offline && !model.suggestions.isEmpty,
+-                                                 canAdd: !model.unfollowedSports.isEmpty, scoreDelay: delay.shown), id: \.self) { part in
+-                    switch part {
+-                    case .hideScores:
+-                        // Round 53 (R53TvSettingsSport): "Scores" first, Hide scores then Score delay; no page title
+-                        // (the selected menu row already says Sport).
+-                        heading("Scores", id: "settings.sport.heading.scores")
+-                        spoilerRow(follows.spoilerFree).focusSection().disabled(reorder != nil)
+-                    case .yourSport:
+-                        yourSportsHeading.padding(.top, PigSpacing.xs)
+-                        // D10/D14: while a sport moves, the rows show the move's order and renumber live.
+-                        ForEach(Array(shownSports(follows).enumerated()), id: \.element.sport) { index, entry in
+-                            sportRow(entry, number: index + 1)
+-                        }
+-                    case .empty:
+-                        // #280 (E1): Add a sport is its one action.
+-                        PigEmptyState(title: PageWords.noSportsTitle, text: PageWords.noSportsText,
+-                                      action: model.canEdit ? PigStateAction(label: PageWords.addSport) { route = .addSport } : nil,
+-                                      identifier: "settings.sport.empty")
+-                    // While a sport moves, only it takes focus (Up and Down move it, not the focus).
+-                    case .suggestions:
+-                        ForEach(model.suggestions) { SportSuggestionRow(model: model, suggestion: $0) }.disabled(reorder != nil)
+-                    case .addSport: addSportRow.disabled(reorder != nil)
+-                    case .scoreDelay: scoreDelayLink.disabled(reorder != nil)
+-                    }
+-                }
+-            } else { loadingOrFailed }
+-        }
+-        // D14: the other rows slide past the moving sport (0.3 s); none under Reduce Motion.
+-        .animation(reduceMotion ? nil : PigMotion.reorder, value: reorder?.order)
+-        .onChange(of: focusedSport) { _, now in
+-            if let moving = reorder?.moving, now != moving { focusedSport = moving }
+-        }
+-        .onDisappear { reorder = nil }
+-        #else
+-        Section { statusLines }
+-        if let follows = model.follows {
+-            // Round 53: the scores first (Hide scores, Score delay), then your sport.
+-            Section {
+-                spoilerRow(follows.spoilerFree)
+-                // R9 (iPad): Score delay is edited here, in place; the iPhone opens its page.
+-                if delay.shown { if PadIdiom.isPad { SportScoreDelayRow(delay: delay) } else { scoreDelayLink } }
+-            }
+-            Section {
+-                // #317 (Mark, 14 Nov 2026): each sport always shows its reorder handle; the drop is saved at once.
+-                ForEach(follows.sports, id: \.sport) { entry in sportRow(entry) }
+-                    .onMove(perform: model.canEdit ? { from, to in Task { await model.moveSports(from: from, to: to) } } : nil)
+-                if model.state.showsEmpty {
+-                    // #280 (E1): its one action is the Add a sport row just below (a pushed page in this list).
+-                    PigEmptyState(title: PageWords.noSportsTitle, text: PageWords.noSportsText, identifier: "settings.sport.empty")
+-                        .listRowBackground(Color.clear)
+-                }
+-            } header: { yourSportsHeading }
+-            if !model.offline, !model.suggestions.isEmpty {
+-                Section { ForEach(model.suggestions) { SportSuggestionRow(model: model, suggestion: $0) } }
+-            }
+-            if !model.unfollowedSports.isEmpty { Section { addSportRow } }
+-        } else {
+-            Section { loadingOrFailed }
+-        }
+-        #endif
+-    }
+-
+-    /// #280: Score delay one level down: the row says its value and opens its page.
+-    @ViewBuilder
+-    private var scoreDelayLink: some View {
+-        let value = delay.preferences.map { ScoreDelay.text($0.scoreDelaySeconds) }
+-        #if os(tvOS)
+-        // Round 53: the row says its value (the shared ScoreDelaySetting the Settings summary reads) and opens its page.
+-        SportSurfaceRow(title: "Score delay", detail: nil, value: value) { route = .scoreDelay }
+-            .accessibilityIdentifier("settings.sport.delay")
+-        #else
+-        Button { route = .scoreDelay } label: {
+-            HStack {
+-                Text("Score delay").foregroundStyle(Color.primary)
+-                Spacer(minLength: 8)
+-                Text(value ?? "").pigFigures().foregroundStyle(.secondary)
+-                PushChevron()
+-            }
+-            .contentShape(Rectangle())
+-        }
+-        .buttonStyle(.plain)
+-        .listRowBackground(Color.pigRaised)
+-        .accessibilityIdentifier("settings.sport.delay")
+-        #endif
+-    }
+-
+-    @ViewBuilder
+-    private var statusLines: some View {
+-        if !model.message.isEmpty {
+-            SportStatusLine(text: model.message).accessibilityIdentifier("settings.sport.message")
+-        }
+-        if !delay.message.isEmpty {
+-            SportStatusLine(text: delay.message).accessibilityIdentifier("settings.sport.delay.message")
+-        }
+-        if model.follows != nil, model.offline {
+-            // #280 (R1): this device's last copy stays, with the slim notice.
+-            PigStaleNotice(since: nil, retry: { await model.load() }, identifier: "settings.sport.offline")
+-        }
+-    }
+-
+-    /// #280: before the first answer, the page's shape; with neither an answer nor a copy, the error (nothing polls this
+-    /// page, so its own 20 s retry is the only one).
+-    @ViewBuilder
+-    private var loadingOrFailed: some View {
+-        if let failure = model.state.failure {
+-            PigErrorState(failure: failure, retry: { await model.load() }, identifier: "settings.sport.failed")
+-                #if os(iOS)
+-                .listRowBackground(Color.clear)
+-                #endif
+-        } else {
+-            SettingsSportPlaceholder()
+-                #if os(iOS)
+-                .listRowBackground(Color.clear)
+-                #endif
+-        }
+-    }
+-
+-    private var yourSportsHeading: some View {
+-        // #317 (Mark, 14 Nov 2026): no "in your order"; the numbers (TV) and handles (iOS) show the order.
+-        heading("Your sport", id: "settings.sport.heading.yourSport")
+-    }
+-
+-    private func heading(_ title: String, id: String) -> some View {
+-        Text(title).font(SettingsSportType.heading).foregroundStyle(Color.pigText)
+-            .accessibilityAddTraits(.isHeader)
+-            .accessibilityIdentifier(id)
+-            .textCase(nil)
+-    }
+-
+-    private func spoilerRow(_ on: Bool) -> some View {
+-        #if os(tvOS)
+-        Button { Task { await model.setSpoilerFree(!on) } } label: {
+-            HStack(spacing: PigSpacing.m) {
+-                VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-                    Text("Hide scores").font(SettingsSportType.tileTitle)
+-                    Text("On every device").font(SettingsSportType.tileDetail)
+-                        .foregroundStyle(Color.pigSecondary).fixedSize(horizontal: false, vertical: true)
+-                }
+-                Spacer(minLength: 8)
+-                PigSwitch(on: on)
+-            }
+-            .padding(.horizontal, PigSpacing.l).padding(.vertical, PigSpacing.m)
+-            .frame(maxWidth: .infinity, minHeight: SettingsSportMetrics.tileHeight, alignment: .leading)
+-            .contentShape(Rectangle())
+-        }
+-        .buttonStyle(PigSurfaceButtonStyle(cornerRadius: PigRadius.card))
+-        .disabled(!model.canEdit)
+-        .settingsFirstFocus()
+-        .accessibilityIdentifier("settings.sport.spoilerFree")
+-        .accessibilityValue(on ? "On" : "Off")
+-        #else
+-        Toggle(isOn: Binding(get: { on }, set: { value in Task { await model.setSpoilerFree(value) } })) {
+-            Text("Hide scores")
+-        }
+-        .tint(Color.pigAccent)
+-        .listRowBackground(Color.pigRaised)
+-        .disabled(!model.canEdit)
+-        .accessibilityIdentifier("settings.sport.spoilerFree")
+-        #endif
+-    }
+-
+-    /// `number`: the sport's place in the account's order (rule 48), drawn before its name on the TV.
+-    private func sportRow(_ entry: SportFollows.Entry, number: Int = 0) -> some View {
+-        let leagues = entry.leagues.map(model.label).joined(separator: " · ")
+-        let names = SettingsSportLogos.names(entry, follows: frontFollows)
+-        #if os(tvOS)
+-        // Round 53 (R53TvSettingsSport): the number, the sport over its leagues, then its followed names (no ★ since 1.12.0).
+-        // Build 2 D10/D14: hold Select to lift it, Up/Down to move it, Select to drop it (saved), Menu to put it back.
+-        let lifted = reorder?.moving == entry.sport
+-        return Button { press(entry.sport) } label: {
+-            HStack(spacing: PigSpacing.m) {
+-                Text("\(number)").font(SettingsSportType.tileTitle).pigFigures().foregroundStyle(Color.pigSecondary)
+-                    .frame(width: SettingsSportMetrics.numberWidth, alignment: .leading)
+-                VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-                    Text(entry.sport).font(SettingsSportType.tileTitle).foregroundStyle(Color.pigText).lineLimit(1)
+-                    if !leagues.isEmpty {
+-                        Text(leagues).font(SettingsSportType.rowDetail).foregroundStyle(Color.pigSecondary).lineLimit(1)
+-                    }
+-                }
+-                Spacer(minLength: 12)
+-                FollowedNames(names: names, client: model.client)
+-            }
+-            .padding(.horizontal, PigSpacing.l).padding(.vertical, PigSpacing.s)
+-            .frame(maxWidth: .infinity, minHeight: SettingsSportMetrics.rowHeight, alignment: .leading)
+-            .contentShape(Rectangle())
+-        }
+-        .buttonStyle(PigSurfaceButtonStyle(cornerRadius: PigRadius.card))
+-        .focused($focusedSport, equals: entry.sport)
+-        // The hold lifts the sport; the Button keeps the plain press (open its page, or while moving, the drop).
+-        .simultaneousGesture(LongPressGesture(minimumDuration: SportReorder.holdSeconds).onEnded { _ in lift(entry.sport) })
+-        .disabled(reorder != nil && !lifted)
+-        .modifier(SportReorderLift(lit: lifted))
+-        .zIndex(lifted ? 1 : 0)
+-        .onMoveCommand(perform: lifted ? { direction in step(direction) } : nil)
+-        // Menu while moving puts the sport back and stays in Settings.
+-        .onExitCommand(perform: lifted ? { cancelMove() } : nil)
+-        // The displayed number is read too ("1, Football, …").
+-        .accessibilityLabel(["\(number)", entry.sport, leagues].filter { !$0.isEmpty }.joined(separator: ", "))
+-        .accessibilityValue(FollowedNames.spoken(names))
+-        .accessibilityIdentifier("settings.sport.row.\(entry.sport)")
+-        #else
+-        // #317: the reorder handle sits where the chevron was (edit mode); a tap anywhere else opens the sport.
+-        return Button { route = .sport(entry.sport) } label: {
+-            HStack(spacing: PigSpacing.m) {
+-                VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-                    Text(entry.sport).font(.headline).foregroundStyle(Color.primary)
+-                    Text(leagues).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+-                }
+-                Spacer(minLength: 8)
+-                FollowedNames(names: names, client: model.client)
+-            }
+-            .contentShape(Rectangle())
+-        }
+-        .buttonStyle(.plain)
+-        .listRowBackground(Color.pigRaised)
+-        .accessibilityIdentifier("settings.sport.row.\(entry.sport)")
+-        #endif
+-    }
+-
+-    #if os(tvOS)
+-    /// The sports in the order shown: the move's while a sport is lifted, the dropped order while it saves, else the account's.
+-    private func shownSports(_ follows: SportFollows) -> [SportFollows.Entry] {
+-        guard let order = reorder?.order ?? savingOrder else { return follows.sports }
+-        return SportFollowLogic.orderSports(follows, order).sports
+-    }
+-
+-    /// The hold on a sport: it lifts (one at a time, and only while changes can be saved).
+-    private func lift(_ sport: String) {
+-        guard reorder == nil, model.canEdit, let follows = model.follows else { return }
+-        let order = shownSports(follows).map(\.sport)
+-        var next = SportReorder(order: order)
+-        guard let index = order.firstIndex(of: sport), next.begin(index) else { return }
+-        reorder = next
+-        focusedSport = sport
+-    }
+-
+-    /// Select on a sport: its page, or while one is lifted, the drop (the hold's own release is not the drop).
+-    private func press(_ sport: String) {
+-        guard var current = reorder else { route = .sport(sport); return }
+-        switch current.press() {
+-        case .release:
+-            reorder = current
+-        case .drop(let save):
+-            reorder = nil
+-            guard let save else { return }
+-            savingOrder = save
+-            Task {
+-                await model.setSportOrder(save)
+-                if savingOrder == save { savingOrder = nil }
+-            }
+-        }
+-    }
+-
+-    /// Up or Down while a sport is lifted: it moves one place (not past either end).
+-    private func step(_ direction: MoveCommandDirection) {
+-        guard var current = reorder else { return }
+-        switch direction {
+-        case .up: current.move(.up)
+-        case .down: current.move(.down)
+-        default: return
+-        }
+-        reorder = current
+-    }
+-
+-    /// Menu while a sport is lifted: it goes back to where it was; nothing is saved.
+-    private func cancelMove() {
+-        guard var current = reorder else { return }
+-        current.cancel()
+-        reorder = nil
+-    }
+-    #endif
+-
+-    private var addSportRow: some View {
+-        #if os(tvOS)
+-        return Button { route = .addSport } label: {
+-            Text("Add a sport").font(SettingsSportType.tileTitle)
+-                .padding(.horizontal, PigSpacing.l).padding(.vertical, PigSpacing.s)
+-        }
+-        .buttonStyle(PigSurfaceButtonStyle(cornerRadius: PigRadius.card))
+-        .disabled(!model.canEdit)
+-        .accessibilityIdentifier("settings.sport.add")
+-        #else
+-        return Button { route = .addSport } label: {
+-            HStack {
+-                SettingsPlainLabel(title: "Add a sport", systemImage: "plus").foregroundStyle(Color.pigAccentText)
+-                Spacer(minLength: 8)
+-                PushChevron()
+-            }
+-            .contentShape(Rectangle())
+-        }
+-        .buttonStyle(.plain)
+-        .listRowBackground(Color.pigRaised)
+-        .disabled(!model.canEdit)
+-        .accessibilityIdentifier("settings.sport.add")
+-        #endif
+-    }
+-
+-    package init(
+-        model: SportFollowSettingsModel,
+-        me: String?,
+-        frontFollows: [SportFront.Follow] = [],
+-        delay: ScoreDelaySetting,
+-        route: Binding<SportSettingsRoute?>
+-    ) {
+-        _model = ObservedObject(wrappedValue: model)
+-        self.me = me
+-        self.frontFollows = frontFollows
+-        _delay = ObservedObject(wrappedValue: delay)
+-        _route = route
+-    }
+-}
+-
+ /// Score delay: −10, the delay, +10 (C-O; only where the server keeps it). #280: one level down from Settings › Sport.
+ struct SportScoreDelayRow: View {
+     @ObservedObject var delay: ScoreDelaySetting
+@@ -595,60 +209,6 @@ struct SportScoreDelayScreen: View {
+     }
+ }
+ 
+-/// Settings › Sport's order (round 53, R53TvSettingsSport): "Scores" first (Hide scores, then Score delay, a row with
+-/// its value that opens its page), then what you follow (or E1), then suggestions and Add a sport. Pure.
+-nonisolated enum SettingsSportOrder: Hashable, Sendable {
+-    case hideScores, yourSport, empty, suggestions, addSport, scoreDelay
+-
+-    static func parts(empty: Bool, suggestions: Bool, canAdd: Bool, scoreDelay: Bool) -> [SettingsSportOrder] {
+-        var parts: [SettingsSportOrder] = [.hideScores]
+-        if scoreDelay { parts.append(.scoreDelay) }
+-        parts.append(.yourSport)
+-        if empty { parts.append(.empty) } else {
+-            if suggestions { parts.append(.suggestions) }
+-            if canAdd { parts.append(.addSport) }
+-        }
+-        return parts
+-    }
+-}
+-
+-/// The followed teams or people beside a sport: up to two, each with its cached logo or a monogram, then "+n".
+-/// S4 (round 53, TV-TABS-DECISIONS §4): a followed name is on the follow tint (a ★ after it on the iPhone only since
+-/// 1.12.0, `SportTeamRow.overviewShowsStar`); the name itself is in the text colour (no rose text) and there is no outline.
+-private struct FollowedNames: View {
+-    let names: [SettingsSportLogos.Name]
+-    let client: APIClient
+-
+-    /// What VoiceOver (and the UI tests) read for the names: the star's meaning, then the names.
+-    static func spoken(_ names: [SettingsSportLogos.Name]) -> String {
+-        names.isEmpty ? "" : "Following " + names.map(\.name).joined(separator: ", ")
+-    }
+-
+-    var body: some View {
+-        HStack(spacing: SettingsSportMetrics.badge * 0.4) {
+-            ForEach(names.prefix(2), id: \.name) { name in
+-                HStack(spacing: SettingsSportMetrics.badge * 0.25) {
+-                    SportBadge(name: name.name, logo: name.logo, league: "", client: client, size: SettingsSportMetrics.badge)
+-                        .accessibilityHidden(true)
+-                    // 1.12.0 (Codex R2 #12, Q5b C): the ★ on the iPhone only; none on the Apple TV or the iPad.
+-                    (Text(name.name).foregroundStyle(Color.pigText)
+-                        + Text(SportTeamRow.overviewShowsStar(isPad: PadIdiom.isPad) ? " ★" : "").foregroundStyle(Color.pigAccent))
+-                        .font(SettingsSportType.follow).lineLimit(1)
+-                }
+-                .padding(.leading, SettingsSportMetrics.badge * 0.15).padding(.trailing, SettingsSportMetrics.badge * 0.35)
+-                .padding(.vertical, SettingsSportMetrics.badge * 0.15)
+-                .background(Color.pigAccent.opacity(SportSkeletonMetrics.followTint), in: Capsule())
+-                .accessibilityElement(children: .ignore)
+-                .accessibilityLabel("\(name.name), following")
+-            }
+-            if names.count > 2 {
+-                Text("+\(names.count - 2)").font(SettingsSportType.follow).pigFigures().foregroundStyle(Color.pigSecondary)
+-            }
+-        }
+-        .fixedSize()
+-    }
+-}
+-
+ #if os(tvOS)
+ /// Build 2 D14 (M4 option A): a sport lifted to move: a rose ring, a deeper shadow and scale 1.03 (no scale under
+ /// Reduce Motion). Not a focus look: the row is focused as well, and keeps the shared focus treatment. Also the lift of
+@@ -712,45 +272,6 @@ nonisolated enum SettingsSportType {
+     #endif
+ }
+ 
+-/// "NRL has Brisbane Broncos games too (the first Tue 4 Nov)." with Add / No thanks.
+-private struct SportSuggestionRow: View {
+-    @ObservedObject var model: SportFollowSettingsModel
+-    let suggestion: SportSuggestions.Suggestion
+-    @Environment(\.colorScheme) private var scheme
+-
+-    var body: some View {
+-        let text = Text(SportFollowLogic.suggestionText(suggestion))
+-        let buttons = Group {
+-            Button("Add \(suggestion.label)") { Task { await model.accept(suggestion) } }
+-                .accessibilityIdentifier("settings.sport.suggestion.add.\(suggestion.league)")
+-            Button("No thanks") { Task { await model.decline(suggestion) } }
+-                .accessibilityIdentifier("settings.sport.suggestion.decline.\(suggestion.league)")
+-        }
+-        .disabled(!model.canEdit)
+-        #if os(tvOS)
+-        HStack(spacing: PigSpacing.l) {
+-            text.fixedSize(horizontal: false, vertical: true)
+-            Spacer(minLength: 12)
+-            buttons
+-        }
+-        .font(.system(size: PigType.body))
+-        .padding(.horizontal, PigSpacing.l).padding(.vertical, PigSpacing.s)
+-        .background(Color.guideCell(scheme), in: RoundedRectangle(cornerRadius: PigRadius.compact))
+-        .focusSection()
+-        .accessibilityElement(children: .contain)
+-        .accessibilityIdentifier("settings.sport.suggestion")
+-        #else
+-        VStack(alignment: .leading, spacing: PigSpacing.s) {
+-            text
+-            HStack(spacing: PigSpacing.l) { buttons.settingsPadButton() }.buttonStyle(.borderless)
+-        }
+-        .listRowBackground(Color.pigRaised)
+-        .accessibilityElement(children: .contain)
+-        .accessibilityIdentifier("settings.sport.suggestion")
+-        #endif
+-    }
+-}
+-
+ // MARK: One sport
+ 
+ /// A followed sport: Stop following, its leagues (unless the catalogue has one), and its teams or people. Its order is
+diff --git a/PigTVTests/PolishTests.swift b/PigTVTests/PolishTests.swift
+index 4f02468e..7d0f4f5e 100644
+--- a/PigTVTests/PolishTests.swift
++++ b/PigTVTests/PolishTests.swift
+@@ -194,16 +194,4 @@ final class PolishTests: XCTestCase {
+         XCTAssertTrue(field.take(when: .password))
+         XCTAssertFalse(field.take(when: .password), "once")
+     }
+-
+-    // MARK: 9. Settings › Sport: common choices first
+-
+-    // Round 53 (R53TvSettingsSport): "Scores" (Hide scores, Score delay) first, then your sport, suggestions, Add a sport.
+-    func testSettingsSportPutsTheScoresFirstThenWhatYouFollow() {
+-        let parts = SettingsSportOrder.parts(empty: false, suggestions: true, canAdd: true, scoreDelay: true)
+-        XCTAssertEqual(parts, [.hideScores, .scoreDelay, .yourSport, .suggestions, .addSport])
+-        XCTAssertEqual(SettingsSportOrder.parts(empty: true, suggestions: true, canAdd: true, scoreDelay: false),
+-                       [.hideScores, .yourSport, .empty], "nothing followed: E1 and its Add a sport")
+-        XCTAssertFalse(SettingsSportOrder.parts(empty: false, suggestions: false, canAdd: false, scoreDelay: false).contains(.scoreDelay),
+-                       "no row on a server that keeps no score delay")
+-    }
+ }
+diff --git a/PigTVTests/SettingsSportTests.swift b/PigTVTests/SettingsSportTests.swift
+index 8b85bcb2..8cd24e8a 100644
+--- a/PigTVTests/SettingsSportTests.swift
++++ b/PigTVTests/SettingsSportTests.swift
+@@ -231,21 +231,4 @@ final class SettingsSportTests: XCTestCase {
+         XCTAssertEqual(SettingsSportLogos.names(cricket, follows: follows), [.init(name: "Australia", logo: nil)],
+                        "an older server's follow matches by league; only same-server cached logos are drawn")
+     }
+-
+-    /// 1.12.0 (Codex R2 #1): `SportSettingsSection.destination` is static, so it cannot read the instance's
+-    /// `frontFollows` (an iOS compile error); the caller passes them. The iPad split view's sport page gets them too.
+-    func testTheTouchSportRoutesAreGivenTheCachedFollows() throws {
+-        let section = try SourceFiles.text("SportFollowSettingsView.swift")
+-        let start = try XCTUnwrap(section.range(of: "static func destination(")).lowerBound
+-        let destination = String(section[start...].prefix(700))
+-        XCTAssertTrue(destination.contains("me: String?, frontFollows: [SportFront.Follow]) -> some View"),
+-                      "the static route takes the follows as an argument")
+-        let settings = try SourceFiles.text("SettingsView.swift")
+-        XCTAssertTrue(settings.contains("SportSettingsSection.destination(route, model: model, delay: delay, me: me, frontFollows: frontFollows)"),
+-                      "the pushed route (iPhone) passes the page's follows")
+-        let step = try XCTUnwrap(settings.range(of: "private func stepView(")).lowerBound
+-        let stepView = String(settings[step...].prefix(700))
+-        XCTAssertTrue(stepView.contains("frontFollows: model.browse?.sportFront.front?.follows ?? []"),
+-                      "the iPad split view's sport page takes the cached follows, not the empty default")
+-    }
+ }
+diff --git a/PigTVTests/SportTeamRowTests.swift b/PigTVTests/SportTeamRowTests.swift
+index 993e8d4b..52c776cf 100644
+--- a/PigTVTests/SportTeamRowTests.swift
++++ b/PigTVTests/SportTeamRowTests.swift
+@@ -64,24 +64,6 @@ final class SportTeamRowTests: XCTestCase {
+         XCTAssertFalse(source.contains("Label { Text(name) } icon: { Image(systemName: \"star.fill\")"), "no star on the team row")
+     }
+ 
+-    /// Codex R2 #12 (Q5b C): no ★ anywhere in Settings › Sport on the Apple TV and the iPad, the overview's followed
+-    /// names (`FollowedNames`) included; the iPhone keeps its ★. Before, the overview appended ★ on every device.
+-    func testTheOverviewsFollowedNamesHaveAStarOnTheIPhoneOnly() throws {
+-        XCTAssertFalse(SportTeamRow.overviewShowsStar(isPad: true), "no ★ on the iPad's overview")
+-        #if os(tvOS)
+-        XCTAssertFalse(SportTeamRow.overviewShowsStar(isPad: false), "no ★ on the Apple TV's overview")
+-        #else
+-        XCTAssertTrue(SportTeamRow.overviewShowsStar(isPad: false), "the iPhone keeps its ★")
+-        #endif
+-        let source = try SourceFiles.text("SportFollowSettingsView.swift")
+-        let start = try XCTUnwrap(source.range(of: "private struct FollowedNames: View {")).upperBound
+-        let end = try XCTUnwrap(source.range(of: "\n}\n", range: start..<source.endIndex)).lowerBound
+-        let overview = String(source[start..<end])
+-        XCTAssertFalse(overview.contains("+ Text(\" ★\")"), "the overview's ★ is never unconditional")
+-        XCTAssertTrue(overview.contains("SportTeamRow.overviewShowsStar(isPad: PadIdiom.isPad) ? \" ★\" : \"\""),
+-                      "the overview's ★ follows the device rule")
+-    }
+-
+     /// Codex R1 #9: touch draws the switch row on the iPad only; the iPhone's row (star, Unfollow, the toggle) is back.
+     func testTheIPhoneKeepsItsTeamRow() throws {
+         let source = try SourceFiles.text("SportFollowSettingsView.swift")
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 3596c701..8f926014 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -606,8 +606,10 @@ controls are not used for live play.
+ 
+ - **Settings** (`SettingsView.swift`): `SettingsMenu` (pure) lists Sport (only with `sportFollows`), Account, Appearance,
+   Labs, Diagnostics (tvOS only) and About, each with a summary ("2 sports · 3 follows", "mark · pigtv.local", "App 129 ·
+-  Server 0444"). The iPad (regular width) uses `NavigationSplitView`, the menu in its sidebar and the page in a
+-  `NavigationStack` beside it; the iPhone (compact) a `NavigationStack` whose list rows push the pages. On tvOS 27
++  Server 0444"). The iPad lays the menu and the page side by side. The iPhone (and a narrow iPad window) has the menu
++  alone (`SettingsPhoneMenu`), a tap moving to the page in a `NavigationStack` under its own "‹ Settings" and name
++  (`SettingsPhonePageHeader`); the navigation bar is hidden, so `SettingsSwipeBack` keeps the system's swipe from the left
++  edge. Which of the two is by the device, not the width: a large iPhone on its side reports the iPad's. On tvOS 27
+   `NavigationSplitView` inside the tab bar drew only its sidebar, full width, so the TV lays the menu (460 pt) and the
+   page side by side as two focus sections (`defaultFocus` lands on the selected item). Since Apple 201 (#279, the owner's
+   choice; brand 1.8: moving focus never selects) focus shows the section's read-only summary beside the menu
+@@ -620,10 +622,7 @@ controls are not used for live play.
+   own row (D-44's one confirmation, never a dialog): "Sign out of PigTV?" with Stay signed in (the rose primary, focused on
+   the TV; Menu does the same) and Sign out. Use a different server opens the same row and then Sign in at its server step
+   (`AppModel.signInAtServer`).
+-- **Settings › Sport** (`SportSettingsSection`, `SettingsSport.swift`): Hide scores and Score delay side by side (a Form
+-  section on iOS), then the followed sports in order (leagues, the first two followed names with the cached `/api/logo/`
+-  logo the loaded C-R front page gives each, `SettingsSportLogos`, else a monogram `SportBadge`), suggestions, Add a sport.
+-  Score delay (`ScoreDelaySetting`) is C-O's `sports/preferences` `scoreDelaySeconds`, hidden when that answers 404 (scores off): −10 / +10 within 0–300, sent with the revision read; a refused save reads it again and says so.
++- **Score delay** (Settings › Sport, `ScoreDelaySetting`) is C-O's `sports/preferences` `scoreDelaySeconds`, hidden when that answers 404 (scores off): −10 / +10 within 0–300, sent with the revision read; a refused save reads it again and says so.
+ - **Sign in** (`SignInView.swift`, `OnboardingView`): the stacked lockup, then step 1, the server's address, whose Continue
+   reaches `/api/info` (`AppModel.checkServer`), and step 2, the server as a chip (a check once reached) with Change and two
+   tiles: Pair with browser (recommended, the one rose primary, focused) and
+@@ -647,12 +646,9 @@ controls are not used for live play.
+   (`SettingsCompetitionsPopUp`): Following first (off stops following at once with the Undo toast), then its competitions
+   (no search). Pressing a tile not followed follows it with its first competition, joining the end of the followed tiles,
+   and opens its competitions at once when the catalogue has more than one (`opensCompetitions`). The T3 shots' hook
+-  `PIGTV_UI_TEST_SPORT_LIFTED=<sport>` opens the fixture with that tile lifted. Then My favourites. The iPhone shows the section after Appearance
+-  (`SportSettingsSection`, `SportFollowSettingsView.swift`) with league suggestions (Add / No thanks), "Hide scores", a
+-  row per followed sport (its leagues and names) and "Add a sport"; its sports, and a sport's leagues on its page, always
+-  show the system reorder handle and are dragged by it, saved at the drop (`setSportOrder`): the Form is always in edit
+-  mode, where a NavigationLink does not open, so its rows that open a page are buttons that set a
+-  `SportSettingsRoute` (or the search flag), pushed by `navigationDestination` outside the Form. A sport's page (`SportFollowScreen`, a
++  `PIGTV_UI_TEST_SPORT_LIFTED=<sport>` opens the fixture with that tile lifted. Then My favourites. The
++  iPhone's is the same page (`SettingsSportLook.phone`; iPhone design spec, section 8): Scores first, tiles and favourites
++  two across, no chevron, and a tile not followed is followed with Undo and opens no pop-up. A sport's page (`SportFollowScreen`, a
+   `detailCover` on tvOS, a NavigationLink on iOS): Stop following, its leagues (Remove, Add a league under the catalogue's headings; none for a one-league sport), its teams or players with "Record every
+   game" (a C-M `team` rule; only with `recordingRules` and for team sports) and Unfollow (on Apple TV and iPad since
+   1.12.0, item 12, Q5b C, `SportTeamRow.isSwitch`: the row is the switch, disc, name and the rose recording mark,
+@@ -833,9 +829,9 @@ with `BrandLayout.swift`). `AppIcon.icon/icon.json` is hand-maintained in Icon C
+   the iPad the whole row (`PigTouchSwitchRow`, at least 44 pt) or tile is tapped. A switch row reads as one element with
+   its label, "On"/"Off" and the toggle trait (`pigSwitchAccessibility`). Used by Settings › Sport (Hide scores, the team
+   pop-up, Choose competitions, the My sports tiles, Add favourite's results, whose rows lost their tint), Settings ›
+-  TV Guide › Categories (TV and iPad), Labs (no "On"/"Off" words) and Recordings › Recording rules (the rule's name and
++  TV Guide › Categories, Labs (no "On"/"Off" words) and Recordings › Recording rules (the rule's name and
+   switch are one control, Remove beside it; it was the system's green Toggle). Labs and the rules draw it on the iPhone
+-  too; the iPhone's Settings › Sport Form keeps the system Toggle. `PigSwitchTests`.
++  too. `PigSwitchTests`.
+ - **One two-way choice (#405, 1.19.0):** `PigTwoWayChoice` (`PigChoice.swift`), first on Upcoming's Following / All
+   events: two halves in a track (`pigChoiceTrack`, white 8 % on dark, with a 1 pt `pigChoiceLine` edge, white 16 %),
+   4 pt inside it and 6 pt apart. The chosen half is solid `pigChoiceChosen` (#F5F1F4) with `pigChoiceChosenText`
+diff --git a/docs/areas/search-settings.md b/docs/areas/search-settings.md
+index ac7b1a28..8d5b4fe6 100644
+--- a/docs/areas/search-settings.md
++++ b/docs/areas/search-settings.md
+@@ -3,7 +3,7 @@
+ | Looking for | File |
+ |---|---|
+ | Search | Apple TV `SearchTab`, iPad `SearchTabPad`, iPhone `SearchPhone` (over the tabs, opened in `LibraryView`); what both touch pages share `SearchTouchModel`; results and order `LibrarySearch`, `LibrarySearchModels` |
+-| Settings | `SettingsView` (menu and pages), iPad `SettingsPad` |
++| Settings | `SettingsView` (menu and pages), iPad `SettingsPad`, iPhone `SettingsPhone` (its menu, a page's header) |
+ | Settings › Sport | `SettingsSportHomeView`, `SportFollowSettingsView`; see [Sport](sport.md) |
+ | Sign in and pairing | `SignInView`; keeping the sign-in: `KeychainStore`, `AppModel` |
+ | Labs switches | `Labs` |
+@@ -14,7 +14,7 @@
+ 
+ **Unit tests:**
+ - Search: `LibrarySearchTests`, `SearchTabListTests`, `SearchPadLayoutTests`, `SearchPhoneTests`
+-- Settings: `SettingsMenuTests`, `SettingsPadTests`, `SettingsRecordingLoadTests`, `SettingsSport*Tests`
++- Settings: `SettingsMenuTests`, `SettingsPadTests`, `SettingsPhone*Tests`, `SettingsRecordingLoadTests`, `SettingsSport*Tests`
+ - Sign in: `SignIn*Tests`, `SessionTeardownTests`, `MinimumServerTests`, `ClientIdentityTests`
+ 
+ **Screen tests:** `SearchTabUITests`, `IPadSearchUITests`, `SettingsUITests`, `IPadSettingsUITests`, `SettingsSportPopUpsUITests`, `SignInUITests`,
+-- 
+2.43.0
+

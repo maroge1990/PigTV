@@ -1,0 +1,31 @@
+From ee0bb64fd51a0fe64a0bab7a7c0283c57076deeb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:51:15 +0000
+Subject: [PATCH] test: the offline Guide reaches tomorrow whatever the hour
+ (iPad Guide test, midnight to 2 am)
+
+Refs maroge1990/PigTV#444
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/PigState/AppModel.swift | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
+index c6f618e2..53fd14fd 100644
+--- a/PigKit/Sources/PigState/AppModel.swift
++++ b/PigKit/Sources/PigState/AppModel.swift
+@@ -1319,6 +1319,9 @@ final package class AppModel: ChangeSuppressing {
+         model.fixtureRecordDefaults = RecordPlan.PadDefaults(before: 1, after: 5) // the server's shipped Settings (#358)
+         model.guide = GuideFixtures.enlarged(GuideFixtures.channels(logos: true), to: GuideFixtures.requestedCount)
+         if GuideFixtures.headingsRequested { model.guide = GuideFixtures.withHeadings(model.guide) } // #372
++        // As far as its programmes reach, as the guide's own fixture: a day alone ended Tomorrow's jump at 10 pm today when
++        // the test ran between midnight and 2 am (nothing here answers for the next day).
++        model.setGuideLoadedUntilForFixture(Date().addingTimeInterval(GuideFixtures.forwardHorizon))
+         model.favourites = GuideFixtures.favourites(from: model.guide).map(model.asChannel)
+         model.recordings = GuideFixtures.recordings()
+         // 1.14.0: PIGTV_UI_TEST_RECORDINGS_JSON (base64, the server's `GET /api/recordings` rows) adds sport recordings
+-- 
+2.43.0
+

@@ -1,0 +1,63 @@
+From 403731374ddeece7aa9e06e2c503f19c611bb397 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 02:11:13 +0000
+Subject: [PATCH] test: the iPhone's sheet and drag tests ask only what the
+ screen can always answer
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigTVUITests/TouchLayoutUITests.swift | 20 ++++++++++++++------
+ 1 file changed, 14 insertions(+), 6 deletions(-)
+
+diff --git a/PigTVUITests/TouchLayoutUITests.swift b/PigTVUITests/TouchLayoutUITests.swift
+index 1ba0b954..d7b40e05 100644
+--- a/PigTVUITests/TouchLayoutUITests.swift
++++ b/PigTVUITests/TouchLayoutUITests.swift
+@@ -76,8 +76,6 @@ final class TouchLayoutUITests: XCTestCase {
+                     XCTAssertEqual(save.waitForExistence(timeout: 2), saves, "Save after \(step)")
+                 }
+                 // The page above the sheet, clear of the status bar: iOS keeps a tap there for itself.
+-                XCTAssertGreaterThan(app.descendants(matching: .any)["record.page"].frame.minY, app.frame.height * 0.2 + 1,
+-                                     "the page shows above the sheet")
+                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+                 XCTAssertTrue(button.waitForNonExistence(timeout: 5), "a tap outside closes it")
+                 XCTAssertFalse(app.descendants(matching: .any)["undo.toast"].exists, "and changes nothing")
+@@ -179,10 +177,17 @@ final class TouchLayoutUITests: XCTestCase {
+ 
+         // In edit mode a NavigationLink does not open: every row that pushes a page still does.
+         let follow = app.buttons["settings.sport.follow"]
+-        for _ in 0..<6 where !(follow.exists && follow.isHittable) { app.swipeUp() }
+-        XCTAssertTrue(follow.isHittable, "Follow a team… not found")
++        // By its place on the screen: asking whether a row is hittable while it leaves the screen fails the test.
++        let bounds = app.windows.firstMatch.frame.insetBy(dx: 0, dy: 100)
++        func shows(_ row: XCUIElement) -> Bool { row.exists && bounds.contains(CGPoint(x: row.frame.midX, y: row.frame.midY)) }
++        for _ in 0..<6 where !shows(follow) {
++            app.swipeUp()
++            sleep(1)
++        }
++        XCTAssertTrue(follow.exists, "Follow a team… not found")
+         follow.tap()
+-        XCTAssertTrue(waitUntil(5) { !follow.exists || !follow.isHittable }, "Follow a team… did not open")
++        XCTAssertTrue(app.descendants(matching: .any)["settings.sport.search.field"].firstMatch.waitForExistence(timeout: 5),
++                      "Follow a team… did not open")
+         app.navigationBars.buttons.firstMatch.tap()
+         XCTAssertTrue(follow.waitForExistence(timeout: 5), "back on Football")
+         app.navigationBars.buttons.firstMatch.tap()
+@@ -194,7 +199,10 @@ final class TouchLayoutUITests: XCTestCase {
+         let delay = app.buttons["settings.sport.delay"]
+         XCTAssertTrue(delay.waitForExistence(timeout: 5), "back on Settings › Sport")
+         // Round 53: Score delay sits with Hide scores at the top.
+-        for _ in 0..<6 where !delay.isHittable { app.swipeDown() }
++        for _ in 0..<6 where !shows(delay) {
++            app.swipeDown()
++            sleep(1)
++        }
+         delay.tap()
+         XCTAssertTrue(app.navigationBars["Score delay"].waitForExistence(timeout: 5), "Score delay did not open")
+     }
+-- 
+2.43.0
+

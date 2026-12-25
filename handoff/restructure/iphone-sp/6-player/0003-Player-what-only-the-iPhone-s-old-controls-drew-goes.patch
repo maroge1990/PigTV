@@ -1,0 +1,1503 @@
+From 7aec6e28002490ea6c57caaa7cadf11ac707b830 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 05:20:31 +0000
+Subject: [PATCH 3/6] Player: what only the iPhone's old controls drew goes
+
+The old touch controls, their side panel, the section pills and the rows only they used. No device draws any of it now.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/PigBase/PigRecordingMark.swift |   2 +-
+ PigKit/Sources/PlayerUI/PadPlayerChrome.swift |   2 +-
+ PigKit/Sources/PlayerUI/PlayerExtras.swift    | 702 +-----------------
+ PigKit/Sources/PlayerUI/PlayerShared.swift    | 110 ---
+ .../Sources/PlayerUI/SportSkeletonViews.swift | 218 ------
+ PigTVTests/BrandRulesTests.swift              |  10 +-
+ PigTVTests/LiveViewingTests.swift             |   7 +-
+ PigTVTests/PlayerGamesTests.swift             |  18 +-
+ PigTVTests/PlayerRowPanelTests.swift          |  16 +-
+ PigTVTests/PlayerSharedTests.swift            |   7 +-
+ PigTVUITests/TouchPlayerButtonsUITests.swift  |  24 +-
+ TESTING.md                                    |   2 +-
+ Tools/test.sh                                 |   2 +-
+ Tools/test_impact_test.py                     |   4 +-
+ docs/ARCHITECTURE.md                          |  48 +-
+ docs/areas/player.md                          |   5 +-
+ 16 files changed, 70 insertions(+), 1107 deletions(-)
+ delete mode 100644 PigKit/Sources/PlayerUI/SportSkeletonViews.swift
+
+diff --git a/PigKit/Sources/PigBase/PigRecordingMark.swift b/PigKit/Sources/PigBase/PigRecordingMark.swift
+index 8ce46550..8763c06a 100644
+--- a/PigKit/Sources/PigBase/PigRecordingMark.swift
++++ b/PigKit/Sources/PigBase/PigRecordingMark.swift
+@@ -3,7 +3,7 @@ import SwiftUI
+ // D-85 (APP-STANDARDS-ROLLOUT.md P2, P3): the two marks every screen outside Sport shares. A recording mark is rose
+ // (rules 13, 14, 41): a ring for "will record", a dot for "recording now" or "recorded, not watched", a half dot for
+ // "partly watched". Live is a red dot and red words (S1), never a badge; red means live only. Sport draws the same shapes
+-// with its own sizes (SportRecMark, SportCardMarkIcon).
++// with its own sizes (SportCardMarkIcon).
+ 
+ /// A recording mark's state, shape and words. Pure; tested (RecordingMarkTests).
+ nonisolated package enum PigRecordingState: String, CaseIterable, Equatable, Sendable {
+diff --git a/PigKit/Sources/PlayerUI/PadPlayerChrome.swift b/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
+index d416aa27..ea7bf27c 100644
+--- a/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
++++ b/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
+@@ -37,7 +37,7 @@ struct PadScreen {
+ package struct PadLivePlayerChrome: View {
+     @ObservedObject package var playback: PlaybackModel
+     package let app: AppModel
+-    /// Not observed (audit R05), as `TouchPlayerChrome`'s.
++    /// Not observed (audit R05): the controls draw the favourite heart and the EPG logo fallback.
+     package let browse: BrowseModel
+     package let pip: PiPHandle?
+     /// The iPhone's slim card (PlayerPhone.swift) in place of the iPad's card.
+diff --git a/PigKit/Sources/PlayerUI/PlayerExtras.swift b/PigKit/Sources/PlayerUI/PlayerExtras.swift
+index 4ff54741..94daffe5 100644
+--- a/PigKit/Sources/PlayerUI/PlayerExtras.swift
++++ b/PigKit/Sources/PlayerUI/PlayerExtras.swift
+@@ -6,649 +6,8 @@ import SportCore
+ import SwiftUI
+ import AVFoundation
+ 
+-// The iPhone/iPad player's own chrome. Build 29 matched the TV (Mark, on
+-// iPad: no "Tuning…", and the old channel sheet). Build 31 (Mark: "clashing
+-// between the new player and avkit, there are controls for both on screen …
+-// the new player controls are a bit small"): AVKit's controls are off
+-// (`showsPlaybackControls = false`) and PigTV's are the only ones:
+-// - `TouchPlayerChrome`: top bar (Close, channel, **Channels**; 18 Oct: no TV Guide pill, it only closed the player
+-//   like Close does),
+-//   centre transport (−15 s, play/pause, +15 s), and one bottom panel with
+-//   the programme, a draggable scrub bar over the seekable window
+-//   (`PlayerSeekWindow`), Go to live, and the actions (Favourite, Record,
+-//   Last channel, channel down/up, Go to number). All targets ≥ 44 pt, white
+-//   glyphs on dark translucent circles and pills.
+-// - `PlayerChannelPanel`: the TV's side channel list, as a translucent side
+-//   panel on iPad (regular width) or the same panel from the bottom edge on
+-//   iPhone (#334), opened from Channels; tap a row to switch (switchPlayback,
+-//   which releases the old stream first). A play from Sport has two lists
+-//   there instead, each from its own pill (Mark, 8 Dec 2026): Live games
+-//   (#334) and the game's Other channels (#348).
+-
+-/// The channel list: current channel highlighted and scrolled to. #334: for a play from Sport, the live games instead
+-/// (selecting one plays it on its preferred channel), on the same rows' panels; or (#348, `section`) the other channels
+-/// of the game playing.
+-struct PlayerChannelPanel: View {
+-    let app: AppModel
+-    var section: PlayerListSection = .liveGames
+-    /// The live games, as the panel's header counts them: `PlayerSidePanel` observes the models once for both (Codex
+-    /// review of 478, finding F).
+-    var games: [PlayerGame] = []
+-    let close: () -> Void
+-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+-
+-    var body: some View {
+-        if app.playerShowsGames, let browse = app.browse {
+-            gamesList(browse)
+-        } else {
+-            channelList
+-        }
+-    }
+-
+-    private func gamesList(_ browse: BrowseModel) -> some View {
+-        Group {
+-            let playing = PlayerGames.playing(games, eventID: app.sportPlay?.eventID, channelID: app.playback?.channel.id)
+-            let gameChannels = app.playerGameChannels
+-            let current = app.playback?.channel.id
+-            ScrollViewReader { proxy in
+-                ScrollView {
+-                    LazyVStack(spacing: PigSpacing.s) {
+-                        if section == .otherChannels {
+-                            // #348: the game's own channels (best first, the one playing marked): Watch another channel
+-                            // inside the player.
+-                            ForEach(gameChannels) { channel in
+-                                let isPlaying = channel.id == current
+-                                Button {
+-                                    if !isPlaying { app.switchPlayback(to: channel) }
+-                                    close()
+-                                } label: {
+-                                    PlayerChannelRow(channel: channel, browse: browse, highlighted: isPlaying,
+-                                                     playing: isPlaying, now: Date())
+-                                        .contentShape(Rectangle())
+-                                }
+-                                .buttonStyle(PlayerRowPressStyle())
+-                                .id(channel.id)
+-                            }
+-                        } else {
+-                            ForEach(Array(games.enumerated()), id: \.element.id) { index, game in
+-                                let isPlaying = index == playing
+-                                Button {
+-                                    if !isPlaying { app.playSportGame(game) }
+-                                    close()
+-                                } label: {
+-                                    PlayerGameRow(game: game, client: browse.client, highlighted: isPlaying, playing: isPlaying)
+-                                        .contentShape(Rectangle())
+-                                }
+-                                .buttonStyle(PlayerRowPressStyle())
+-                                .id(game.id)
+-                            }
+-                        }
+-                    }
+-                    .padding(.horizontal, PigSpacing.l).padding(.vertical, PigSpacing.m)
+-                }
+-                .scrollIndicators(.hidden)
+-                .playerListEdgeFade(!reduceTransparency)
+-                .onAppear {
+-                    if section == .otherChannels {
+-                        if let current { proxy.scrollTo(current, anchor: .center) }
+-                    } else if let playing, games.indices.contains(playing) {
+-                        proxy.scrollTo(games[playing].id, anchor: .center)
+-                    }
+-                }
+-            }
+-        }
+-        .environment(\.colorScheme, .dark)
+-        // Kept fresh while the panel is open (the Sport pages rest under the player).
+-        .task { await browse.sportFront.keepFresh(preferences: browse.f1Page) }
+-    }
+-
+-    private var channelList: some View {
+-        let current = app.playback?.channel.id
+-        return TimelineView(.periodic(from: .now, by: 30)) { context in
+-            ScrollViewReader { proxy in
+-                ScrollView {
+-                    LazyVStack(spacing: PigSpacing.s) {
+-                        ForEach(app.playerChannels) { channel in
+-                            let playing = channel.id == current
+-                            Button {
+-                                if !playing { app.switchPlayback(to: channel) }
+-                                close()
+-                            } label: {
+-                                PlayerChannelRow(channel: channel, browse: app.browse, highlighted: playing,
+-                                                 playing: playing, now: context.date)
+-                                    .contentShape(Rectangle())
+-                            }
+-                            .buttonStyle(PlayerRowPressStyle())
+-                            .id(channel.id)
+-                        }
+-                    }
+-                    .padding(.horizontal, PigSpacing.l).padding(.vertical, PigSpacing.m)
+-                }
+-                .scrollIndicators(.hidden)
+-                .playerListEdgeFade(!reduceTransparency)
+-                .onAppear {
+-                    if let current { proxy.scrollTo(current, anchor: .center) }
+-                }
+-            }
+-        }
+-        .environment(\.colorScheme, .dark)
+-    }
+-}
+-
+-/// iPad: the panel slides in from the leading edge over the picture (like
+-/// the TV's), with a header and close button; a tap beside it closes it.
+-/// Its backdrop is progressively transparent, as the TV's list is (Mark, 8 Dec 2026): dark and blurred at the screen's
+-/// edge, fading into the picture past the rows (`PlayerPanelBackdrop`); the rows fade out at the list's top and bottom.
+-/// #334: on iPhone (`bottom`) the same see-through panel rises from the bottom edge, in place of the opaque system sheet.
+-package struct PlayerSidePanel: View {
+-    package let app: AppModel
+-    /// A play from Sport: which of its two lists this opens on (Live games or the game's Other channels).
+-    package var section: PlayerListSection = .liveGames
+-    package var bottom = false
+-    package let close: () -> Void
+-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+-    /// Codex review of 465 (finding 10): the list shown; the section pills switch it without closing the panel.
+-    @State private var shown: PlayerListSection?
+-
+-    private var current: PlayerListSection { shown ?? section }
+-    /// The section's title for a play from Sport ("Live games", #334; "Other channels", #348), else "Channels".
+-    private var title: String { app.playerShowsGames ? PlayerGames.title(current) : PlayerGames.channelsHeader }
+-    /// Q7 C on touch: the sections and the count of games under way (pre-game coverage is not counted).
+-    private func sections(_ games: [PlayerGame]) -> [PlayerListSection] {
+-        let playing = PlayerGames.playing(games, eventID: app.sportPlay?.eventID, channelID: app.playback?.channel.id)
+-        return PlayerGames.sections(games, playing: playing, gameChannels: app.playerGameChannels)
+-    }
+-
+-    /// Codex review of 478 (finding F): the header (its pills and live count) and the rows read one observed snapshot
+-    /// of the live games, so a refreshed Sport answer redraws both (the header read the models unobserved, and went
+-    /// stale while the rows moved on).
+-    @ViewBuilder
+-    private func observingGames<Content: View>(@ViewBuilder _ content: @escaping ([PlayerGame]) -> Content) -> some View {
+-        if app.playerShowsGames, let browse = app.browse {
+-            PlayerGamesReader(front: browse.sportFront, preferences: browse.f1Page, content: content)
+-        } else {
+-            content([])
+-        }
+-    }
+-
+-    package var body: some View {
+-        ZStack(alignment: bottom ? .bottom : .leading) {
+-            Color.pigMediaCanvas.opacity(0.2).ignoresSafeArea() // brand: scrim (dims the video behind the panel; not a panel)
+-                .contentShape(Rectangle())
+-                .onTapGesture(perform: close)
+-                .accessibilityHidden(true)
+-            observingGames { games in VStack(alignment: .leading, spacing: 0) {
+-                HStack(alignment: .top) {
+-                    if app.playerShowsGames {
+-                        PlayerSectionTabs(sections: sections(games), current: current,
+-                                          live: PlayerGames.liveCount(games)) { shown = $0 }
+-                    } else {
+-                        Text(title).font(.title2.bold())
+-                    }
+-                    Spacer()
+-                    Button(action: close) { Image(systemName: "xmark.circle.fill").font(.title2).pigTouchTarget() }
+-                        .accessibilityLabel("Close \(title.lowercased())")
+-                }
+-                .padding(.horizontal, bottom ? PigSpacing.l : PigSpacing.xl).padding(.top, PigSpacing.l).padding(.bottom, PigSpacing.xs)
+-                PlayerChannelPanel(app: app, section: current, games: games, close: close)
+-            } }
+-            .foregroundStyle(.white)
+-            .frame(width: bottom ? nil : Self.rowsWidth)
+-            .frame(maxWidth: bottom ? .infinity : nil, maxHeight: .infinity)
+-            .modifier(PhonePanelHeight(active: bottom))
+-            .background(alignment: .leading) {
+-                if bottom {
+-                    // iPhone: the panel's top corners are rounded.
+-                    let shape = UnevenRoundedRectangle(topLeadingRadius: PigRadius.hero, topTrailingRadius: PigRadius.hero,
+-                                                       style: .continuous)
+-                    Group {
+-                        if reduceTransparency { shape.fill(Color.pigMediaSolidPanel) }
+-                        else {
+-                            ZStack {
+-                                shape.fill(.ultraThinMaterial)
+-                                shape.fill(Color.pigMediaPanel)
+-                            }
+-                        }
+-                    }
+-                    .ignoresSafeArea()
+-                } else {
+-                    PlayerPanelBackdrop(width: Self.backdropWidth, solidTo: Self.solidTo, reduceTransparency: reduceTransparency)
+-                }
+-            }
+-            .environment(\.colorScheme, .dark)
+-        }
+-    }
+-
+-    package init(
+-        app: AppModel,
+-        section: PlayerListSection = .liveGames,
+-        bottom: Bool = false,
+-        close: @escaping () -> Void
+-    ) {
+-        self.app = app
+-        self.section = section
+-        self.bottom = bottom
+-        self.close = close
+-    }
+-}
+-
+-extension PlayerSidePanel {
+-    /// The iPad panel's width (its rows and header).
+-    package static let rowsWidth: CGFloat = 420
+-    /// Its backdrop runs on past the rows and fades into the picture.
+-    package static let backdropWidth: CGFloat = 680
+-    /// How far across the backdrop (0–1) it stays full before it starts to fade: most of the rows' width, so their text
+-    /// sits on at least ~85 % of the panel.
+-    package static let solidTo: Double = 0.55
+-}
+-
+-/// The iPad side panel's progressively transparent backdrop, as the TV's list has (`CustomPlayerView.channelList`): the
+-/// blur and the media panel full behind the rows' text at the leading edge, then fading to nothing towards the trailing
+-/// edge, so the picture shows through beside the rows. Reduce Transparency: the solid media panel, the rows' width only
+-/// (an opaque fallback, DESIGN.md).
+-struct PlayerPanelBackdrop: View {
+-    let width: CGFloat
+-    let solidTo: Double
+-    let reduceTransparency: Bool
+-
+-    /// The mask: opaque up to `solidTo` of the width, then a linear fade to clear at the trailing edge.
+-    static func fade(solidTo: Double) -> Gradient {
+-        Gradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: solidTo),
+-                         .init(color: .clear, location: 1)])
+-    }
+-
+-    var body: some View {
+-        Group {
+-            if reduceTransparency {
+-                Rectangle().fill(Color.pigMediaSolidPanel).frame(width: PlayerSidePanel.rowsWidth)
+-            } else {
+-                ZStack {
+-                    Rectangle().fill(.ultraThinMaterial)
+-                    Rectangle().fill(Color.pigMediaPanel)
+-                }
+-                .frame(width: width)
+-                .mask(LinearGradient(gradient: Self.fade(solidTo: solidTo), startPoint: .leading, endPoint: .trailing))
+-            }
+-        }
+-        .ignoresSafeArea()
+-        .allowsHitTesting(false)
+-        .accessibilityHidden(true)
+-    }
+-}
+-
+-private extension View {
+-    /// The rows fade out at the list's top and bottom edges instead of being cut off there (progressive transparency).
+-    /// Off under Reduce Transparency (Codex review of #373): the first and last rows are never left dimmed.
+-    @ViewBuilder func playerListEdgeFade(_ active: Bool) -> some View {
+-        if active {
+-            mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.04),
+-                                        .init(color: .black, location: 0.9), .init(color: .clear, location: 1)],
+-                                startPoint: .top, endPoint: .bottom))
+-        } else {
+-            self
+-        }
+-    }
+-}
+-
+-/// #334: the iPhone's panel takes the lower part of the screen, so the picture stays in view above it.
+-private struct PhonePanelHeight: ViewModifier {
+-    let active: Bool
+-
+-    @ViewBuilder func body(content: Content) -> some View {
+-        if active {
+-            content.containerRelativeFrame(.vertical) { height, _ in height * 0.62 }
+-        } else {
+-            content
+-        }
+-    }
+-}
+-
+-private struct PlayerRowPressStyle: ButtonStyle {
+-    func makeBody(configuration: Configuration) -> some View {
+-        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
+-    }
+-}
+-
+-/// Build 31: the touch player's controls, shown and hidden together (a tap
+-/// on the picture toggles them; `PlayerChromeTimer` hides them after 4 idle
+-/// seconds unless paused). Always dark: it sits over video.
+-package struct TouchPlayerChrome: View {
+-    @ObservedObject package var playback: PlaybackModel
+-    package let app: AppModel
+-    /// Not observed (audit R05): the controls draw the favourite heart and
+-    /// the EPG logo fallback.
+-    package let browse: BrowseModel
+-    /// Starts Picture in Picture (nil: no button).
+-    package let pip: PiPHandle?
+-    private let library: LibraryStore
+-    package let close: () -> Void
+-    /// Opens the list: the channels, or for a play from Sport one of its two sections.
+-    package let openChannels: (PlayerListSection) -> Void
+-    package let enterNumber: () -> Void
+-    /// Any interaction (keeps the controls up).
+-    package let touch: () -> Void
+-    /// While the scrub bar is being dragged: where the finger is.
+-    @State private var dragFraction: Double?
+-    @State private var busy = false
+-    @State private var notice: String?
+-    @Environment(\.horizontalSizeClass) private var sizeClass
+-    @Environment(\.verticalSizeClass) private var verticalSizeClass
+-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+-    /// #268: Labs › Sync marker button.
+-    @AppStorage(Labs.syncMarker) private var syncMarker = false
+-
+-    package init(playback: PlaybackModel, app: AppModel, browse: BrowseModel, pip: PiPHandle? = nil, close: @escaping () -> Void,
+-         openChannels: @escaping (PlayerListSection) -> Void, enterNumber: @escaping () -> Void,
+-         touch: @escaping () -> Void) {
+-        self.playback = playback
+-        self.app = app
+-        self.browse = browse
+-        self.pip = pip
+-        self.library = browse.library
+-        self.close = close
+-        self.openChannels = openChannels
+-        self.enterNumber = enterNumber
+-        self.touch = touch
+-    }
+-
+-    /// iPad (both size classes regular): labels everywhere, bigger type.
+-    private var regular: Bool { sizeClass == .regular && verticalSizeClass == .regular }
+-    /// iPhone in landscape: little height, so the bottom panel drops a line.
+-    private var short: Bool { verticalSizeClass == .compact }
+-
+-    package var body: some View {
+-        TimelineView(.periodic(from: .now, by: 0.5)) { context in
+-            let window = playback.seekWindow()
+-            let paused = playback.player.timeControlStatus == .paused
+-            VStack(spacing: 0) {
+-                topBar
+-                Spacer(minLength: 8)
+-                transport(window: window, paused: paused)
+-                Spacer(minLength: 8)
+-                bottomPanel(now: context.date, window: window)
+-            }
+-            .padding(.horizontal, regular ? PigSpacing.section : PigSpacing.l)
+-            .padding(.top, regular ? PigSpacing.l : PigSpacing.s)
+-            .padding(.bottom, regular ? PigSpacing.xl : PigSpacing.s)
+-            // Codex review of 406: Start over's eligibility at a programme boundary while the controls show.
+-            .onChange(of: context.date) { _, now in playback.refreshStartOverIfDue(browse: browse, at: now, infoOpened: false) }
+-        }
+-        .onAppear { playback.refreshStartOverIfDue(browse: browse, infoOpened: true) } // the controls opened
+-        .foregroundStyle(.white)
+-        .background { shades.allowsHitTesting(false) }
+-        .environment(\.colorScheme, .dark)
+-        // #334: a game picked from the live games list that is no longer on air.
+-        .onChange(of: app.playerNotice) { _, text in
+-            guard let text else { return }
+-            notice = text
+-            app.playerNotice = nil
+-        }
+-        .task(id: notice) {
+-            guard notice != nil else { return }
+-            try? await Task.sleep(for: .seconds(3))
+-            notice = nil
+-        }
+-    }
+-
+-    // MARK: Top bar
+-
+-    private var topBar: some View {
+-        VStack(alignment: .leading, spacing: PigSpacing.s) {
+-            HStack(spacing: PigSpacing.m) {
+-                PlayerCircleButton(icon: "xmark", label: "Close player", size: 44, action: close)
+-                if regular || short { channelTitle }
+-                Spacer(minLength: 8)
+-                if let pip, pip.supported {
+-                    PlayerCircleButton(icon: "pip.enter", label: "Picture in Picture", size: 44) { touch(); pip.start() }
+-                        .accessibilityIdentifier("player.pip")
+-                }
+-                if syncMarker {
+-                    // #268: stamps the moment into the server log; the secondary pill, its label the same words.
+-                    PlayerPillButton(title: SyncMarker.label, icon: "waveform.badge.exclamationmark", compactLabel: true) {
+-                        touch()
+-                        if playback.markSoundOutOfStep() { notice = SyncMarker.confirmation }
+-                    }
+-                    .accessibilityIdentifier("player.syncMarker")
+-                }
+-                // #348 (Mark, 8 Dec 2026: its own list, no longer above the live games): the game's other channels,
+-                // when it is on more than one.
+-                if app.playerShowsGames, !app.playerGameChannels.isEmpty {
+-                    PlayerPillButton(title: PlayerGames.gameChannelsHeader, icon: "tv", compactLabel: true) {
+-                        touch()
+-                        openChannels(.otherChannels)
+-                    }
+-                    .accessibilityIdentifier("player.otherChannels")
+-                }
+-                // #334: "Live games" for a play from Sport; with no other game live it says so instead of opening.
+-                PlayerPillButton(title: app.playerShowsGames ? PlayerGames.header : PlayerGames.channelsHeader,
+-                                 icon: "list.bullet.rectangle", prominent: true) {
+-                    touch()
+-                    if app.playerShowsGames, !PlayerGames.sections(liveGames, playing: playingGame(liveGames), gameChannels: [])
+-                        .contains(.liveGames) {
+-                        notice = PlayerGames.noOthers
+-                    } else {
+-                        openChannels(.liveGames)
+-                    }
+-                }
+-                .accessibilityIdentifier("player.channels")
+-            }
+-            // iPhone upright: the channel gets its own line under the buttons.
+-            if !regular && !short { channelTitle.padding(.leading, PigSpacing.xs) }
+-        }
+-    }
+-
+-    /// #334: the live games as they are now (read at the press).
+-    private var liveGames: [PlayerGame] { PlayerGames.current(front: browse.sportFront, preferences: browse.f1Page) }
+-    private func playingGame(_ games: [PlayerGame]) -> Int? {
+-        PlayerGames.playing(games, eventID: app.sportPlay?.eventID, channelID: playback.channel.id)
+-    }
+-
+-    private var channelTitle: some View {
+-        HStack(alignment: .firstTextBaseline, spacing: PigSpacing.s) {
+-            Text(playback.channel.name).font(regular ? .title3.weight(.semibold) : .headline).lineLimit(1)
+-            if let number = playback.channel.numberText {
+-                ChannelNumberText(number: number, font: regular ? .subheadline : .caption, onDark: true)
+-            }
+-        }
+-        .shadow(color: .black.opacity(0.5), radius: 4)
+-    }
+-
+-    // MARK: Centre transport
+-
+-    private func transport(window: PlayerSeekWindow?, paused: Bool) -> some View {
+-        HStack(spacing: regular ? PigSpacing.empty : PigSpacing.section) {
+-            if window != nil {
+-                PlayerCircleButton(icon: "gobackward.15", label: "Back 15 seconds", size: regular ? 68 : 56) {
+-                    touch(); playback.skip(-15)
+-                }
+-            }
+-            PlayerCircleButton(icon: paused ? "play.fill" : "pause.fill", label: paused ? "Play" : "Pause",
+-                               size: regular ? 92 : (short ? 64 : 76)) {
+-                touch()
+-                if playback.player.rate == 0 { playback.player.play() } else { playback.player.pause() }
+-            }
+-            .accessibilityIdentifier("player.playPause")
+-            if window != nil {
+-                PlayerCircleButton(icon: "goforward.15", label: "Forward 15 seconds", size: regular ? 68 : 56) {
+-                    touch(); playback.skip(15)
+-                }
+-            }
+-        }
+-    }
+-
+-    // MARK: Bottom panel
+-
+-    private func bottomPanel(now: Date, window: PlayerSeekWindow?) -> some View {
+-        // Once rewound, what is on screen, not what is live (as the Apple TV and the iPad).
+-        let watched = LiveViewing.date(now: now, window: window)
+-        let programme = playback.programme(at: watched)
+-        let next = playback.nextProgramme(after: watched)
+-        return VStack(alignment: .leading, spacing: regular ? PigSpacing.m : PigSpacing.s) {
+-            // iPad landscape: the actions beside the programme; otherwise
+-            // (iPad upright, iPhone) on their own row below it.
+-            ViewThatFits(in: .horizontal) {
+-                HStack(alignment: .center, spacing: PigSpacing.l) {
+-                    programmeInfo(programme: programme, next: next, watching: watched)
+-                    Spacer(minLength: 12)
+-                    if regular { actions(now: now) }
+-                }
+-                VStack(alignment: .leading, spacing: regular ? PigSpacing.m : PigSpacing.s) {
+-                    programmeInfo(programme: programme, next: next, watching: watched)
+-                    if regular { ScrollView(.horizontal) { actions(now: now) }.scrollIndicators(.hidden) }
+-                }
+-            }
+-            scrubRow(now: now, window: window, programme: programme, watching: watched)
+-            if !regular {
+-                ScrollView(.horizontal) { actions(now: now) }.scrollIndicators(.hidden)
+-            }
+-            if let notice {
+-                Text(notice).font(.footnote.weight(.semibold)).foregroundStyle(Color.pigMediaAccent)
+-                    .transition(.opacity)
+-            }
+-        }
+-        .padding(regular ? PigSpacing.xl : PigSpacing.m)
+-        .background(reduceTransparency ? AnyShapeStyle(Color.pigMediaSolidPanel) : AnyShapeStyle(Color.pigMediaPanel),
+-                    in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
+-    }
+-
+-    private func programmeInfo(programme: GuideProgramme?, next: GuideProgramme?, watching: Date) -> some View {
+-            HStack(alignment: .center, spacing: PigSpacing.l) {
+-                LogoTile(logo: browse.logo(for: playback.channel) ?? playback.channel.logo, client: browse.client,
+-                         name: playback.channel.name)
+-                    .frame(width: regular ? 112 : 72, height: regular ? 63 : 40)
+-                VStack(alignment: .leading, spacing: PigSpacing.xs) {
+-                    Text(programme?.title ?? "No programme information")
+-                        .font(regular ? .title2.bold() : .headline).lineLimit(1)
+-                    HStack(spacing: PigSpacing.s) {
+-                        if let programme {
+-                            Text("\(PlayerInfoText.timeRange(programme)) · \(PlayerInfoText.remaining(programme, at: watching))")
+-                                .font(regular ? .subheadline : .footnote).foregroundStyle(Color.pigMediaText).lineLimit(1)
+-                        }
+-                        // D-67: the measured quality when known, else the decoded picture's height (as the Apple TV's).
+-                        PlayerQualityBadge(measured: browse.measured(for: playback.channel) ?? playback.channel.measured,
+-                                           decodedHeight: playback.player.currentItem?.presentationSize.height ?? 0,
+-                                           font: (regular ? Font.caption : Font.caption2).weight(.semibold))
+-                    }
+-                    if !short, let next = PlayerInfoText.next(next) {
+-                        Text(next).font(.footnote).foregroundStyle(Color.pigMediaText).lineLimit(1)
+-                    }
+-                }
+-                .layoutPriority(1)
+-            }
+-    }
+-
+-    /// #58 option B: Start over (#308, when a recording of the programme on now exists) at the bar's start, Go to live at
+-    /// its end; the iPhone draws them as icons.
+-    @ViewBuilder
+-    private func scrubRow(now: Date, window: PlayerSeekWindow?, programme: GuideProgramme?, watching: Date) -> some View {
+-        HStack(spacing: PigSpacing.m) {
+-            if let recording = browse.startOverRecording(channel: playback.channel, at: now) {
+-                PlayerPillButton(title: PlayerButtonText.startOver, icon: PlayerButtonText.icon(.startOver), compactLabel: true) {
+-                    touch(); app.startOver(playback, recording: recording)
+-                }
+-                .accessibilityIdentifier("player.startOver")
+-            }
+-            if let window {
+-                let fraction = dragFraction ?? window.fraction
+-                let live = window.isLive(at: fraction)
+-                Text(leftReadout(window: window, fraction: fraction, now: now))
+-                    .font(.footnote.weight(.semibold)).pigFigures()
+-                    .frame(minWidth: regular ? 96 : 64, alignment: .leading)
+-                    .lineLimit(1)
+-                TouchScrubBar(fraction: fraction, changed: { value in
+-                    dragFraction = value
+-                    touch()
+-                }, ended: { value in
+-                    playback.seek(toFraction: value)
+-                    dragFraction = nil
+-                    touch()
+-                }, skip: { seconds in touch(); playback.skip(seconds) })
+-                .accessibilityLabel("Position")
+-                .accessibilityValue(window.readout(at: fraction))
+-                liveControl(live: live && dragFraction == nil)
+-            } else if let programme {
+-                // No buffer to scrub: the programme's progress, live.
+-                Text(now.formatted(date: .omitted, time: .shortened))
+-                    .font(.footnote.weight(.semibold)).pigFigures()
+-                PigProgressBar(fraction: PlayerInfoText.progress(programme, at: watching), height: 6)
+-                liveControl(live: true)
+-            }
+-        }
+-    }
+-
+-    /// At the live edge the clock; otherwise how far behind.
+-    private func leftReadout(window: PlayerSeekWindow, fraction: Double, now: Date) -> String {
+-        if window.isLive(at: fraction) { return now.formatted(date: .omitted, time: .shortened) }
+-        return "−\(PlayerTimeMath.behindText(window.behindLive(at: fraction)))"
+-    }
+-
+-    @ViewBuilder
+-    private func liveControl(live: Bool) -> some View {
+-        if live {
+-            // S1 (D-85): the red dot and "Live" in the live-text red, no capitals.
+-            PigLiveLabel(text: "Live", font: .footnote.weight(.semibold), identifier: "player.live")
+-                .environment(\.colorScheme, .dark)
+-                .padding(.horizontal, PigSpacing.m).frame(minHeight: 44)
+-        } else {
+-            PlayerPillButton(title: "Go to live", icon: "forward.end.fill", compactLabel: true) {
+-                touch(); playback.goToLive()
+-            }
+-            .accessibilityIdentifier("player.goToLive")
+-        }
+-    }
+-
+-    private func actions(now: Date) -> some View {
+-        let favourite = browse.isFavourite(playback.channel)
+-        let canRecord = playback.canRecord(at: now)
+-        return HStack(spacing: PigSpacing.m) {
+-            PlayerPillButton(title: favourite ? "In favourites" : "Favourite", icon: favourite ? "star.fill" : "star",
+-                             iconOnly: !regular, accessibility: favourite ? "Remove from favourites" : "Add to favourites") {
+-                touch(); busy = true
+-                Task {
+-                    let result = await PlayerCommands.setFavourite(!favourite, channel: playback.channel, browse: browse)
+-                    busy = false
+-                    notice = result.notice
+-                }
+-            }
+-            PlayerPillButton(title: "Record", icon: "record.circle", iconOnly: !regular, accessibility: "Record this programme") {
+-                touch()
+-                guard playback.canRecord() else { return }
+-                busy = true
+-                Task {
+-                    notice = await PlayerCommands.recordNow(playback: playback, browse: browse, eventID: app.sportPlay?.eventID)
+-                    busy = false
+-                }
+-            }
+-            // Record takes the programme on air; rewound into an earlier one, it waits (`LiveViewing`).
+-            .disabled(!canRecord)
+-            .opacity(canRecord ? 1 : LiveViewing.waitingOpacity)
+-            if let previous = app.previousChannel, previous.id != playback.channel.id {
+-                PlayerPillButton(title: "Last channel", icon: "arrow.uturn.backward", iconOnly: !regular,
+-                                 accessibility: "Last channel, \(previous.name)") {
+-                    touch(); app.returnToPreviousChannel()
+-                }
+-            }
+-            PlayerCircleButton(icon: "chevron.down", label: "Previous channel", size: 44) { touch(); app.zap(-1) }
+-            PlayerCircleButton(icon: "chevron.up", label: "Next channel", size: 44) { touch(); app.zap(1) }
+-            PlayerPillButton(title: "Go to number", icon: "number", iconOnly: !regular, accessibility: "Go to channel number") {
+-                touch(); enterNumber()
+-            }
+-        }
+-        .disabled(busy)
+-    }
+-
+-    private var shades: some View {
+-        VStack(spacing: 0) {
+-            LinearGradient(colors: [Color.pigMediaCanvas.opacity(reduceTransparency ? 0.9 : 0.82), .clear], startPoint: .top, endPoint: .bottom)
+-                .frame(height: regular ? 170 : 130)
+-            Spacer(minLength: 0)
+-            LinearGradient(colors: [.clear, Color.pigMediaCanvas.opacity(reduceTransparency ? 0.95 : 0.82)], startPoint: .top, endPoint: .bottom)
+-                .frame(height: regular ? 340 : 260)
+-        }
+-        .ignoresSafeArea()
+-    }
+-
+-}
++// What the iPad's and the iPhone's players (PadPlayerChrome.swift, PlayerPhone.swift) share beside their card: a control's
++// fill, its press, the hold that keeps the controls up under a finger, and the scrub bar.
+ 
+ /// Rule 33 (D-85): the touch player's controls are a translucent white fill (18% at rest, 20% prominent) over the dark
+ /// panel, never outlined.
+@@ -659,63 +18,6 @@ nonisolated enum PlayerButtonFill {
+     @MainActor static var prominent: Color { Color.pigMediaText.opacity(prominentOpacity) }
+ }
+ 
+-/// A round control: white glyph on a dark translucent circle.
+-struct PlayerCircleButton: View {
+-    let icon: String
+-    let label: String
+-    var size: CGFloat = 44
+-    let action: () -> Void
+-    var body: some View {
+-        Button(action: action) {
+-            Image(systemName: icon)
+-                .font(.system(size: size * 0.4, weight: .semibold))
+-                .frame(width: size, height: size)
+-                // Rule 33 (D-85): a translucent white fill over the panel, never an outline.
+-                .background(Circle().fill(PlayerButtonFill.rest))
+-                .background(Circle().fill(Color.pigMediaPanel))
+-                .contentShape(Circle())
+-        }
+-        .buttonStyle(PlayerPressStyle())
+-        .accessibilityLabel(label)
+-    }
+-}
+-
+-/// A pill control: icon and label (or the icon alone in a 44 pt circle).
+-struct PlayerPillButton: View {
+-    let title: String
+-    let icon: String
+-    var prominent = false
+-    var iconOnly = false
+-    /// Label only on wide screens (the icon stays).
+-    var compactLabel = false
+-    var accessibility: String? = nil
+-    let action: () -> Void
+-    @Environment(\.horizontalSizeClass) private var sizeClass
+-    var body: some View {
+-        Button(action: action) {
+-            Group {
+-                if iconOnly {
+-                    Image(systemName: icon).frame(width: 44, height: 44)
+-                } else {
+-                    Label(title, systemImage: icon)
+-                        .labelStyle(compactLabel && sizeClass != .regular ? AnyLabelStyle(.iconOnly) : AnyLabelStyle(.titleAndIcon))
+-                        .lineLimit(1)
+-                        .fixedSize()
+-                        .padding(.horizontal, prominent ? PigSpacing.l : PigSpacing.l)
+-                        .frame(minWidth: 44, minHeight: 44)
+-                }
+-            }
+-            .font(prominent ? .body.weight(.semibold) : .subheadline.weight(.semibold))
+-            // Rule 33 (D-85): a translucent white fill, never an outline.
+-            .background(Capsule().fill(prominent ? PlayerButtonFill.prominent : PlayerButtonFill.rest))
+-            .background(Capsule().fill(prominent ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color.pigMediaPanel)))
+-            .contentShape(Capsule())
+-        }
+-        .buttonStyle(PlayerPressStyle())
+-        .accessibilityLabel(accessibility ?? title)
+-    }
+-}
+-
+ /// The touch players' press look. Codex review of 406: it also tells the player's `PlayerControlHold` while a finger is
+ /// down on the control, so the idle timer never hides a control from under a press.
+ struct PlayerPressStyle: ButtonStyle {
+diff --git a/PigKit/Sources/PlayerUI/PlayerShared.swift b/PigKit/Sources/PlayerUI/PlayerShared.swift
+index 8dedfbc7..cfc08468 100644
+--- a/PigKit/Sources/PlayerUI/PlayerShared.swift
++++ b/PigKit/Sources/PlayerUI/PlayerShared.swift
+@@ -530,66 +530,6 @@ struct PlayerRowPanel: ViewModifier {
+     }
+ }
+ 
+-/// The TV list's heading for a play from Sport. Q7 C (D-85): the sections as pills (the open one on the rose selection
+-/// tint, rule 26 allows it on pills), Left/Right switches; under them the open list's heading, "Live games · 3 live".
+-struct PlayerSectionTabs: View {
+-    let sections: [PlayerListSection]
+-    let current: PlayerListSection
+-    /// The games under way (the heading's count); nil: no count.
+-    var live: Int? = nil
+-    /// Touch (Codex review of 465, finding 10): the pills are buttons that switch the list in place; nil on the TV
+-    /// (Left/Right switches).
+-    var choose: ((PlayerListSection) -> Void)? = nil
+-
+-    var body: some View {
+-        VStack(alignment: .leading, spacing: PigSpacing.s) {
+-            if sections.count > 1 {
+-                HStack(spacing: PigSpacing.s) {
+-                    ForEach(sections, id: \.self) { section in
+-                        let selected = section == current
+-                        let pill = Text(PlayerGames.title(section))
+-                            .font(PlayerSectionTabs.pillFont.weight(selected ? .semibold : .regular))
+-                            .foregroundStyle(Color.pigMediaText)
+-                            .padding(.horizontal, PigSpacing.m).padding(.vertical, PigSpacing.xs)
+-                            .background(selected ? Color.pigMediaAccent.opacity(0.22) : Color.pigMediaText.opacity(0.1),
+-                                        in: Capsule())
+-                        if let choose {
+-                            Button { choose(section) } label: { pill.pigTouchTarget() }
+-                                .buttonStyle(.plain)
+-                                .accessibilityAddTraits(selected ? .isSelected : [])
+-                                .accessibilityIdentifier("player.section.\(section == .liveGames ? "liveGames" : "otherChannels")")
+-                        } else {
+-                            pill.accessibilityAddTraits(selected ? [.isHeader, .isSelected] : .isHeader)
+-                        }
+-                    }
+-                    if choose == nil {
+-                        Image(systemName: "arrow.left.and.right")
+-                            #if os(tvOS)
+-                            .font(.system(size: PigType.caption, weight: .semibold))
+-                            #endif
+-                            .foregroundStyle(Color.pigMediaText)
+-                            .accessibilityHidden(true)
+-                    }
+-                }
+-            }
+-            Text(PlayerGames.heading(current, live: live))
+-                .font(PlayerSectionTabs.headingFont)
+-                .foregroundStyle(Color.pigMediaText)
+-                .accessibilityAddTraits(.isHeader)
+-                .accessibilityIdentifier("player.list.heading")
+-        }
+-        .lineLimit(1)
+-    }
+-
+-    #if os(tvOS)
+-    static let pillFont: Font = .system(size: PigType.body)
+-    static let headingFont: Font = .system(size: PigType.cardTitle, weight: .semibold)
+-    #else
+-    static let pillFont: Font = .subheadline
+-    static let headingFont: Font = .headline
+-    #endif
+-}
+-
+ /// #334: reads the live games for the player's list from the Sport front page's model and the account's preference,
+ /// observing both (a refreshed answer or a changed Hide scores redraws the rows).
+ struct PlayerGamesReader<Content: View>: View {
+@@ -600,52 +540,6 @@ struct PlayerGamesReader<Content: View>: View {
+     var body: some View { content(PlayerGames.current(front: front, preferences: preferences)) }
+ }
+ 
+-/// #334, Q7 C (D-85): one row of the player's live games list, in the Sport game row's design
+-/// (`SportSkeletonRowLabel`: 116 pt on the TV, 92 on touch): each side's disc, name (a star after a followed one, the row
+-/// on the follow tint) and score, a thin line, then the status column: the clock in red with the red dot while live
+-/// (grey, no dot, on air before play), and "League · channel" or "League · Watching". A recording is the rose mark in the
+-/// top-trailing corner. No row is drawn as selected (rule 26); on the TV the remote's cursor is its focus: the ring and
+-/// the lift. A game without two sides (a race) has its title in the sides' place.
+-struct PlayerGameRow: View {
+-    let game: PlayerGame
+-    let client: APIClient?
+-    let highlighted: Bool
+-    let playing: Bool
+-    /// The TV switcher's rows have no surface of their own (`PlayerSwitcher` draws it).
+-    var bare = false
+-
+-    var body: some View {
+-        let lit = PlayerRowPanel.drawsHighlight(highlighted)
+-        let shape = RoundedRectangle(cornerRadius: PlayerMetrics.rowRadius)
+-        SportSkeletonRowLabel(sides: Self.sides(game), league: game.game.league, status: game.status(playing: playing),
+-                              kicker: game.waitingLine, client: client)
+-            .overlay(alignment: .topTrailing) {
+-                if let mark = game.recordingMark {
+-                    PigRecordingMark(state: mark, disc: true, overVideo: true).padding(PigSpacing.s)
+-                }
+-            }
+-            .modifier(PlayerRowSurface(bare: bare))
+-            .clipShape(shape)
+-            .overlay { shape.strokeBorder(lit ? Color.pigMediaAccent : .clear, lineWidth: 3) }
+-            #if os(tvOS)
+-            .scaleEffect(lit ? PlayerRowPanel.lift : 1, anchor: .leading)
+-            #endif
+-            .environment(\.colorScheme, .dark)
+-            .accessibilityElement(children: .combine)
+-            .accessibilityAddTraits(playing ? .isSelected : [])
+-            .accessibilityValue([game.waitingLine == nil ? game.recordingWords : nil, playing ? "Watching" : nil]
+-                .compactMap { $0 }.joined(separator: ", "))
+-    }
+-
+-    /// The rows' sides: both competitors, or the title alone (no badge) for a game without two.
+-    static func sides(_ game: PlayerGame) -> [SportSkeletonSide] {
+-        guard let sides = game.sides else { return [SportSkeletonSide(name: game.title, badge: false)] }
+-        return sides.enumerated().map { index, side in
+-            SportSkeletonSide(name: side.name, logo: side.logo, score: side.score, followed: game.followedSides.contains(index))
+-        }
+-    }
+-}
+-
+ /// The player's Favourite and Record actions, shared by the TV info overlay's
+ /// action row and the iOS info overlay. Each returns the notice to show.
+ @MainActor
+@@ -771,10 +665,6 @@ extension PlaybackModel {
+ nonisolated package enum PlayerChromeTimer {
+     package static let idle: TimeInterval = 4
+ 
+-    /// Visibility after a tap on the picture (taps on PigTV's own buttons
+-    /// never reach it).
+-    package static func afterTap(visible: Bool) -> Bool { !visible }
+-
+     /// `held` (Codex review of 406): a finger is down on one of the player's controls or scrubbing: the controls stay
+     /// until it lifts (idle counts from then: `PlayerControlHold.lastInput`).
+     package static func shouldHide(visible: Bool, lastInput: Date, now: Date, paused: Bool, panelOpen: Bool, held: Bool = false) -> Bool {
+diff --git a/PigKit/Sources/PlayerUI/SportSkeletonViews.swift b/PigKit/Sources/PlayerUI/SportSkeletonViews.swift
+deleted file mode 100644
+index 63e62c10..00000000
+--- a/PigKit/Sources/PlayerUI/SportSkeletonViews.swift
++++ /dev/null
+@@ -1,218 +0,0 @@
+-import SwiftUI
+-import PigBase
+-import PigState
+-import PlayerCore
+-import SportCore
+-
+-package enum SportSkeletonType {
+-    #if os(tvOS)
+-    package static let heading: Font = .system(size: PigType.cardTitle, weight: .heavy)
+-    package static let note: Font = .system(size: PigType.caption)
+-    package static let chipTitle: Font = .system(size: PigType.cardTitle, weight: .heavy)
+-    package static let chipStatus: Font = .system(size: PigType.caption)
+-    package static let name: Font = .system(size: PigType.cardTitle, weight: .semibold)
+-    package static let score: Font = .system(size: PigType.cardTitle, weight: .heavy)
+-    package static let status: Font = .system(size: PigType.cardTitle, weight: .semibold)
+-    package static let detail: Font = .system(size: PigType.caption)
+-    package static let kicker: Font = .system(size: PigType.caption)
+-    package static let table: Font = .system(size: PigType.secondary, weight: .semibold)
+-    package static let tableHead: Font = .system(size: PigType.caption)
+-    package static let more: Font = .system(size: PigType.cardTitle, weight: .semibold)
+-    #else
+-    package static let heading: Font = .title3.weight(.heavy)
+-    package static let note: Font = .subheadline
+-    package static let chipTitle: Font = .headline.weight(.heavy)
+-    package static let chipStatus: Font = .subheadline
+-    package static let name: Font = .body.weight(.semibold)
+-    package static let score: Font = .body.weight(.heavy)
+-    package static let status: Font = .body.weight(.semibold)
+-    package static let detail: Font = .subheadline
+-    package static let kicker: Font = .subheadline
+-    package static let table: Font = .subheadline.weight(.semibold)
+-    package static let tableHead: Font = .subheadline
+-    package static let more: Font = .body.weight(.semibold)
+-    #endif
+-}
+-
+-// MARK: The recording mark
+-
+-/// Rule 14, 41: a 12 pt rose ring (will record), dot (recorded, not watched) or half dot (partly watched) on a 22 pt
+-/// dark disc, inside its tile or row 10 pt from the top trailing corner.
+-struct SportRecMark: View {
+-    let rec: SportRec
+-
+-    var body: some View {
+-        let size = SportSkeletonMetrics.recMark
+-        ZStack {
+-            Circle().fill(Color.pigMediaCanvas.opacity(0.7))
+-                .frame(width: SportSkeletonMetrics.recDisc, height: SportSkeletonMetrics.recDisc)
+-            switch rec {
+-            case .will:
+-                Circle().strokeBorder(Color.pigAccent, lineWidth: size / 5).frame(width: size, height: size)
+-            case .unwatched:
+-                Circle().fill(Color.pigAccent).frame(width: size, height: size)
+-            case .partial:
+-                ZStack {
+-                    Circle().strokeBorder(Color.pigAccent, lineWidth: size / 6)
+-                    SportHalfDisc().fill(Color.pigAccent)
+-                }
+-                .frame(width: size, height: size)
+-            }
+-        }
+-        .accessibilityElement()
+-        .accessibilityLabel(rec.label)
+-        .accessibilityIdentifier("sport.rec.\(rec.rawValue)")
+-    }
+-}
+-
+-/// The left half of a circle (the partly-watched mark).
+-nonisolated struct SportHalfDisc: Shape {
+-    func path(in rect: CGRect) -> Path {
+-        var path = Path()
+-        path.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: min(rect.width, rect.height) / 2,
+-                    startAngle: .degrees(90), endAngle: .degrees(270), clockwise: false)
+-        path.closeSubpath()
+-        return path
+-    }
+-}
+-
+-extension View {
+-    /// The recording mark in the top trailing corner (nothing without one).
+-    @ViewBuilder package func sportRecCorner(_ rec: SportRec?) -> some View {
+-        overlay(alignment: .topTrailing) {
+-            if let rec { SportRecMark(rec: rec).padding(SportSkeletonMetrics.recInset) }
+-        }
+-    }
+-}
+-
+-/// The live dot (S1: red only means live).
+-package struct SportLiveDot: View {
+-    package var body: some View {
+-        Circle().fill(Color.pigLiveText).frame(width: SportSkeletonMetrics.liveDot, height: SportSkeletonMetrics.liveDot)
+-            .accessibilityHidden(true)
+-    }
+-
+-    package init() {}
+-}
+-
+-// MARK: Rows
+-
+-/// One side of a two-line row.
+-package struct SportSkeletonSide {
+-    package var name: String
+-    package var logo: String? = nil
+-    package var disc: (text: String, color: String?)? = nil
+-    /// The score as drawn ("2", "6 3", "–" hidden); nil for none (to come, or missing).
+-    package var score: String? = nil
+-    package var followed = false
+-    /// A finished game's loser: dimmed (rule 5, 52).
+-    package var dimmed = false
+-    /// UFC's winner (no score): a rose tick before the name (rule 5).
+-    package var tick = false
+-    /// Draw a badge (team sports).
+-    package var badge = true
+-
+-    package init(
+-        name: String,
+-        logo: String? = nil,
+-        disc: (text: String, color: String?)? = nil,
+-        score: String? = nil,
+-        followed: Bool = false,
+-        dimmed: Bool = false,
+-        tick: Bool = false,
+-        badge: Bool = true
+-    ) {
+-        self.name = name
+-        self.logo = logo
+-        self.disc = disc
+-        self.score = score
+-        self.followed = followed
+-        self.dimmed = dimmed
+-        self.tick = tick
+-        self.badge = badge
+-    }
+-}
+-
+-/// A two-line row (a game, a match, a bout): each side's badge, name, star and score, a thin line, then the status
+-/// column. Followed: the light rose tint. A recording: the mark in the corner.
+-package struct SportSkeletonRowLabel: View {
+-    package let sides: [SportSkeletonSide]
+-    package let league: String
+-    package let status: SportSkeletonStatus
+-    package var rec: SportRec? = nil
+-    /// UFC: the weight class above the names.
+-    package var kicker: String? = nil
+-    package let client: APIClient?
+-
+-    package var body: some View {
+-        let followed = sides.contains { $0.followed }
+-        HStack(spacing: 0) {
+-            VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-                if let kicker {
+-                    Text(kicker).font(SportSkeletonType.kicker).foregroundStyle(Color.pigSecondary).lineLimit(1)
+-                }
+-                ForEach(Array(sides.enumerated()), id: \.offset) { _, side in
+-                    HStack(spacing: PigSpacing.s) {
+-                        if side.tick {
+-                            Image(systemName: "checkmark").font(SportSkeletonType.detail.weight(.bold))
+-                                .foregroundStyle(Color.pigAccentText).accessibilityLabel("Winner")
+-                        }
+-                        if side.badge {
+-                            SportBadge(name: side.name, logo: side.logo, league: league, client: client,
+-                                       size: SportSkeletonMetrics.badge, disc: side.disc, ground: .raised)
+-                        }
+-                        Text(side.name).font(SportSkeletonType.name).lineLimit(1).pigMinimumScale(0.85, size: PigType.cardTitle)
+-                            .foregroundStyle(side.dimmed ? Color.pigSecondary : Color.pigText)
+-                        if side.followed {
+-                            Image(systemName: "star.fill").font(SportSkeletonType.detail).foregroundStyle(Color.pigAccentText)
+-                                .accessibilityLabel("Following")
+-                        }
+-                        Spacer(minLength: PigSpacing.xs)
+-                        if let score = side.score {
+-                            Text(score).font(SportSkeletonType.score).pigFigures().fixedSize().layoutPriority(1)
+-                                .foregroundStyle(side.dimmed ? Color.pigSecondary : Color.pigText)
+-                        }
+-                    }
+-                }
+-            }
+-            .padding(.leading, SportSkeletonMetrics.rowInset)
+-            .padding(.trailing, PigSpacing.m)
+-            .frame(maxWidth: .infinity, alignment: .leading)
+-            Rectangle().fill(Color.pigBorder).frame(width: 1).padding(.vertical, PigSpacing.l).accessibilityHidden(true)
+-            VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-                HStack(spacing: PigSpacing.xs) {
+-                    if status.tone == .live { SportLiveDot() }
+-                    Text(status.text).font(SportSkeletonType.status).pigFigures().lineLimit(1).fixedSize()
+-                        .foregroundStyle(status.tone == .live ? Color.pigLiveText : status.tone == .finished ? Color.pigSecondary : Color.pigText)
+-                }
+-                if let detail = status.detail, !detail.isEmpty {
+-                    Text(detail).font(SportSkeletonType.detail).foregroundStyle(Color.pigSecondary).lineLimit(1)
+-                }
+-            }
+-            .padding(.leading, PigSpacing.m)
+-            .frame(width: SportSkeletonMetrics.statusWidth, alignment: .leading)
+-        }
+-        .frame(maxWidth: .infinity, minHeight: SportSkeletonMetrics.gameRow, maxHeight: SportSkeletonMetrics.gameRow)
+-        .background(followed ? Color.pigAccent.opacity(SportSkeletonMetrics.followTint) : .clear)
+-        .sportRecCorner(rec)
+-        .contentShape(Rectangle())
+-        .accessibilityElement(children: .combine)
+-        .accessibilityValue(followed ? "Following" : "")
+-    }
+-
+-    package init(
+-        sides: [SportSkeletonSide],
+-        league: String,
+-        status: SportSkeletonStatus,
+-        rec: SportRec? = nil,
+-        kicker: String? = nil,
+-        client: APIClient?
+-    ) {
+-        self.sides = sides
+-        self.league = league
+-        self.status = status
+-        self.rec = rec
+-        self.kicker = kicker
+-        self.client = client
+-    }
+-}
+diff --git a/PigTVTests/BrandRulesTests.swift b/PigTVTests/BrandRulesTests.swift
+index 8f65c58a..502c702a 100644
+--- a/PigTVTests/BrandRulesTests.swift
++++ b/PigTVTests/BrandRulesTests.swift
+@@ -223,7 +223,7 @@ final class BrandRulesTests: XCTestCase {
+     /// Button styles that draw no focus of their own, each with its reason. Every tvOS button style is in one list.
+     private static let plainButtonStyles: [String: String] = [
+         "BlankButtonStyle": "the players: one blank focused surface, the player draws its own cursor over video",
+-        "PlayerRowPressStyle": "the touch player's pressed look", "PlayerPressStyle": "the touch player's pressed look",
++        "PlayerPressStyle": "the touch player's pressed look",
+         "PigPressStyle": "the touch pressed look; on the television plain cards keep the system focus effect",
+     ]
+     /// Focus styles that keep their own fill under focus, each with its reason.
+@@ -705,10 +705,9 @@ final class BrandRulesTests: XCTestCase {
+     static let figureSites: [(file: String, needle: String, within: Int)] = [
+         ("CustomPlayer.swift", "Text(now.formatted(", 1), ("PlayerTVViews.swift", "Text(start)", 1),
+         ("PlayerTVViews.swift", "Text(elapsed)", 1), ("PlayerTVViews.swift", "Text(remaining)", 1),
+-        ("CustomPlayer.swift", "behind live\")", 1), ("PlayerExtras.swift", "Text(now.formatted(", 2),
+-        ("RecordingTouchChrome.swift", "Text(RecordingTimeline.clock(", 2),
+-        ("RecordingTouchChrome.swift", "Text(\"−\" + RecordingTimeline.clock(", 2),
+-        ("SportSkeletonViews.swift", "Text(score).font(SportSkeletonType.score)", 1),
++        ("CustomPlayer.swift", "behind live\")", 1), ("PadPlayerViews.swift", "Text(now.formatted(", 1),
++        ("PlayerPhone.swift", "Text(RecordingTimeline.clock(", 1),
++        ("PlayerPhone.swift", "Text(\"−\" + RecordingTimeline.clock(", 1),
+         ("DetailComponents.swift", "Text(verbatim: number)", 1), ("OnNowList.swift", "Text(time(next))", 1),
+         ("RecordPage.swift", "let valueText = Text(words)", 1), ("RecordPage.swift", "Text(when).font(Metrics.meta)", 1),
+         ("SportFollowSettingsView.swift", "Text(seconds.map(ScoreDelay.text)", 1),
+@@ -1021,7 +1020,6 @@ final class BrandRulesTests: XCTestCase {
+         "PigRecordingMark.swift": "the recording mark's own ring shape (rule 41)",
+         "ContentView.swift": "the tuning progress ring, a figure, not a control",
+         "DetailComponents.swift": "pigField: a text field's edge, not a control state (§7)",
+-        "SportSkeletonViews.swift": "SportRecMark: the recording mark's own ring shapes (rule 41) at Sport's sizes",
+         "SportMetrics.swift": "QualityBadge: the unmeasured quality's dashed edge (D-65), a measurement cue, not a state",
+         "SportFrontLiveRow.swift": "the live tile's hairline edge in the light appearance (a surface boundary, not a state)",
+         "PigSwitch.swift": "#405 (Mark, 19 Dec 2026): the off switch's track edge, drawn inside it (the control's boundary)",
+diff --git a/PigTVTests/LiveViewingTests.swift b/PigTVTests/LiveViewingTests.swift
+index 0c7c56c5..d9515db4 100644
+--- a/PigTVTests/LiveViewingTests.swift
++++ b/PigTVTests/LiveViewingTests.swift
+@@ -57,12 +57,15 @@ final class LiveViewingTests: XCTestCase {
+ 
+     /// Every live player asks the one rule: for the programme it names, for Record's look and again at the press.
+     func testEveryLivePlayerAsksTheOneRule() throws {
+-        for (file, names) in [("CustomPlayer.swift", "playback.viewing(now)"), ("PadPlayerChrome.swift", "playback.viewing(now)"),
+-                              ("PlayerExtras.swift", "LiveViewing.date(now: now, window: window)")] {
++        for (file, names) in [("CustomPlayer.swift", "playback.viewing(now)"), ("PadPlayerChrome.swift", "playback.viewing(now)")] {
+             let text = try SourceFiles.text(file)
+             XCTAssertTrue(text.contains(names), "\(file) names the programme on air, not the one on screen")
+             XCTAssertTrue(text.contains("playback.canRecord(at: now)"), "\(file): Record's look")
+             XCTAssertTrue(text.contains("guard playback.canRecord() else"), "\(file): the press")
+         }
++        // The iPhone's card is the iPad's player drawn smaller: the same rule and the same Record button.
++        let phone = try SourceFiles.text("PlayerPhone.swift")
++        XCTAssertTrue(phone.contains("playback.programme(at: viewing(now))"), "names the programme on screen")
++        XCTAssertTrue(phone.contains("cardButton($0, games: games, now: now)"), "the shared buttons")
+     }
+ }
+diff --git a/PigTVTests/PlayerGamesTests.swift b/PigTVTests/PlayerGamesTests.swift
+index 44424ef7..73eae9c5 100644
+--- a/PigTVTests/PlayerGamesTests.swift
++++ b/PigTVTests/PlayerGamesTests.swift
+@@ -248,13 +248,12 @@ final class PlayerGamesTests: XCTestCase {
+         XCTAssertEqual(PlayerGames.list(front, hidden: false, sportOrder: []).map(\.id), ["f-afl", "f-nfl", "nfl1", "afl1", "nfl2"])
+     }
+ 
+-    // S4 (D-85): a followed side takes the star after its name and the row the follow tint.
++    // S4 (D-85): the sides the household follows.
+     func testAFollowedSideIsMarked() throws {
+         var game = Self.game("g", followed: true)
+         game["followedSides"] = [1]
+         let row = try XCTUnwrap(PlayerGames.list(try Self.front([game]), hidden: false).first)
+         XCTAssertEqual(row.followedSides, [1])
+-        XCTAssertEqual(PlayerGameRow.sides(row).map(\.followed), [false, true])
+     }
+ 
+     // MARK: The playing row, the notice, selection
+@@ -313,21 +312,6 @@ final class PlayerGamesTests: XCTestCase {
+         XCTAssertEqual(PlayerGames.tabs(open: .otherChannels, available: []), [.otherChannels])
+     }
+ 
+-    #if os(iOS)
+-    /// Mark, 8 Dec 2026: the iPad's side panel is progressively transparent, as the TV's list is: full behind the rows'
+-    /// text, then fading to clear past them; Reduce Transparency keeps the solid panel.
+-    func testTheIPadPanelFadesIntoThePicture() {
+-        let stops = PlayerPanelBackdrop.fade(solidTo: PlayerSidePanel.solidTo).stops
+-        XCTAssertEqual(stops.first?.location, 0)
+-        XCTAssertEqual(stops.last?.location, 1)
+-        XCTAssertEqual(stops.last?.color, .clear, "the trailing edge is clear")
+-        XCTAssertGreaterThan(PlayerSidePanel.backdropWidth, PlayerSidePanel.rowsWidth, "the fade runs on past the rows")
+-        let solidWidth = PlayerSidePanel.backdropWidth * PlayerSidePanel.solidTo
+-        let atRowsEnd = 1 - (PlayerSidePanel.rowsWidth - solidWidth) / (PlayerSidePanel.backdropWidth - solidWidth)
+-        XCTAssertGreaterThanOrEqual(atRowsEnd, 0.82, "the rows' trailing edge sits on at least 82 % of the panel (§7)")
+-    }
+-    #endif
+-
+     /// Selecting a game plays its preferred channel (the first) with no picker, and the player stays in games mode; a play
+     /// from the TV Guide, and the end of the play, list channels again.
+     func testSelectingAGamePlaysItsPreferredChannelAndKeepsTheGamesList() async throws {
+diff --git a/PigTVTests/PlayerRowPanelTests.swift b/PigTVTests/PlayerRowPanelTests.swift
+index 7546ea44..f6ceb93a 100644
+--- a/PigTVTests/PlayerRowPanelTests.swift
++++ b/PigTVTests/PlayerRowPanelTests.swift
+@@ -41,8 +41,9 @@ final class PlayerRowPanelTests: XCTestCase {
+     #endif
+ 
+     func testTouchPlayerButtonsAreAFillNotAnOutline() throws {
+-        let text = try source("PlayerExtras.swift")
+-        XCTAssertFalse(text.contains("strokeBorder("), "rule 33: no outlined player controls")
++        for file in ["PlayerExtras.swift", "PlayerPhone.swift"] {
++            XCTAssertFalse(try source(file).contains("strokeBorder("), "rule 33: no outlined player controls (\(file))")
++        }
+         #if os(iOS)
+         XCTAssertEqual(PlayerButtonFill.restOpacity, 0.18)
+         #endif
+@@ -54,19 +55,12 @@ final class PlayerRowPanelTests: XCTestCase {
+         XCTAssertEqual(PlayerGames.heading(.otherChannels, live: 3), "Other channels")
+     }
+ 
+-    // Codex review of 465 (finding 10): the touch panel has the section pills (switching in place) and the live count,
+-    // which leaves out coverage on air before play.
+-    func testTheTouchPanelHasTheSectionPillsAndTheLiveCount() throws {
++    /// The heading's count leaves out coverage on air before play.
++    func testTheLiveCountLeavesOutCoverageBeforePlay() throws {
+         let game = try XCTUnwrap(PlayerGames.list(PlayerGamesFixture.front(), hidden: false).first)
+         var pre = game
+         pre.live = false
+         XCTAssertEqual(PlayerGames.liveCount([game, game, pre]), 2)
+-        let text = try source("PlayerExtras.swift")
+-        XCTAssertTrue(text.contains("PlayerSectionTabs(sections: sections(games), current: current"), "the pills on touch")
+-        // Codex review of 478 (finding F): the header and the rows share one observed snapshot.
+-        XCTAssertTrue(text.contains("observingGames { games in"), "the header reads the observed games")
+-        XCTAssertTrue(text.contains("PlayerChannelPanel(app: app, section: current, games: games"), "the rows get the same games")
+-        XCTAssertTrue(text.contains("{ shown = $0 }"), "a pill switches the list without closing the panel")
+     }
+ 
+     func testTheTopShelfCardDrawsADotAndLiveNotABadge() throws {
+diff --git a/PigTVTests/PlayerSharedTests.swift b/PigTVTests/PlayerSharedTests.swift
+index 28c49a5c..7def6c6d 100644
+--- a/PigTVTests/PlayerSharedTests.swift
++++ b/PigTVTests/PlayerSharedTests.swift
+@@ -55,8 +55,11 @@ final class PlayerSharedTests: XCTestCase {
+ 
+     func testChromeFollowsTapsAndHidesWhenIdle() {
+         // Build 31: PigTV's controls are the only ones; a tap on the picture toggles them.
+-        XCTAssertFalse(PlayerChromeTimer.afterTap(visible: true))
+-        XCTAssertTrue(PlayerChromeTimer.afterTap(visible: false))
++        var chrome = PadPlayerChromeState()
++        chrome.tapPicture()
++        XCTAssertFalse(chrome.visible)
++        chrome.tapPicture()
++        XCTAssertTrue(chrome.visible)
+         let idle = now.addingTimeInterval(PlayerChromeTimer.idle)
+         XCTAssertTrue(PlayerChromeTimer.shouldHide(visible: true, lastInput: now, now: idle, paused: false, panelOpen: false))
+         XCTAssertFalse(PlayerChromeTimer.shouldHide(visible: true, lastInput: now, now: idle.addingTimeInterval(-0.5),
+diff --git a/PigTVUITests/TouchPlayerButtonsUITests.swift b/PigTVUITests/TouchPlayerButtonsUITests.swift
+index 5d9d4c97..0d7a6133 100644
+--- a/PigTVUITests/TouchPlayerButtonsUITests.swift
++++ b/PigTVUITests/TouchPlayerButtonsUITests.swift
+@@ -2,7 +2,7 @@ import XCTest
+ 
+ #if os(iOS)
+ /// #58 option B on iPad and iPhone (Apple 406-407; run by the `ios` tier on one iPad and one iPhone): Skip break and Go to
+-/// live at the scrub bar's end with the controls up, Auto-skip breaks there and working, Start over and Go to live on the
++/// live at the scrub bar's end with the controls up, Auto-skip breaks there and working, Go to live on the
+ /// live bar; and (Codex review of 406) a finger held on Skip break past the 4 s idle deadline keeps the controls, so the
+ /// press still skips. Needs the review movie (Tools/generate-brand-review-media.sh).
+ final class TouchPlayerButtonsUITests: XCTestCase {
+@@ -77,20 +77,16 @@ final class TouchPlayerButtonsUITests: XCTestCase {
+     }
+ 
+     @MainActor
+-    func testLiveTVHasStartOverAtTheBarsStartAndGoToLiveAtItsEnd() throws {
+-        // 1.10.0 (SPEC-1.10.0): the iPad player has no Start over (PadPlayerUITests covers its card).
+-        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("no Start over on the iPad player (1.10.0)") }
+-        let app = try launch("player", ["PIGTV_UI_TEST_START_OVER": "1"])
+-        let pause = app.buttons["player.playPause"]
+-        XCTAssertTrue(pause.waitForExistence(timeout: 20))
+-        if !pause.isHittable { showControls(app, "player.playPause") }
+-        pause.tap() // paused: the controls stay, and the play is behind live
+-        let bar = app.descendants(matching: .any)["player.scrub"]
+-        let startOver = app.buttons["player.startOver"], goLive = app.buttons["player.goToLive"]
+-        XCTAssertTrue(startOver.waitForExistence(timeout: 5), "no Start over (#308)")
++    func testLiveTVBehindLiveHasGoToLiveAtTheBarsEnd() throws {
++        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone only") }
++        let app = try launch("player")
++        showControls(app, "player.playPause")
++        app.buttons["player.playPause"].tap() // paused: the controls stay, and the play is behind live
++        let goLive = app.buttons["player.goToLive"]
+         XCTAssertTrue(goLive.waitForExistence(timeout: 5), "no Go to live")
+-        XCTAssertLessThanOrEqual(startOver.frame.maxX, bar.frame.minX + 1, "Start over \(startOver.frame) is not before the bar \(bar.frame)")
+-        atBarsEnd(goLive, bar, "Go to live")
++        atBarsEnd(goLive, app.descendants(matching: .any)["player.scrub"], "Go to live")
++        XCTAssertTrue(app.descendants(matching: .any)["player.pad.card"].frame.contains(goLive.frame), "on the card")
++        XCTAssertFalse(app.buttons["player.startOver"].exists, "the iPad has no Start over, nor does the iPhone")
+         app.terminate()
+     }
+ }
+diff --git a/TESTING.md b/TESTING.md
+index 637ee261..c5dfa250 100644
+--- a/TESTING.md
++++ b/TESTING.md
+@@ -152,7 +152,7 @@ To check a change against the cloud runner: build for testing, copy `Build/Produ
+   reaches Go to live then Start over on the bar, Up returns, and Start over ends the live play (fixture
+   `PIGTV_UI_TEST_START_OVER=1`); a recording's card opens on the progress bar, where Right seeks and Select plays or skips a
+   break, Up reaches Pause, Down Skip break then Go to live; from the row a break starting selects Skip break. `TouchPlayerButtonsUITests` (`ios` tier, iPad and iPhone, Apple 407): Skip break and Go to
+-  live at the scrub bar's end, Auto-skip breaks flips, Start over and Go to live on the live bar, and Skip break held past
++  live at the scrub bar's end, Auto-skip breaks flips, Go to live on the live bar, and Skip break held past
+   the idle deadline still skips.
+ - `GuideFastScrollUITests` (build 46): on 300 channels, holding Down then Up leaves focus on a row on screen, not pulled
+   back to the starting row (the fast swipe's landing scroll was clamped to a stale planned row).
+diff --git a/Tools/test.sh b/Tools/test.sh
+index 156d2e33..00836058 100755
+--- a/Tools/test.sh
++++ b/Tools/test.sh
+@@ -54,7 +54,7 @@ PERF="GuidePerfUITests"
+ 
+ # The app opens, every tab, sign-in, play and record: single tests, always in the light tier, which must pass, not skip.
+ SMOKE_TVOS="SplashPageReadyUITests/testTheSplashHandsOverOnlyOnceTheOpeningPageHasItsContent PageHeaderPlacementUITests/testThePigAndTitleStayPutAcrossTabs SignInUITests/testEachStepChangeFocusesItsFirstControl OutsidePlayUITests/testAPlayLinkClosesAnOpenGuidePageAndThePlayerAppears RecordPageUITests/testAProgrammeOffersWhatAndTwoRows"
+-SMOKE_IPHONE="TouchLayoutUITests/testPhoneRecordSheetStacksItsActionsAndSaysItsExtraTime TouchPlayerButtonsUITests/testLiveTVHasStartOverAtTheBarsStartAndGoToLiveAtItsEnd"
++SMOKE_IPHONE="TouchLayoutUITests/testPhoneRecordSheetStacksItsActionsAndSaysItsExtraTime TouchPlayerButtonsUITests/testLiveTVBehindLiveHasGoToLiveAtTheBarsEnd"
+ SMOKE_IPAD="IPadSportUpcomingUITests/testRecordFromARowOpensOverUpcomingAndClosingItLeavesUpcomingOpen PadPlayerUITests/testOneTapShowsCardPillsAndTransportAndASecondHidesThem"
+ 
+ # The contract checks run once, in the standalone step below; the unit-test wrapper that runs them again is skipped.
+diff --git a/Tools/test_impact_test.py b/Tools/test_impact_test.py
+index bc139efc..3893fa4c 100644
+--- a/Tools/test_impact_test.py
++++ b/Tools/test_impact_test.py
+@@ -457,8 +457,8 @@ class AreaTests(unittest.TestCase):
+         table, _, users = self.real()
+         suites = ti.ui_suites()
+         for f, p, wanted in (("SportUI/DetailComponents+SportUI", "tvos", ["SignInUITests", "OfflineUITests"]),
+-                             ("PlayerUI/SportSkeletonViews", "tvos", ["SportJourneysUITests"]),
+-                             ("PlayerUI/SportSkeletonViews", "ipad", ["IPadSportHomeUITests"]),
++                             ("PlayerUI/SportFrontView+PlayerUI", "tvos", ["SportJourneysUITests"]),
++                             ("PlayerUI/SportFrontView+PlayerUI", "ipad", ["IPadSportHomeUITests"]),
+                              ("SportUI/ProgrammeMenu+SportUI", "tvos", ["GuideJourneysUITests"]),
+                              ("SportUI/ProgrammeMenu+SportUI", "iphone", ["PhoneGuideFilterUITests"]),
+                              ("SettingsUI/SettingsView", "iphone", ["ReturnFromBackgroundUITests"])):
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 8f926014..2db59da6 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -24,23 +24,22 @@ detail, oldest feature first within each area; a later build's paragraph overrid
+ |---|---|---|---|
+ | Guide | UIKit grid (`GuideGrid*`), remote focus | the same grid, free touch scrolling | **On now list** (`OnNowList`) |
+ | Sport | C-O (59): Today sport shelves, rolling 72h league filters, per-account spoiler/delay settings; C-I fallback preserves previous rows | shared initial layout, device adaptation pending | shared initial layout + visible options, device adaptation pending |
+-| Live player | `CustomPlayerView` (no AVKit UI): info/scrub/channels/tracks overlays | `NativePlayer` (AVPlayerViewController, controls off) + PigTV's `TouchPlayerChrome` | same, bottom-sheet channel list |
+-| Recording player | `RecordingPlayerView` (custom; Skip break, Auto-skip) | AVKit (`RecordingNativePlayer`) | AVKit |
++| Live player | `CustomPlayerView` (no AVKit UI): info/scrub/channels/tracks overlays | `NativePlayer` + `PadLivePlayerChrome` (`PadPlayerModel`) | the same player as a slim card (`PlayerPhone`), sideways |
++| Recording player | `RecordingPlayerView` (custom; Skip break, Auto-skip) | `RecordingTouchPlayer` + `PadRecordingChrome` | the same, as a slim card (`PlayerPhone`) |
+ | Top Shelf | `PigTVTopShelf` extension: favourites as rendered 16:9 cards, `pigtv://play` links | — | — |
+ | Settings | a menu beside its page (D-44): Sport (C-U), Account, Appearance, Labs, **Diagnostics** (Top Shelf), About | the system split view (menu in the sidebar); no Diagnostics | the menu, each row pushing its page; versions under it |
+ 
+ The bullets below are the durable detail, oldest feature first within each area; a later build's paragraph overrides an
+ earlier one where they differ.
+ 
+-**iOS player since build 41 (correction, 30 Oct 2026).** The table's iPad/iPhone player cells above were written before
+-build 41 (`72beb6f`). Since then iOS plays live TV in a bare `AVPlayerLayer` with PigTV's own touch controls
+-(`TouchPlayerChrome`), PigTV's own Picture in Picture (`ContentView.swift`) and background audio
++**iOS player since build 41.** iOS plays live TV in a bare `AVPlayerLayer` with PigTV's own touch controls
++(`PadLivePlayerChrome`), PigTV's own Picture in Picture (`ContentView.swift`) and background audio
+ (`AppConfiguration-iOS.plist`); recordings on iOS use `RecordingTouchChrome`. `AVPlayerViewController` and AVKit's
+ controls are not used for live play.
+ 
+ - **Screens:** `ContentView` → launch/onboarding/unreachable → `LibraryView` tab container (**Sport** (build 30, only with `sportsEvents`; the tab the app opens on), Guide (opens first without sport), Recordings, Settings; tabs are tagged `sport`/`guide`/`recordings`/`settings` (`LibraryView.tabOrder`), `LibraryView.initialTab` lets the fixtures pick one; a requested tab the bar lacks lands on the opening tab (`LibraryView.tab(for:)`), so `pigtv://home` from older Top Shelf snapshots opens Sport, or the Guide; #214: the Sport tab's pushed sport pages are the session's `SportNavigation` (`BrowseModel.sportNavigation`), and any selection of Sport through the tab bar's binding (coming back from another tab) shows its front page (`LibraryView.tabSelected`); tvOS 27 does not report Select on the already-selected tab, so that returns nothing; #49 groundwork (Apple 105): `AppPresenter` (`AppModel.presenter`, @Observable) is one app-level presentation layer: an `AppPresentation` at a time, hosted by LibraryView (`appPresentations`, a `detailCover`), presenting while one is open closes it first, `dismiss(then:)` acts once it has gone; it also holds the Undo toast (`UndoToast` over ContentView: an action commits after 10 s or when the app goes to the background, Undo cancels it; since Apple 122 an action can also say what Undo puts back, `offerUndo(undone:)`). Player is presented full screen via `PlayerHost` → `PlayerScreen` → `CustomPlayerView` (tvOS) or `NativePlayer` (iOS).
+ 
+-- **iPhone (22 Dec 2026 design):** `GuideView.phonePage`. Upright, `OnNowList.swift`: one card per channel with what is on now and the next programme, under a Category button; a tap plays (the row order is the zap list), a hold opens the programme's sheet, the logo the channel's day. Per-row data is the pure `OnNowRow.make`. Sideways, the shared grid under one band (`GuidePhoneBand`: Category and the iPad's day buttons), dragging freely with no snap; the tab bar is hidden. The programme and channel cards are sheets from the bottom (`GuidePhoneCards.swift`), presented by the app presenter as on the iPad. Sizes and words: `GuidePhoneRules` (`GuidePhoneTests`). (Superseded by build 31's `TouchPlayerChrome`:) the iOS player's top controls (`iOSControls` in `ContentView.swift`) were one row — close on the left; **Last channel** (`returnToPreviousChannel`, only when one is remembered and differs), channel down/up, Go to number, Channels sheet on the right — with the number and name in a capsule below, so a long name never squeezes the buttons.
++- **iPhone (22 Dec 2026 design):** `GuideView.phonePage`. Upright, `OnNowList.swift`: one card per channel with what is on now and the next programme, under a Category button; a tap plays (the row order is the zap list), a hold opens the programme's sheet, the logo the channel's day. Per-row data is the pure `OnNowRow.make`. Sideways, the shared grid under one band (`GuidePhoneBand`: Category and the iPad's day buttons), dragging freely with no snap; the tab bar is hidden. The programme and channel cards are sheets from the bottom (`GuidePhoneCards.swift`), presented by the app presenter as on the iPad. Sizes and words: `GuidePhoneRules` (`GuidePhoneTests`).
+ 
+ - **Tab bar (build 27, tvOS, `TabBarStyle.swift`).** Mark: the selected tab, once focus moved into the page, was pink text on the system's light grey pill. tvOS draws the focused pill and the selected-unfocused pill from the same `UITabBarAppearance.selectionIndicatorTintColor` (checked by screenshot: setting it solid pink hid the pink selected text; faint made the focused pill faint), and moving focus along the bar selects the tab, so the two never coexist. `TabBarStyle.apply()` (from `PigTVApp.init`) sets `UITabBar.appearance()` and watches `UIFocusSystem.didUpdateNotification`: focus in the bar → solid pink pill, white text and icon (`item.focused`); focus in the page → selected tab pink text over a faint pink pill (22 % dark / 12 % light), others system colours; in light mode the bar is near-white (`backgroundColor` 85 % white) instead of mid grey. The guide fixture honours `PIGTV_UI_TEST_APPEARANCE=light|dark` (`simctl ui appearance` is unsupported on the tvOS runtime), which is how both modes were checked.
+ 
+@@ -343,12 +342,27 @@ controls are not used for live play.
+   background while `AppModel.endPlayback` awaits release; clearing `ready` during exit cannot show the tuning card again.
+   A player closed on the tuning card goes at once, while its play waits for its resolve and release: that play is closing,
+   not one to switch from. A new play opens the player at once and resolves after that release (PigTV #613).
+-- **Player layering:** conflict/error/reconnecting states replace the player. **tvOS:** `CustomPlayerView` (`CustomPlayer.swift`) is the only player — `PlayerLayerView` video + one chrome layer switching between hidden / info / scrub / switcher (`channels`) / tracks, driven by in-view remote handlers and `PlayerRemoteInput` (1.3.0, above), no AVKit. **iOS/iPadOS:** `NativePlayer` (AVPlayerViewController with **`showsPlaybackControls = false`** since build 31, so it only draws the picture) + PigTV's touch controls (`TouchPlayerChrome`, below). A1.2: the "Preparing…"/reconnecting states in `ContentView.swift`'s `PlayerScreen` show a `TuningCard` (channel `LogoTile`, name, current/next programme from cached guide data, a "Tuning…"/"Reconnecting…" spinner), not a bare `ProgressView` — **on iOS too since build 29**. Since 1.12.0 (item 4, T17, TC1-TC4; `TuningCardContent`, pure) the card has two contents with its rows in one order (identity, middle, timing, grey line, Tuning…, the slow-start line) and never "Next": a play from Sport whose game is in the cached Sport answer shows the competition badge and round, the teams' logos and names with the score (only where Live games would show it) or "v" (or an event and session), the live state in red (`TuningCardContent.isLive`: in play, at a break or on air before play) and the channel as the grey line; every other play shows the channel, the programme's art, title, start · bar · end and the episode. On the Apple TV nothing sits under the card: it holds the focus and Menu closes the player (`TuningCardContent.showsClose`); touch keeps Close. Tests `PlayerTuningCardTests`, `PlayerTuningUITests` (fixture `player-tuning` with `PIGTV_UI_TEST_TUNING_SPORT=1`).
+-- **iPhone/iPad player parity (build 29; Mark on iPad: no "Tuning…", the old channel sheet). The AVKit-controls and `TouchInfoOverlay` parts of this paragraph are superseded by build 31's touch controls (next bullet); the shared pieces remain.** Shared pieces live in `PlayerShared.swift` (both platforms, sizes in `PlayerMetrics`): `LogoTile` and `TuningCard` (moved out of `CustomPlayer.swift`/`ContentView.swift`), `PlayerChannelRow` (the TV side list's row: logo tile, name + muted number, now title, progress, pink outline on the current channel — the tvOS `channelRow` now draws it), `PlayerCommands` (Favourite and Record-now with their notices, used by the TV action row and iOS), `PlayerInfoText` (time range, progress, minutes left, "Next: …"; pure) and `AppModel.playerChannels` (zap list, else the guide). iOS-only in `PlayerExtras.swift` (the old `QuickGuidePanel` sheet is gone): `PlayerChannelPanel` (current channel highlighted and scrolled to; a tap calls `switchPlayback`), shown as `PlayerSidePanel` on iPad (regular width: 420 pt translucent panel from the leading edge, header with close, tap beside it closes) or as a bottom sheet on iPhone (`.medium`/`.large` detents, ultra-thin material, dark); and `TouchInfoOverlay` (logo, channel and muted number, programme, times · minutes left, progress with LIVE/BEHIND LIVE, next, **Favourite**, **Record**, **Last channel**), bottom-leading above AVKit's transport bar. **Chrome visibility:** AVKit has no public signal for its controls' visibility on iOS, so the top controls and the info overlay show/hide together on the same taps: `NativePlayer` adds an observe-only tap recogniser (`cancelsTouchesInView = false`, simultaneous) reporting whether the touch landed on a `UIControl` (AVKit's buttons/scrubber → keep up) or the picture (toggle), and they hide after 4 idle seconds unless paused, the panel or Go to number is open, or VoiceOver is running (`PlayerChromeTimer`, pure; the first tap after a channel starts keeps them up, since AVKit's controls are hidden then). The top row no longer repeats the channel name (the overlay has it). Tests `PlayerSharedTests`. **Fixture:** `PIGTV_UI_TEST_SCREEN=player` (with `PIGTV_UI_TEST_MEDIA=<local movie path>`, played via the DEBUG `PlaybackModel.playFixtureMedia`) · `player-channels` (panel open) · `player-tuning` (resolve to TEST-NET 192.0.2.1, so it stays on the card); `AppModel.injectPlayerFixture`. Screenshots `docs/evidence/2026-09-25-b29-{ipad,iphone}-*.jpg`.
++- **Player layering:** conflict/error/reconnecting states replace the player. **tvOS:** `CustomPlayerView` (`CustomPlayer.swift`) is the only player — `PlayerLayerView` video + one chrome layer switching between hidden / info / scrub / switcher (`channels`) / tracks, driven by in-view remote handlers and `PlayerRemoteInput` (1.3.0, above), no AVKit. **iOS/iPadOS:** `NativePlayer` (AVPlayerViewController with **`showsPlaybackControls = false`** since build 31, so it only draws the picture) + PigTV's touch controls (`PadLivePlayerChrome`, below). A1.2: the "Preparing…"/reconnecting states in `ContentView.swift`'s `PlayerScreen` show a `TuningCard` (channel `LogoTile`, name, current/next programme from cached guide data, a "Tuning…"/"Reconnecting…" spinner), not a bare `ProgressView` — **on iOS too since build 29**. Since 1.12.0 (item 4, T17, TC1-TC4; `TuningCardContent`, pure) the card has two contents with its rows in one order (identity, middle, timing, grey line, Tuning…, the slow-start line) and never "Next": a play from Sport whose game is in the cached Sport answer shows the competition badge and round, the teams' logos and names with the score (only where Live games would show it) or "v" (or an event and session), the live state in red (`TuningCardContent.isLive`: in play, at a break or on air before play) and the channel as the grey line; every other play shows the channel, the programme's art, title, start · bar · end and the episode. On the Apple TV nothing sits under the card: it holds the focus and Menu closes the player (`TuningCardContent.showsClose`); touch keeps Close. Tests `PlayerTuningCardTests`, `PlayerTuningUITests` (fixture `player-tuning` with `PIGTV_UI_TEST_TUNING_SPORT=1`).
++- **Shared player parts** (`PlayerShared.swift`, sizes in `PlayerMetrics`): `LogoTile`, `TuningCard`, `PlayerChannelRow`
++  (the TV's rows), `PlayerCommands` (Favourite and Record now, with their notices), `PlayerInfoText`, `PlayerChromeTimer`
++  and `AppModel.playerChannels` (the zap list, else the guide). Tests `PlayerSharedTests`. **Fixture:**
++  `PIGTV_UI_TEST_SCREEN=player` (with `PIGTV_UI_TEST_MEDIA=<local movie path>`) · `player-channels` (the list open) ·
++  `player-tuning` (resolves to TEST-NET 192.0.2.1, so it stays on the card); `AppModel.injectPlayerFixture`.
+ - **Rewound live TV (Mark, 22 Dec 2026; `LiveViewing`)**: on every device the live player names the programme on screen,
+   not the one on air, and Record (which takes the programme on air) is off, drawn faint, until the picture is back in it;
+   the Apple TV remote passes over it (`PlayerButtons.inert`). Tests `LiveViewingTests`.
+-- **iOS/iPadOS touch controls (build 31; Mark: "clashing between the new player and avkit, there are controls for both on screen … the new player controls are a bit small … (tv guide in particular)").** AVKit's controls are off; `TouchPlayerChrome` (`PlayerExtras.swift`) is the only control layer, shown and hidden as a whole: a tap on the picture (a clear tap layer under the controls in `PlayerScreen.touchPlayer`) toggles it, and it hides after 4 idle seconds unless paused, the channel panel or Go to number is open, or VoiceOver runs (`PlayerChromeTimer`, simplified to `afterTap(visible:)` = toggle; the old AVKit tap watcher is gone). Layout: **top bar** — Close (44 pt circle), channel name and muted number (own line on an upright iPhone), and a prominent labelled pill **Channels** (the channel panel: side panel on iPad, sheet on iPhone; build 46 removed the **TV Guide** pill beside it: it only closed the player onto the Guide tab, which Close already does); **centre** — −15 s / play-pause (92 pt on iPad) / +15 s circles (the skips only when there is a seekable window); **bottom panel** (replaces the separate floating `TouchInfoOverlay`, deleted) — logo, programme, times · minutes left, Next, a **draggable scrub bar** (`TouchScrubBar`: 44 pt touch height, 6 pt track, 22 pt knob; drag follows the finger and seeks on release via `PlaybackModel.seek(toFraction:)`; VoiceOver adjusts ±15 s) over the seekable window (`PlaybackModel.seekWindow()` → `PlayerSeekWindow`, pure: fraction ↔ time, behind-live, "LIVE" within 20 s (40 s since build 56), readout "30:00 behind live"), a left readout (clock time when live; else "−2:15"), LIVE or a **Go to live** pill; without a window, the programme's progress with LIVE. Actions: Favourite, Record, Last channel, channel down/up, Go to number (labels on iPad, 44 pt icon circles on iPhone; beside the programme on iPad landscape, their own row otherwise via `ViewThatFits`). White glyphs on dark translucent circles/pills, gradient shades top and bottom, opaque with Reduce Transparency. AirPlay/PiP stay out of scope. Tests: `testSeekWindowMapsPositionsFractionsAndReadouts`, updated `testChromeFollowsTapsAndHidesWhenIdle`. Screenshots `docs/evidence/2026-09-25-b31-{ipad-player-landscape,ipad-player-portrait,ipad-player-channels,iphone-player-portrait,iphone-player-landscape}.jpg` (fixture `player` with a local 5-minute test movie, so the window reads "−4:57 · Go to live"; the "Recording notifications are temporarily unavailable" line is the fixture's offline coordination warning).
++- **iPhone player (22 Dec 2026 design; `PlayerPhone.swift`).** The iPad's two players drawn as a slim card along the foot of a
++  sideways iPhone (`slim` on `PadLivePlayerChrome` and `PadRecordingChrome`): the same buttons, rules, state
++  (`PadPlayerChromeState`) and identifiers, its own numbers (`PlayerPhoneLayout`). One tap on the picture shows Close and
++  Picture in Picture, back 10 s / Pause / forward 10 s and the card; a second hides them, and so do 4 idle seconds
++  (`PlayerChromeTimer`; never while paused, with a list open, under a finger or with VoiceOver). A game shows badges, short
++  names, score and clock (`PlayerPhoneSides`), anything else the channel's logo, the title and the time. Live games,
++  Quality, Channels and Audio & subtitles open above the card, four rows high. The parts both share (`PadCardButton`,
++  `PadTransport`, `PadGlassPill`, `PadBarPill`) take their sizes and their plate (glass, or the iPhone's dark plate) from
++  `PlayerControlLook` in the environment. An iPad window too narrow for the iPad's card draws the slim card in two tiers.
++  Tests `PlayerPhoneLayoutTests`, `PlayerPhoneTests` (hosted).
++- **Scrub bar on touch** (`TouchScrubBar`): 44 pt to touch, a 6 pt track, a 22 pt knob; a drag follows the finger and seeks on
++  release (`PlaybackModel.seek(toFraction:)`) over the seekable window (`PlayerSeekWindow`, pure).
+ 
+ - **The players' buttons (#58 option B, #308, #369; Apple 406).** One rule for live TV, a recording still being made
+   and a finished recording on every device (`PlayerButtons`, pure, `PlayerButtons.swift`): buttons that move you in time
+@@ -378,9 +392,8 @@ controls are not used for live play.
+   the info up selects Skip break; a row button going moves the selection to the nearest one in the row, and a bar button
+   going (Skip break pressed or its break over, Go to live reached) returns it to the row button it came from, so a second
+   Select never jumps to live (Codex review of 406, Apple 407).
+-  iPad/iPhone: Start over and Go to live in `TouchPlayerChrome`'s scrub row; Skip break and Go to live at the end of
+-  `RecordingTouchPlayer`'s scrub row (icons on iPhone) with Auto-skip above the bar on iPad, below it on iPhone, and the
+-  floating Skip break only while the controls are hidden. A finger on a touch player's control (`PlayerPressStyle`) or
++  iPad/iPhone: Go to live at the end of the live card's progress line, Skip break and Go to live at the end of a
++  recording's, Auto-skip among its buttons, and the floating Skip break only while the controls are hidden. A finger on a touch player's control (`PlayerPressStyle`) or
+   dragging the scrub bar holds the controls up (`PlayerControlHold`, `PlayerChromeTimer.shouldHide(held:)`), so the idle
+   timer never takes a button from under a press (Apple 407). Tests `PlayerButtonsTests`, `StartOverHandoffTests`, `PlayerButtonsUITests`, `TouchPlayerButtonsUITests` (`ios` tier); fixtures
+   `PIGTV_UI_TEST_START_OVER=1` and `PIGTV_UI_TEST_NO_LAST=1` (screen `player`), `PIGTV_UI_TEST_NO_BREAKS=1` and
+@@ -418,14 +431,11 @@ controls are not used for live play.
+   game's channels above the games: **Live games** (`PlayerGames.list`, score bugs; a pick plays the game on its
+   preferred channel) and **Other channels** (the game's own channels, `PlayerGames.gameChannels`, only when it is on
+   more than one). `PlayerGames.sections` says which have somewhere to go. TV: Up/Down opens Live games (else Other
+-  channels; neither: "No other games live"), the heading (`PlayerSectionTabs`) shows both and Left/Right switches.
+-  Touch: each has its own pill in the top bar (Other channels beside Live games, icon-only on iPhone), opening
+-  `PlayerSidePanel` on that section. The iPad side panel is progressively transparent like the TV list
+-  (`PlayerPanelBackdrop`: blur and media panel full to 55 % of a 680 pt backdrop, then fading to clear past the 420 pt
+-  rows; the rows fade out at the list's top and bottom; Reduce Transparency: the solid panel). Tests `PlayerGamesTests`,
++  channels; neither: "No other games live").
++  Touch: Live games and Quality (the game's own channels) are two buttons on the card. Tests `PlayerGamesTests`,
+   `PlaceholderFallbackTests`; fixture `player-games` with `PIGTV_UI_TEST_GAME_CHANNELS=1` and
+   `PIGTV_UI_TEST_LIST=other-channels`. On the Apple TV since 1.12.0 (item 5, Q9 C) Up opens Live games only and the
+-  game's other feeds are the live sport card's Quality list (Apple TV players, above); touch keeps both lists.
++  game's other feeds are the live sport card's Quality list (Apple TV players, above).
+ 
+ ## Recording player
+ 
+@@ -720,7 +730,7 @@ From the 3 Oct audit (`../PigTV/docs/archive/audit-2026-10-03/ROADMAP.md`) and t
+ 
+ ## Using the server contract
+ 
+-- **Channel numbers (C-A, build 19):** `Channel.number`/`GuideChannel.number` decode the optional server number; `BrowseModel.number(for:)` shows it, and `asChannel` carries it into player channels. **Build 29 (Mark: numbers are not very relevant to him, and the dark number sometimes covered the logo): never drawn over artwork.** The number badge was removed from the guide `ChannelTile` (UIKit grid cells and the On now list), Home card art and the Top Shelf title (now "Fox Footy — AFL Live"; the snapshot still stores the number for the play link). Where it remains it is `ChannelNumberText` (`DetailComponents.swift`): small, muted text *after* the channel name (Home hero, tvOS player info overlay and side list rows, iOS player, On now list), via `Text(verbatim:)` so it is never locale-grouped. Screenshots `docs/evidence/2026-09-25-b29-numbers-*.jpg`. Channel up/down follows guide row order (the provider's order: numbers are labels only since server 0139). iOS only: a "Go to number" control in the player (alert with a number field) calls `AppModel.goToChannel(numberText:)`, which looks in the zap list, then the guide. tvOS has no number entry.
++- **Channel numbers (C-A, build 19):** `Channel.number`/`GuideChannel.number` decode the optional server number; `BrowseModel.number(for:)` shows it, and `asChannel` carries it into player channels. **Build 29 (Mark: numbers are not very relevant to him, and the dark number sometimes covered the logo): never drawn over artwork.** The number badge was removed from the guide `ChannelTile` (UIKit grid cells and the On now list), Home card art and the Top Shelf title (now "Fox Footy — AFL Live"; the snapshot still stores the number for the play link). Where it remains it is `ChannelNumberText` (`DetailComponents.swift`): small, muted text *after* the channel name (Home hero, tvOS player info overlay and side list rows, iOS player, On now list), via `Text(verbatim:)` so it is never locale-grouped. Screenshots `docs/evidence/2026-09-25-b29-numbers-*.jpg`. Channel up/down follows guide row order (the provider's order: numbers are labels only since server 0139). No player has number entry (the iPhone's went with its old controls).
+ - **Channel health (C-G, build 19):** `GuideChannel.health` decodes `"ok" | "flaky" | null`; `BrowseModel.isFlaky` is true only for `"flaky"`. The guide tile then shows a small amber dot top-trailing, left of the red recording dot when both apply (accessibility label "Unreliable channel", also spoken as the tile button's value).
+ 
+ - **Provider on resolve (C-J).** `ResolveProvider` decodes tolerantly (malformed → nil). The Labs stream info line adds
+diff --git a/docs/areas/player.md b/docs/areas/player.md
+index bbaefdea..c2f430b8 100644
+--- a/docs/areas/player.md
++++ b/docs/areas/player.md
+@@ -7,7 +7,8 @@ Live TV, live sport and recordings play in PigTV's own players on every device.
+ | Starting, switching, recovering, stopping a play | `PlaybackModel` (the owner), `PlaybackFallback`, `PlaybackCapabilities` |
+ | The Apple TV player | `CustomPlayer`, `PlayerTVViews`, `PlayerRemoteInput`; rules `PlayerTVModel` |
+ | The iPad player | `PadPlayerChrome`, `PadPlayerViews`; rules `PadPlayerModel` |
+-| The iPhone player, Picture in Picture, turning | `PlayerControls`, `PlayerExtras`, `PlaybackWindow` |
++| The iPhone player (the iPad's, as a slim card) | `PlayerPhone` |
++| Scrub bar and press on touch; Picture in Picture, turning | `PlayerExtras`; `PlaybackWindow` |
+ | Buttons, tracks, shared parts | `PlayerButtons`, `PlayerShared` |
+ | The card while a channel tunes | `TuningCardContent` |
+ | Recordings playing | `RecordingPlayer`, `RecordingPlayback`, `RecordingTouchChrome`; `RecordingResume`, `RecordingThumbnails`, `PlayerThumbnailStore` |
+@@ -22,7 +23,7 @@ by itself). New playback code gets a test in `RealPlaybackTests`. Always the Cod
+ 
+ **Unit tests:**
+ - Playing for real: `RealPlaybackTests`, `PlaybackLifecycleTests`, `PlaceholderFallbackTests`, `ProviderFailoverTests`
+-- Controls: `PlayerTVModelTests`, `PadPlayerModelTests`, `PlayerButtonsTests`, `LiveViewingTests`, `PlayerSharedTests`, `PlayerRowPanelTests`, `PlayerGamesTests`
++- Controls: `PlayerTVModelTests`, `PadPlayerModelTests`, `PlayerPhoneTests`, `PlayerButtonsTests`, `LiveViewingTests`, `PlayerSharedTests`, `PlayerRowPanelTests`, `PlayerGamesTests`
+ - Tracks and quality: `PlayerTrackKeyTests`, `PlayerQualityListTests`, `StreamInfoTests`
+ - Tuning, display, turning: `PlayerTuningCardTests`, `PlayerCoverTests`, `DisplayMode*Tests`, `OrientationLockTests`
+ - Recordings: `RecordingResumeTests`, `RecordingThumbnailsTests`; warming: `ChannelWarmerTests`
+-- 
+2.43.0
+
