@@ -342,6 +342,26 @@ test('a booking is not moved over one that is beaten by it only together with an
     });
 });
 
+test('a booking goes back from the home broadcast when that lets another record, whatever else is lost either way', async () => {
+    await threeProviders(async (link) => {
+        fresh();
+        const at = KICK + 24 * H, book = (title, item, from, to, created) => scheduled.create({ title, description: null, source_id: source.id, channel_item_id: `pos_${item}`, channel_stable_id: `s${item}`, channel_name: title,
+            channel_logo: null, program_start: at + from * M, program_end: at + to * M, pre_buffer_min: 0, post_buffer_min: 0, created_by: user.id, created_at: created });
+        game(89, at, 'Arsenal', 'Sunderland');
+        link('s1', 1);
+        list('skysportsfootball.uk', 'Arsenal v Sunderland', at - 15 * M, at + 170 * M);
+        await pass();
+        assert.deepEqual(booked(G(89)), ['Sky Sports Football HD']);
+        const later = Date.now() + H;
+        book('Freed', 5, 135, 290, later + 2);
+        book('Lost', 4, 15, 350, later + 3); // to the game wherever it is
+        book('Other', 1, 260, 325, later + 1);
+        list('nbc.us', 'Arsenal v Sunderland', at, at + 155 * M);
+        for (let i = 0; i < 2; i++) await pass();
+        assert.deepEqual([booked(G(89)), lost()], [['NBC 4'], ['Lost']]);
+    });
+});
+
 test('a booking moves neither home nor back when one that records only because another does not would then be lost', async () => {
     // one connection; times from kick-off. The first show wins each clash it is in, so what it beats never begins and holds nobody (#575)
     const cases = [

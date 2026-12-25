@@ -38,20 +38,22 @@ function clashesOf(rows: ScheduledRow[]): Clash[] {
 const losersOf = (views: Clash[]): Set<number> => new Set(views.flatMap(v => [...v.beatenBy.keys()]));
 
 /**
- * Does booking `id` record once moved (`then`), and take no other's recording that it does not take `now`? One listed as beaten can still
- * record, when any of what beats it never begins (#575). So where the moved one is in a clash, each booking that loses there must be one
- * it beats already, with none of its winners (this one too) listed as beaten: that one is lost as it is. (Leaving its old place can let one
- * scheduled earlier record instead of a later one, as if it had never been there: D-42.)
+ * Does booking `id` record once moved (`then`), and take no other's recording that it does not take `now` (the clashes of `rows`)? One listed
+ * as beaten can still record, when any of what beats it never begins (#575). So where the moved one is in a clash, each booking that loses
+ * there must be lost as it is: beaten even with all the others left out that are listed as beaten, or have lost already. (Leaving its old
+ * place can let one scheduled earlier record instead of a later one, as if it had never been there: D-42.)
  */
-function isSafe(id: number, now: Clash[], then: Clash[]): boolean {
+function isSafe(id: number, rows: ScheduledRow[], now: Clash[], then: Clash[]): boolean {
     const before = losersOf(now), after = losersOf(then);
     if (after.has(id) || [...after].some(x => !before.has(x))) return false;
-    return then.every(({ conflicts, beatenBy }, i) => {
+    const lost = new Map<number, Clash[]>();
+    const isLost = (x: number, view: number): boolean => {
+        if (!lost.has(x)) lost.set(x, clashesOf(rows.filter(r => r.id === x || (!before.has(r.id) && r.status !== 'waiting'))));
+        return lost.get(x)![view]!.beatenBy.has(x);
+    };
+    return then.every(({ conflicts, beatenBy }, view) => {
         const others = conflicts.get(id) ?? [];
-        return others.length < CLASH_LIST_MAX && others.every(x => {
-            const by = now[i]!.beatenBy.get(x);
-            return !beatenBy.has(x) || (!before.has(id) && !!by?.includes(id) && !by.some(w => before.has(w)));
-        });
+        return others.length < CLASH_LIST_MAX && others.every(x => !beatenBy.has(x) || isLost(x, view));
     });
 }
 const at = (s: ScheduledRow, a: Showing): ScheduledRow => ({ ...s, source_id: a.sourceId, channel_item_id: a.channelId, channel_stable_id: a.stableId, program_start: a.start, program_end: a.end, event_stop: null });
@@ -110,12 +112,12 @@ export async function settleHomes(asks: HomeAsk[], refused: number[], now: numbe
             const room = costs(due, begins(s, plain));
             if (!room && alone(due, recordingWindow(s).stopsAt)) continue;
             const then = after(plain);
-            if (isSafe(id, before(), then) && (room || losersOf(then).size < losersOf(before()).size) && move(s, plain, ruleId)) again ||= cuts(due, begins(s, plain), refused);
+            if (isSafe(id, rows, before(), then) && (room || losersOf(then).size < losersOf(before()).size) && move(s, plain, ruleId)) again ||= cuts(due, begins(s, plain), refused);
             continue;
         }
         for (const a of homes.filter(x => begins(s, x) > now).slice(0, TRIES)) {
             if (costs(begins(s, a), due)) continue;
-            if (!alone(begins(s, a), till(a)) && !isSafe(id, before(), after(a))) continue;
+            if (!alone(begins(s, a), till(a)) && !isSafe(id, rows, before(), after(a))) continue;
             if (move(s, a, ruleId)) break;
         }
     }
