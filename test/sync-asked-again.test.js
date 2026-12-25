@@ -92,7 +92,7 @@ for (const role of ['primary', 'backup']) test(`a new address that lists nothing
 
 test('what a provider answers about a login not saved yet is told without it', async () => {
     const { addUnlistedChannels } = load('services/channelWrite.mts');
-    for (const [kind, said] of [['bad', /\*\*\* \*\*\*/], ['badtext', /not a channel list/]]) {
+    for (const [kind, said] of [['bad', /^Xtream API error: 500$/], ['badtext', /not a channel list/]]) {
         const { failed } = await addUnlistedChannels(source, [], `#EXT-X-CREDENTIALS:[{"dns":"${address}/${kind}","username":"someone","password":"s3cret/1"}]`);
         assert.match(failed, said);
         assert.doesNotMatch(failed, /someone|s3cr/);

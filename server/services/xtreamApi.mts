@@ -41,7 +41,7 @@ class XtreamApi {
         const url = this.buildApiUrl(action, params);
         const response = await providerFetch(url, 'api');
         if (!response.ok) {
-            throw new Error(`Xtream API error: ${response.status} ${response.statusText}`);
+            throw new Error(`Xtream API error: ${response.status}`); // not its own words: they can hold the login
         }
         return response.json();
     }
