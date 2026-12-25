@@ -173,11 +173,14 @@ Object.assign(VideoPlayer.prototype, {
     async checkConflict() {
         // #239 (0485): nothing to ask while the player is paused or the tab is hidden
         if (this.video.paused || document.hidden || !this.currentUrl) return;
+        // #508: the play this check is for. An answer that comes after a change of channel is not this play's.
+        const asked = this._playGeneration;
+        let unsent = null; // the question an answer is owed for
         try {
             const res = await API.authFetch('/api/playback/conflict');
             if (!res.ok) return;
             const prompt = await res.json();
-            if (!prompt || this._promptedFor === prompt.scheduleId) return;
+            if (asked !== this._playGeneration || !prompt || this._promptedFor === prompt.scheduleId) return;
 
             this._promptedFor = prompt.scheduleId;
             const mins = Math.max(1, Math.round(prompt.startsInSec / 60));
@@ -201,15 +204,19 @@ Object.assign(VideoPlayer.prototype, {
                 // check (never the question that replaced it, which is on screen now).
                 if (this._promptedFor === prompt.scheduleId) this._promptedFor = null;
             } else {
-                await API.authFetch('/api/playback/conflict/decline', {
+                unsent = prompt.scheduleId;
+                const sent = await API.authFetch('/api/playback/conflict/decline', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ scheduleId: prompt.scheduleId })
                 });
+                if (sent.ok) unsent = null;
             }
         } catch (err) {
             // A coordination failure must never interrupt playback.
         }
+        // #508: an answer that did not arrive: the question comes back at a later check
+        if (unsent !== null && this._promptedFor === unsent) this._promptedFor = null;
     },
 
     /**
