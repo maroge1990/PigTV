@@ -69,7 +69,7 @@
     {
       "method": "GET",
       "path": "/api/library/guide",
-      "site": "public/js/api.js:164",
+      "site": "public/js/api.js:170",
       "fragment": "params.join('&')",
       "names": [
         "start",
@@ -99,7 +99,7 @@
     {
       "method": "GET",
       "path": "/api/sports/upcoming",
-      "site": "public/js/api.js:200",
+      "site": "public/js/api.js:206",
       "fragment": "params.join('&')",
       "names": [
         "scope",

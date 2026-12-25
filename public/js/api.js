@@ -146,14 +146,20 @@ const API = {
         },
         // Every visible channel, page by page (the route returns at most 200 at a time).
         allChannels: async () => {
-            const first = await API.library.channels({ limit: 200, offset: 0 });
-            const pages = [first];
-            const rest = [];
-            for (let offset = first.channels.length; offset < first.total && first.channels.length > 0; offset += 200) {
-                rest.push(API.library.channels({ limit: 200, offset }));
+            // #490: a list that changed between pages (a provider sync) is read again from the start, a few times at most;
+            // one that never holds still is shown as it was read, each channel once.
+            for (let attempt = 1; ; attempt++) {
+                const first = await API.library.channels({ limit: 200, offset: 0 });
+                const rest = [];
+                for (let offset = first.channels.length; offset < first.total && first.channels.length > 0; offset += 200) {
+                    rest.push(API.library.channels({ limit: 200, offset }));
+                }
+                const pages = [first, ...await Promise.all(rest)];
+                const one = pages.every(p => p.revision === first.revision);
+                if (!one && attempt < 3) continue;
+                const all = pages.flatMap(p => p.channels || []);
+                return one ? all : [...new Map(all.map(c => [`${c.sourceId}:${c.id}`, c])).values()];
             }
-            pages.push(...await Promise.all(rest));
-            return pages.flatMap(p => p.channels || []);
         },
         // 0111: changes when the guide's data (or the build) does; F7 checks it before reloading.
         guideVersion: () => API.request('GET', '/library/guide/version'),

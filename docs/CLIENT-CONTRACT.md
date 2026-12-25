@@ -1951,6 +1951,8 @@ anything a sync writes.
   clients filter Favourites from the same rows, and Favourites ignore hiding. The Apple app filters All itself from
   `?all=1`'s hidden set.
 - Search, Sport, Favourites, recent, recordings and recording rules ignore the hidden set.
+- `library/channels` answers also carry `revision` (string, additive, #490): it changes when what is listed, or its order,
+  does. A client reading every page starts again when a page's `revision` differs from the first's.
 - `library/guide/version`: once an account has saved, its version gains `:c<rev>`, which moves with each of its saves,
   so its other devices reload the Guide (and should read `library/categories` again). Other accounts' versions do not
   move. The value stays opaque.

@@ -17,7 +17,7 @@ import type { Db } from '../db/types.mts';
 const router = express.Router();
 import * as auth from '../auth.mts';
 import * as sqlite from '../db/sqlite.mts';
-import { currentGuideVersion } from '../services/libraryRev.mts';
+import { currentGuideVersion, currentLineupRev } from '../services/libraryRev.mts';
 import * as logoCache from '../services/logoCache.mts';
 import * as channelNumbers from '../services/channelNumbers.mts';
 const { NUMBER_JOIN, NUMBER_SENTINEL } = channelNumbers;
@@ -300,7 +300,8 @@ router.get('/channels', (req, res) => {
                 || (ch.stableId ? favs.has(`${ch.sourceId}:${ch.stableId}`) : false);
         }
 
-        res.json({ total, limit, offset, channels });
+        // #490: the list this page was cut from. Pages that differ are of two lists: a channel can be in neither or both.
+        res.json({ total, limit, offset, channels, revision: String(currentLineupRev()) });
     } catch (err) {
         res.status(500).json({ error: (err as Error).message });
     }

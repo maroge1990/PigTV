@@ -53,6 +53,14 @@ before(async () => {
     base = `http://127.0.0.1:${server.address().port}`;
 });
 
+test('#490: each page of the channel list says which list it was cut from', async () => {
+    const before = (await get('/api/library/channels?limit=1')).revision;
+    assert.equal(typeof before, 'string');
+    assert.equal((await get('/api/library/channels?limit=1&offset=1')).revision, before);
+    load('services/libraryRev.mts').bumpLineupRev();
+    assert.notEqual((await get('/api/library/channels?limit=1')).revision, before);
+});
+
 after(() => {
     server?.closeAllConnections?.();
     server?.close();
