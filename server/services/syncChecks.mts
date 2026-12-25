@@ -26,20 +26,22 @@ export function checkPlaylistSize(db: Db, sourceId: number, count: number, { acc
     shrinkCheck(previous, count, acceptSmaller);
 }
 
-/** I-7: a backup's assembled list against the size it had at its last good sync (its own key, else its rows). */
+/** #636: `unread` is why the provider's own list could not be read, when it could not: that is the reason, not a list that shrank.
+ * I-7: a backup's assembled list against the size it had at its last good sync (its own key, else its rows). */
 export const backupLinesKey = (sourceId: number) => `backup_lines:${sourceId}`;
-export function checkBackupSize(db: Db, sourceId: number, count: number, { acceptSmaller = false }: { acceptSmaller?: boolean } = {}) {
+export function checkBackupSize(db: Db, sourceId: number, count: number, { acceptSmaller = false }: { acceptSmaller?: boolean } = {}, unread?: string) {
     const previous = Number((db.prepare('SELECT value FROM meta WHERE key = ?').get(backupLinesKey(sourceId)) as any)?.value)
         || backupChannels.count(sourceId);
-    shrinkCheck(previous, count, acceptSmaller);
+    shrinkCheck(previous, count, acceptSmaller, unread);
 }
 export function rememberBackupSize(db: Db, sourceId: number, count: number) {
     db.prepare(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
         .run(backupLinesKey(sourceId), String(count));
 }
 
-function shrinkCheck(previous: number, count: number, acceptSmaller: boolean) {
+function shrinkCheck(previous: number, count: number, acceptSmaller: boolean, unread?: string) {
     if (acceptSmaller || previous < SHRINK.minPlaylist || count >= previous * SHRINK.playlist) return;
+    if (unread) throw heldError(`Held: the provider's full list could not be read (${unread}); its playlist alone has ${count.toLocaleString('en-AU')} of the usual ${previous.toLocaleString('en-AU')} channels. The last good list is kept`);
     throw heldError(`Held: the provider's list had ${count.toLocaleString('en-AU')} of the usual `
         + `${previous.toLocaleString('en-AU')} channels; the last good list is kept`);
 }

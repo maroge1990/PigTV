@@ -115,7 +115,7 @@ async function parse(input: string | NodeJS.ReadableStream) {
     const channels: any[] = [];
     const groupsSet = new Set();
     let currentInfo = null;
-    let currentGroup = null;
+    let currentGroup = null; // the last #EXTGRP's; a group-title is its own channel's alone (#636)
 
     let lines;
 
@@ -140,7 +140,6 @@ async function parse(input: string | NodeJS.ReadableStream) {
             currentInfo = parseExtinf(trimmed);
             if (currentInfo.groupTitle) {
                 groupsSet.add(currentInfo.groupTitle);
-                currentGroup = currentInfo.groupTitle;
             }
         } else if (trimmed.startsWith('#EXTGRP:')) {
             // Parse EXTGRP line (alternative group specification)
@@ -153,6 +152,7 @@ async function parse(input: string | NodeJS.ReadableStream) {
             // This is a stream URL
             if (currentInfo) {
                 const groupTitle = currentInfo.groupTitle || currentGroup || 'Uncategorized';
+                groupsSet.add(groupTitle);
                 // Generate a stable ID: use tvgId if present, otherwise hash name+group
                 const stableId = currentInfo.tvgId || generateStableId(currentInfo.name, groupTitle);
 
@@ -214,7 +214,7 @@ async function fetchAndParse(url: string) {
 async function* parseStreaming(input: string | NodeJS.ReadableStream, batchSize = 500) {
     const groupsSet = new Set();
     let currentInfo = null;
-    let currentGroup = null;
+    let currentGroup = null; // the last #EXTGRP's; a group-title is its own channel's alone (#636)
     let batch = [];
     let count = 0;
     let credentials = null; // 0168: the #EXT-X-CREDENTIALS header line, if the playlist has one
@@ -240,7 +240,6 @@ async function* parseStreaming(input: string | NodeJS.ReadableStream, batchSize 
             currentInfo = parseExtinf(trimmed);
             if (currentInfo.groupTitle) {
                 groupsSet.add(currentInfo.groupTitle);
-                currentGroup = currentInfo.groupTitle;
             }
         } else if (trimmed.startsWith('#EXTGRP:')) {
             currentGroup = trimmed.substring(8).trim();
@@ -251,6 +250,7 @@ async function* parseStreaming(input: string | NodeJS.ReadableStream, batchSize 
         } else if (!trimmed.startsWith('#')) {
             if (currentInfo) {
                 const groupTitle = currentInfo.groupTitle || currentGroup || 'Uncategorized';
+                groupsSet.add(groupTitle);
                 const stableId = currentInfo.tvgId || generateStableId(currentInfo.name, groupTitle);
 
                 count++;

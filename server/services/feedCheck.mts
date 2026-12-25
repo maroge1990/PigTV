@@ -69,6 +69,18 @@ function remember(sourceId: number | string, kind: string, hash: string) {
         .run(metaKey(sourceId, kind), JSON.stringify({ sha256: hash }));
 }
 
+const LEFTOVER = 'pigtv-feed-';
+/** #636: the folders of downloads a crash cut off, up to a guide each. Hours old: another server on this machine may be downloading. */
+function dropLeftovers(now = Date.now()) {
+    try {
+        for (const name of fs.readdirSync(os.tmpdir())) {
+            if (!name.startsWith(LEFTOVER)) continue;
+            const dir = path.join(os.tmpdir(), name);
+            try { if (now - fs.statSync(dir).mtimeMs > 6 * 3600e3) fs.rmSync(dir, { recursive: true, force: true }); } catch { /* another took it, or it is not ours */ }
+        }
+    } catch { /* best-effort */ }
+}
+
 /**
  * Download `url` (`kind`: 'playlist' | 'guide') for source `sourceId`.
  * `compare`: true for a scheduled or start-up sync, which may skip; false for "Sync now", which never does.
@@ -92,7 +104,8 @@ async function fetchFeed({ sourceId, kind, url, compare = false, hasRows = true 
         throw new Error(`Failed to fetch ${kind === 'guide' ? 'EPG' : 'M3U'}: ${response.status} ${response.statusText}`);
     }
 
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-feed-'));
+    dropLeftovers();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), LEFTOVER));
     const file = path.join(dir, kind);
     const discard = () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best-effort */ } };
     const hash = crypto.createHash('sha256');
