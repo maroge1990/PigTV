@@ -114,3 +114,18 @@ test('on an iPhone the player keeps the height the style sheet gives it', () => 
     player.initCustomControls();
     assert.ok(!container.style.height);
 });
+
+// #660: the slider shows 0 while muted and the button read the volume back from it: 20%, mute, unmute gave 80%.
+test('the mute button takes the sound off and back to the volume it had', () => {
+    const { player, document } = harness();
+    Object.assign(player.video, { muted: false, volume: 0.2 });
+    player.initCustomControls();
+    const press = () => document.getElementById('btn-mute').click(), slider = document.getElementById('player-volume');
+    press();
+    assert.deepEqual([player.video.muted, player.video.volume, Number(slider.value)], [true, 0.2, 0]);
+    press();
+    assert.deepEqual([player.video.muted, player.video.volume, Number(slider.value)], [false, 0.2, 20]);
+    Object.assign(player.video, { muted: true, volume: 0 });
+    press();
+    assert.deepEqual([player.video.muted, player.video.volume], [false, 0.8], 'turned right down before: heard again');
+});
