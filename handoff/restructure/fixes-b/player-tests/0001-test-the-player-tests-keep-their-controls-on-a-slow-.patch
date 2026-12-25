@@ -1,0 +1,251 @@
+From 3f97af324e97ef680375f86dc568315d0dab97e2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 16:43:21 +0000
+Subject: [PATCH] test: the player tests keep their controls on a slow Mac, and
+ a late pause waits for the play before it
+
+PadPlayerUITests pauses first, so the 4 s idle hide cannot take the controls between two queries. testTheStartWaitFollowsThePlayer lets the player report its play before the main thread is held. Tests only.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ PigTVTests/RealPlaybackTests.swift           |  4 ++
+ PigTVUITests/PadPlayerUITests.swift          | 54 ++++++--------------
+ PigTVUITests/TouchPlayerButtonsUITests.swift | 26 ++--------
+ PigTVUITests/Waiting.swift                   | 21 ++++++++
+ 4 files changed, 46 insertions(+), 59 deletions(-)
+
+diff --git a/PigTVTests/RealPlaybackTests.swift b/PigTVTests/RealPlaybackTests.swift
+index 37568ee5..24fe6487 100644
+--- a/PigTVTests/RealPlaybackTests.swift
++++ b/PigTVTests/RealPlaybackTests.swift
+@@ -779,6 +779,10 @@ final class RealPlaybackTests: XCTestCase {
+         late.startTimeout = 2
+         late.start()
+         try await waitFor("the player to be handed the recording") { late.ready }
++        // What the player reports of its start lands first. With that held up too, the pause went unseen in 18 of 60 tries
++        // on a GitHub Mac, and in 2 of 60 with this wait.
++        try await waitFor("the player to wait for the media") { late.player.timeControlStatus == .waitingToPlayAtSpecifiedRate }
++        try await Task.sleep(for: .milliseconds(300))
+         usleep(2_500_000)
+         late.pause()
+         try await Task.sleep(for: .seconds(1))
+diff --git a/PigTVUITests/PadPlayerUITests.swift b/PigTVUITests/PadPlayerUITests.swift
+index a0e9f5d2..5109c385 100644
+--- a/PigTVUITests/PadPlayerUITests.swift
++++ b/PigTVUITests/PadPlayerUITests.swift
+@@ -43,16 +43,6 @@ final class PadPlayerUITests: XCTestCase {
+         app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.25)).tap()
+     }
+ 
+-    /// maroge1990/PigTV#395: the controls hide after 4 idle seconds, and on the 13-inch a few queries can take that long.
+-    /// Bring them up (a tap only while `element` is absent) and wait for it, instead of assuming they are still up.
+-    private func controlsUp(_ app: XCUIApplication, showing element: XCUIElement, timeout: TimeInterval = 20) -> Bool {
+-        waitUntil(timeout) {
+-            if element.exists { return true }
+-            self.tapPicture(app)
+-            return element.waitForExistence(timeout: 1)
+-        }
+-    }
+-
+     /// The card, the pills and the transport are up (P1).
+     private func assertChromeShown(_ app: XCUIApplication, pause: String, close: String, _ context: String) {
+         XCTAssertTrue(element(app, "player.pad.card").waitForExistence(timeout: 5), "\(context): no card")
+@@ -101,20 +91,15 @@ final class PadPlayerUITests: XCTestCase {
+             }
+             XCTAssertTrue(up, "\(screen): the player did not show its controls")
+             if element(app, "player.pad.list.liveGames").exists { tapPicture(app) } // the fixture opened Live games
+-            // 1.11.1: start from hidden whichever way it gets there (a tap, or the 4 s idle hide racing a slow query), then
+-            // one tap brings everything back together and a second, at once, hides it again.
+-            if !waitUntil(6, { !self.element(app, "player.pad.card").exists }) { tapPicture(app) }
++            // Paused, only a tap hides or shows the controls: the 4 s idle hide can pass between two of the checks below on a
++            // loaded Mac (#395).
++            pausePlayer(app, pause)
++            tapPicture(app)
+             XCTAssertTrue(waitUntil(3) { !self.element(app, "player.pad.card").exists }, "\(screen): the controls did not hide")
+             XCTAssertFalse(app.buttons[close].exists, "\(screen): the pills stayed")
+             tapPicture(app)
+             assertChromeShown(app, pause: pause, close: close, screen)
+             XCTAssertFalse(element(app, "player.pad.list.liveGames").exists, "\(screen): a list opened on the first tap")
+-            // #395: the checks above can outlast the 4 s idle hide on the 13-inch, so a second tap then brought the
+-            // controls back. From hidden again: one tap up and the second at once, only the card's wait between them.
+-            if element(app, "player.pad.card").exists { tapPicture(app) }
+-            XCTAssertTrue(waitUntil(6) { !self.element(app, "player.pad.card").exists }, "\(screen): the controls did not hide")
+-            tapPicture(app)
+-            XCTAssertTrue(element(app, "player.pad.card").waitForExistence(timeout: 5), "\(screen): one tap did not show the card")
+             tapPicture(app)
+             XCTAssertTrue(waitUntil(3) { !self.element(app, "player.pad.card").exists }, "\(screen): a second tap did not hide")
+             app.terminate()
+@@ -136,6 +121,7 @@ final class PadPlayerUITests: XCTestCase {
+         XCTAssertFalse(app.buttons["player.pad.game.fixture:nfl-gb-chi"].exists, "Live games lists the game playing")
+         app.buttons["player.pad.liveGames"].tap()
+         XCTAssertTrue(waitUntil(3) { !self.element(app, "player.pad.list.liveGames").exists }, "the button again did not close it")
++        pausePlayer(app, "player.playPause") // the 4 s idle hide can't take the card before Quality is pressed
+         // Quality: this match's feeds, the one playing ringed (selected).
+         app.buttons["player.pad.quality"].tap()
+         assertListAbove(app, list: "player.pad.list.quality", button: "player.pad.quality", "Quality")
+@@ -144,9 +130,8 @@ final class PadPlayerUITests: XCTestCase {
+         // A row tap switches and closes.
+         app.buttons["player.pad.feed.1"].tap()
+         XCTAssertTrue(waitUntil(3) { !self.element(app, "player.pad.list.quality").exists }, "a row tap did not close Quality")
+-        // Codex: the switch happened: a new play replaced the picture (offline it tunes, so the card leaves), well inside
+-        // the 4 s idle hide that the row tap restarted.
+-        XCTAssertTrue(waitUntil(2.5) { !self.element(app, "player.pad.card").exists }, "the feed tapped did not start a play")
++        // Codex: the switch happened: a new play replaced the paused picture (offline it tunes, so the card leaves).
++        XCTAssertTrue(waitUntil(5) { !self.element(app, "player.pad.card").exists }, "the feed tapped did not start a play")
+         app.terminate()
+     }
+ 
+@@ -155,10 +140,10 @@ final class PadPlayerUITests: XCTestCase {
+     @MainActor
+     func testChannelsOpensAboveItsButtonAndARowCloses() throws {
+         let app = try launch("player", orientation: specOrientation)
+-        // 1.11.1: the 4 s idle hide can pass before the first query on a loaded Mac: tap the controls back up.
+-        XCTAssertTrue(controlsUp(app, showing: app.buttons["player.channels"]), "the general card's Channels button never showed")
++        // Paused, so the 4 s idle hide can't take the controls between two queries on a loaded Mac (#395).
++        pausePlayer(app, "player.playPause")
++        XCTAssertTrue(app.buttons["player.channels"].exists, "the general card has no Channels button")
+         XCTAssertTrue(app.buttons["player.pad.favourite"].exists, "the general card keeps Favourite")
+-        XCTAssertTrue(controlsUp(app, showing: app.buttons["player.channels"]), "#395: the controls hid before Channels")
+         app.buttons["player.channels"].tap()
+         assertListAbove(app, list: "player.pad.list.channels", button: "player.channels", "Channels")
+         let playing = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'player.pad.channel.' AND selected == true"))
+@@ -167,17 +152,14 @@ final class PadPlayerUITests: XCTestCase {
+         tapPicture(app)
+         XCTAssertTrue(waitUntil(3) { !self.element(app, "player.pad.list.channels").exists }, "the picture did not close Channels")
+         XCTAssertTrue(element(app, "player.pad.card").exists, "closing the list took the card")
+-        // #395: the list closed restarts the 4 s idle hide; on the 13-inch it can pass before the next query.
+-        XCTAssertTrue(controlsUp(app, showing: app.buttons["player.channels"]), "the controls did not come back for Channels")
+         app.buttons["player.channels"].tap()
+         let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'player.pad.channel.' AND selected == false")).firstMatch
+         XCTAssertTrue(row.waitForExistence(timeout: 3))
+         let chosen = row.identifier
+         row.tap()
+         XCTAssertTrue(waitUntil(3) { !self.element(app, "player.pad.list.channels").exists }, "a row tap did not close Channels")
+-        // Codex: the switch happened: a new play replaced the picture (offline it tunes, so the card leaves), well inside
+-        // the 4 s idle hide that the row tap restarted.
+-        XCTAssertTrue(waitUntil(2.5) { !self.element(app, "player.pad.card").exists }, "\(chosen) did not start a play")
++        // Codex: the switch happened: a new play replaced the paused picture (offline it tunes, so the card leaves).
++        XCTAssertTrue(waitUntil(5) { !self.element(app, "player.pad.card").exists }, "\(chosen) did not start a play")
+         app.terminate()
+     }
+ 
+@@ -190,15 +172,13 @@ final class PadPlayerUITests: XCTestCase {
+                 let app = try launch(screen, orientation: orientation)
+                 let card = element(app, "player.pad.card")
+                 // The controls hide after 4 idle seconds, which can pass before the movie is ready: tap them back up.
+-                // #395: the frame is read once, as soon as the card is up (a second read could find it hidden).
++                // #395: found and measured in one reading: the card can hide between finding it and asking for its frame.
+                 var frame = CGRect.zero
+                 let shown = waitUntil(20) {
+-                    if !card.exists {
+-                        self.tapPicture(app)
+-                        guard card.waitForExistence(timeout: 1) else { return false }
+-                    }
+-                    frame = card.frame
+-                    return !frame.isEmpty
++                    if let seen = (try? card.snapshot())?.frame { frame = seen; return !seen.isEmpty }
++                    self.tapPicture(app)
++                    _ = card.waitForExistence(timeout: 1)
++                    return false
+                 }
+                 XCTAssertTrue(shown, "\(screen) \(orientation.rawValue): no card")
+                 let window = screenFrame(app)
+diff --git a/PigTVUITests/TouchPlayerButtonsUITests.swift b/PigTVUITests/TouchPlayerButtonsUITests.swift
+index 38197131..ff4cf690 100644
+--- a/PigTVUITests/TouchPlayerButtonsUITests.swift
++++ b/PigTVUITests/TouchPlayerButtonsUITests.swift
+@@ -29,30 +29,12 @@ final class TouchPlayerButtonsUITests: XCTestCase {
+         XCTAssertLessThan(abs(button.frame.midY - bar.frame.midY), 30, "\(name) \(button.frame) is not on the bar's line \(bar.frame)")
+     }
+ 
+-    /// Pauses, which keeps the controls up. They hide after 4 idle seconds, and a tap on the picture shows or hides them,
+-    /// so on a slow machine they can go between looking for Pause and the tap on it: tried again until it reads Play.
+-    private func pause(_ app: XCUIApplication, _ id: String) {
+-        let button = app.buttons[id]
+-        let paused = app.buttons.matching(identifier: id).matching(NSPredicate(format: "label == 'Play'")).firstMatch
+-        for _ in 0..<8 where !paused.exists {
+-            // Its place from one reading: a tap on the element itself fails the test when the controls have just gone, while
+-            // one at its place brings them back.
+-            if let frame = (try? button.snapshot())?.frame {
+-                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+-            } else {
+-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+-            }
+-            _ = paused.waitForExistence(timeout: 3)
+-        }
+-        XCTAssertTrue(paused.exists, "not paused with the controls up")
+-    }
+-
+     @MainActor
+     func testARecordingsSkipBreakIsAtTheBarsEndAndAHeldPressOutlastsTheIdleTimer() throws {
+         let app = try launch("recording-player")
+         // Paused, then moved to the start of the break (10-20 s of 120): waiting for it to come round leaves a slow machine
+         // too little of it to pause in.
+-        pause(app, "recording.playPause")
++        pausePlayer(app, "recording.playPause")
+         app.descendants(matching: .any)["player.scrub"].coordinate(withNormalizedOffset: CGVector(dx: 11.0 / 120, dy: 0.5)).tap()
+         let skip = app.buttons["recording.skipBreak"]
+         XCTAssertTrue(skip.waitForExistence(timeout: 10), "no Skip break with the controls up")
+@@ -65,7 +47,7 @@ final class TouchPlayerButtonsUITests: XCTestCase {
+         XCTAssertTrue(app.buttons["recording.playPause"].exists, "the controls hid under the finger")
+         XCTAssertTrue(waitUntil(3) { !app.buttons["recording.skipBreak"].exists }, "the held press did not skip the break")
+         // Auto-skip flips.
+-        pause(app, "recording.playPause")
++        pausePlayer(app, "recording.playPause")
+         let auto = app.buttons["recording.autoSkip"]
+         XCTAssertTrue(auto.label.hasSuffix("Off"), auto.label)
+         auto.tap()
+@@ -78,7 +60,7 @@ final class TouchPlayerButtonsUITests: XCTestCase {
+     func testARecordingStillBeingMadeHasGoToLiveAtTheBarsEnd() throws {
+         let app = try launch("recording-player-golive")
+         let live = app.buttons["recording.goLive"]
+-        pause(app, "recording.playPause")
++        pausePlayer(app, "recording.playPause")
+         // Back to 30 s of the 120, past the break: a slow machine may have played on to near the live point, where Go to
+         // live is rightly not offered.
+         let bar = app.descendants(matching: .any)["player.scrub"]
+@@ -97,7 +79,7 @@ final class TouchPlayerButtonsUITests: XCTestCase {
+     func testLiveTVBehindLiveHasGoToLiveAtTheBarsEnd() throws {
+         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone only") }
+         let app = try launch("player")
+-        pause(app, "player.playPause") // and the play is behind live
++        pausePlayer(app, "player.playPause") // and the play is behind live
+         let goLive = app.buttons["player.goToLive"]
+         XCTAssertTrue(goLive.waitForExistence(timeout: 5), "no Go to live")
+         atBarsEnd(goLive, app.descendants(matching: .any)["player.scrub"], "Go to live")
+diff --git a/PigTVUITests/Waiting.swift b/PigTVUITests/Waiting.swift
+index bb086cdb..4c9f0072 100644
+--- a/PigTVUITests/Waiting.swift
++++ b/PigTVUITests/Waiting.swift
+@@ -13,6 +13,27 @@ func waitUntil(_ timeout: TimeInterval = 5, _ condition: () -> Bool) -> Bool {
+     return condition()
+ }
+ 
++#if os(iOS)
++/// Pauses, which keeps the controls up. They hide after 4 idle seconds, and a tap on the picture shows or hides them,
++/// so on a slow machine they can go between looking for Pause and the tap on it: tried again until it reads Play.
++func pausePlayer(_ app: XCUIApplication, _ id: String) {
++    let button = app.buttons[id]
++    let paused = app.buttons.matching(identifier: id).matching(NSPredicate(format: "label == 'Play'")).firstMatch
++    for _ in 0..<8 where !paused.exists {
++        // Its place from one reading: a tap on the element itself fails the test when the controls have just gone, while
++        // one at its place brings them back.
++        if let frame = (try? button.snapshot())?.frame {
++            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
++            _ = paused.waitForExistence(timeout: 6)
++        } else {
++            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
++            _ = button.waitForExistence(timeout: 3) // pressed as soon as it is there, before the controls go again
++        }
++    }
++    XCTAssertTrue(paused.exists, "not paused with the controls up")
++}
++#endif
++
+ extension XCUIElementQuery {
+     /// Build 2 (D9/D12): the banners are one strip of whole cards, the neighbours drawn too but disabled, so the banner's
+     /// title is the current card's: the enabled one.
+-- 
+2.43.0
+
