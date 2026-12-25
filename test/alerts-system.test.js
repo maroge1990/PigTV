@@ -254,6 +254,7 @@ test('a subscription is told seven days before it ends and one day before', asyn
 
 test('#565: a subscription that comes to its last week after a failed first look is still told', async () => {
     const at = Date.now();
+    alertDevices.setPrefs(mark.id, { quietHours: { on: false } }); // whatever the time now
     sqlite.getDb().prepare('INSERT INTO provider_accounts (source_id, exp_date, checked_at, ok) VALUES (?, ?, ?, 1)').run(main.id, at + 7 * DAY + 30e3, at);
     device(mark, 1);
     sqlite.getDb().exec('ALTER TABLE alert_episodes RENAME TO alert_episodes_away'); // the looks fail
