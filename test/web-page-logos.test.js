@@ -31,6 +31,34 @@ test('a badge on the page takes the light-page logo in the light theme only', ()
     assert.match(light.V.pageBadge('Broncos', null, 34, 'NFL'), /^<span class="disc lg-nfl"/, 'no logo: the disc, as before');
 });
 
+test('every place that draws a team\'s badge asks for the logo of the surface it is on', () => {
+    const { context, document } = page('light');
+    document.getElementById = () => null;
+    context.API = {}; context.addEventListener = () => {};
+    for (const f of ['js/components/ChannelList.js', 'js/components/PopUp.js', 'js/pages/SportsPage.js', 'js/pages/RecordingsPage.js', 'js/pages/SearchPage.js']) vm.runInContext(webSource(f), context);
+    const proto = (name) => vm.runInContext(`${name}.prototype`, context);
+    const teams = [{ name: 'Denver Broncos', logo: '/api/logo/den' }, { name: 'New York Jets', logo: '/api/logo/nyj' }];
+    const start = Date.now() + 86400000, look = { teams, followed: [], from: 'NFL', league: 'NFL' };
+    const game = { id: 'g', league: 'NFL', title: 'Jets at Broncos', start, status: 'scheduled', competitors: teams, channels: [] };
+    const logos = (html) => [...html.matchAll(/ src="(\/api\/logo\/[^"]*)"/g)].map(m => m[1]);
+    const dark = ['/api/logo/den', '/api/logo/nyj'], light = dark.map(p => `${p}?on=light`);
+
+    const sports = { front: { games: [game] }, labels: {}, lookOfGame: () => look };
+    assert.deepEqual(logos(proto('SportsPage').upcomingRow.call(sports, { g: game, sessions: [game] })), dark, 'Upcoming is a pop-up');
+    assert.deepEqual(logos(context.GameCard.html({ ...look, key: 'g', label: 'g', title: 'g' })), dark, 'a card');
+
+    const search = { sports: () => sports, recordings: () => ({ look: () => look, lengthOf: () => '' }), app: {} };
+    const face = (row) => logos(proto('SearchPage').face.call(search, row, Date.now()).art);
+    assert.deepEqual(face({ kind: 'game', item: { title: 'g' }, card: game }), light, 'Search: a game');
+    assert.deepEqual(face({ kind: 'recording', item: { title: 'g', league: 'NFL', status: 'completed', started_at: 1 } }), light, 'Search: a recording');
+    assert.deepEqual(face({ kind: 'team', item: { ...teams[0], league: 'NFL' } }), [light[0]], 'Search: a team');
+
+    const recordings = proto('RecordingsPage');
+    assert.deepEqual(logos(recordings.rowArt(look)), light, 'Recordings: Coming up');
+    const rules = { data: { upcoming: [{ teams }] }, nextOf: () => null, coverage: () => '' };
+    assert.deepEqual(logos(recordings.ruleHtml.call(rules, { id: 1, kind: 'team', match: 'Denver Broncos', sport: 'NFL' })), [light[0]], 'Recordings: Recurring');
+});
+
 test('the badges on the page follow a change of theme; a card\'s stays', () => {
     const { document, Theme } = page('dark');
     const img = (attrs) => { const el = document.createElement('img'); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); document.body.appendChild(el); return el; };
