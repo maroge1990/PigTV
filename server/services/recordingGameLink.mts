@@ -62,8 +62,8 @@ const { normText } = sportsClassify;
 const wordsOf = (...said: unknown[]): string[] => said.flatMap(t => normText(sportsClassify.foldText(t)).split(' ')).filter(Boolean);
 /** What a category, a subtitle or a race's title says of a repeat, a programme about the sport, or a race that is not the main one. */
 const OTHER_RE = /(?:^| )(?:r|delay(?:ed)?|as live|news|magazines?|previews?|reviews?|talk|documentar[a-z]*|tracker|companion|xfinity|trucks?|arca|nxt|indy lights|moto ?[23e]|f ?[234]|formula ?[234e]|archives?|vault|(?:pre ?)?recorded|greatest|originally|flashback|not live|catch ?up)(?= |$)/;
-/** The words of those that no live game's subtitle has. */
-const REPEAT_RE = /(?:^| )(?:as live|archives?|vault|(?:pre ?)?recorded|originally|flashback|not live|catch ?up)(?= |$)/;
+/** What only a repeat's subtitle says. Not "classic", "encore" or "delayed", which a live game's may ("Winter Classic"), nor a repeat it only mentions. */
+const REPEAT_RE = /^(?:replay|repeat|re ?run|highlights)(?= |$)|(?:^| )(?:as live|archives?|vault|(?:pre ?)?recorded|originally|flashback|not live|catch ?up)(?= |$)/;
 const isOther = (said: unknown): boolean => sportsClassify.replayOrHighlights(normText(said)) || OTHER_RE.test(normText(said));
 const json = (text: string | null): unknown => { try { return JSON.parse(text || 'null'); } catch (e) { return null; } };
 const subOf = (l: Listing): string => { const { sub } = (json(l.data) ?? {}) as { sub?: unknown }; return typeof sub === 'string' ? sub : ''; };
@@ -169,22 +169,21 @@ function saysAnother(g: OfficialGame, sub: string): boolean {
 }
 
 /**
- * #680: does the guide now say that what is in the booking's slot is a repeat, or not of this game? For one noted (`noted`: a guess from
- * the listing), whatever would have kept it from being noted; for one the title names, only a repeat's words or another year: a guide
- * can have a live game's round wrong, and its end would be lost. Not when the guide has nothing there.
+ * #680: does the guide now say that what is in the booking's slot is a repeat? Only by what no live game's listing says, as its end would
+ * be lost: a year two or more away (a season is often named by the year it began in), and never another round, which guides have wrong. One
+ * noted from its listing (`noted`) also by the guide's own mark or category. Not when the guide has nothing there.
  */
 export function isNoLonger(s: ScheduledRow, id: string, noted: boolean): boolean {
     const db = getDb(), guide = tvgIdFor(db, s), g = officialGames.game(id);
     if (!guide) return false;
     const its = db.prepare<[string, number], Listing>('SELECT title, start_time AS start, end_time AS end, categories, flags, data FROM epg_live WHERE channel_id = ? AND start_time = ?').all(guide, s.program_start)
         .filter(l => normTitle(l.title) === normTitle(s.title));
-    const isOne = (l: Listing): boolean => {
-        const sub = subOf(l);
-        if (noted) return isNotLive(l) || Boolean(g && saysAnother(g, sub));
-        return Boolean((l.flags ?? 0) & PREVIOUSLY_SHOWN) || sportsClassify.replayOrHighlights(normText(sub)) || REPEAT_RE.test(normText(sub))
-            || Boolean(g && yearsIn(sub).some(years => !years.has(new Date(g.start).getUTCFullYear())));
+    const isOld = (years: Set<number>): boolean => Boolean(g && [...years].every(y => Math.abs(y - new Date(g.start).getUTCFullYear()) > 1));
+    const marked = (l: Listing): boolean => {
+        const categories = json(l.categories);
+        return Boolean((l.flags ?? 0) & PREVIOUSLY_SHOWN) || (Array.isArray(categories) && categories.some(isOther));
     };
-    return its.length > 0 && its.every(isOne);
+    return its.length > 0 && its.every(l => REPEAT_RE.test(normText(subOf(l))) || yearsIn(subOf(l)).some(isOld) || (noted && marked(l)));
 }
 
 const sidesOf = (g: OfficialGame): string => g.competitors.map(c => String(c.id ?? c.name)).sort().join('|');

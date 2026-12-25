@@ -82,12 +82,13 @@ export async function sportCandidates(rule: Rule, now: number, pass: Pass): Prom
 }
 
 /** #594: whether the listing a booking of `game` was made on is, as this pass read the guide, a game of another competition (the women's of the same clubs). */
-export function isOfAnother(pass: Pass, game: string, s: Pick<ScheduledRow, 'source_id' | 'channel_item_id' | 'channel_stable_id' | 'program_start'>): boolean {
+export function isOfAnother(pass: Pass, game: string, s: Pick<ScheduledRow, 'source_id' | 'channel_item_id' | 'channel_stable_id' | 'program_start'> & { slot_end: number }): boolean {
+    const g = officialGames.game(game);
+    if (!g || showsGame(g, { start: s.program_start, end: s.slot_end })) return false; // whatever else it is a listing of, the game is on it
     const its = (a: Airing): boolean => a.start === s.program_start && isOn(s, a), on = (events: SportEvent[]): boolean => events.some(e => (e.channels || []).some(ch => its(airingOf(e, ch))));
     if (pass.others?.some(o => o.game === game && its(o.airing))) return true;
-    const league = officialGames.game(game)?.league;
     return Boolean(pass.joins?.some(({ joined }) => joined.has(game) && !on(joined.get(game)!)
-        && [...joined].some(([id, events]) => id !== game && on(events) && officialGames.game(id)?.league !== league)));
+        && [...joined].some(([id, events]) => id !== game && on(events) && officialGames.game(id)?.league !== g.league)));
 }
 
 /** What every keyword rule of a pass reads: the guide, the games, and which listings are whose. */
@@ -225,7 +226,8 @@ function held(g: officialGames.OfficialGame, { start, end }: Airing, all: Airing
 export function joinRefused(rule: Rule, c: AiringCandidate): boolean {
     if (c.joins) return false;
     const game = c.gameId ? officialGames.game(c.gameId) : null;
-    return Boolean(db().prepare(`SELECT 1 FROM schedule_joined j JOIN scheduled_recordings s ON s.id = j.schedule_id LEFT JOIN schedule_viewer_no n ON n.schedule_id = s.id
+    // CROSS JOIN: from the few joins, never through every booking there has been
+    return Boolean(db().prepare(`SELECT 1 FROM schedule_joined j CROSS JOIN scheduled_recordings s ON s.id = j.schedule_id LEFT JOIN schedule_viewer_no n ON n.schedule_id = s.id
         WHERE (${VIEWER_NO} OR (s.cancelling = 1 AND n.schedule_id IS NOT NULL)) AND COALESCE(n.at, s.created_at) >= (SELECT COALESCE(r.asked_at, r.created_at) FROM recording_rules r WHERE r.id = @rule)
         AND ((@match = 1 AND ${LINKED}) OR EXISTS (SELECT 1 FROM recording_rule_hits i WHERE i.schedule_id = s.id AND i.identity = @identity))`)
         .get({ rule: rule.id, match: Number(!game || oneMatch(game)), gameId: c.gameId ?? null, identity: c.identity }));
@@ -340,7 +342,8 @@ function gameAirings(games: officialGames.OfficialGame[], { joined, events, own 
         if (calledOff(g.id)) continue;
         // 0417 (0416 Codex round 2, high): each channel by its own airing (C-I merges overlapping broadcasts into one
         // event, its bounds the widest): the best channel whose own airing is still to start, on that airing's times.
-        const airings = own(g, (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => !notOf(g, a.start, a.end) && (!a.e.resumed || goesOn(g, now))));
+        const over = g.state === 'finished' && oneMatch(g) && sportsFixtures.seenOver(g.id); // a repeat then, by its own start (joinOf: the event's)
+        const airings = own(g, (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => !notOf(g, a.start, a.end) && (!a.e.resumed || goesOn(g, now)) && !(over && isLate(g, a.start))));
         const ahead = airings.filter(a => a.start > now).sort((a, b) => Math.abs(a.start - g.start) - Math.abs(b.start - g.start));
         const home = g.startKnown ? homeOfGame(g) : null, homes = ahead.filter(a => showsHome(g, home, a));
         // a booking on a home channel is still that one's, whatever its health, picture or clashes now: it keeps its place, and follows its listing

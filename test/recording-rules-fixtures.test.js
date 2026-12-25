@@ -108,6 +108,19 @@ test('#594: the times do not settle it: the channel\'s name does, never one that
     assert.deepEqual(booked(r.id).map(s => s.channel_stable_id), ['two'], 'one that is surely its own before a doubtful one');
 });
 
+test('#594: a listing that starts with the women\'s game and runs on through the men\'s is booked for it, and stays so', async () => {
+    for (const kind of ['game', 'sport']) for (const [women, from, hours] of [[29, 29, 3.5], [29.5, 29.5, 2.5]]) {
+        for (const t of ['scheduled_recordings', 'recording_rule_hits', 'recording_rules', 'sport_games']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
+        const r = RULES[kind](EPL), e = named(from, { league: 'EPL' });
+        events = [{ ...e, end: e.start + hours * H }];
+        clubs(30, women);
+        await rules.evaluate({ now: NOW, fresh: true });
+        assert.deepEqual(starts(r.id), [NOW + from * H], `${kind} ${women}`);
+        await rules.evaluate({ now: NOW + (from - 0.5) * H, fresh: true });
+        assert.deepEqual(starts(r.id), [NOW + from * H], `${kind} ${women}: in its last hour`);
+    }
+});
+
 test('#594: a booking an older build made on the women\'s listing gives way to the men\'s own, or is cancelled in its last hour', async () => {
     for (const kind of ['game', 'sport']) {
         for (const t of ['scheduled_recordings', 'recording_rule_hits', 'recording_rules', 'sport_games']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
@@ -135,11 +148,13 @@ test('#594: a booking an older build made on the women\'s listing gives way to t
 
 test('#502: a booking of a later showing goes in its last hour once ESPN has said twice that the match is over; not on one word, nor without ESPN, nor one a viewer chose', async () => {
     const at = NOW + 40 * H, say = state => fixture(AFL, at, 'Collingwood', 'Carlton', { state }), late = at + 3 * H;
+    const other = () => sqlite.getDb().prepare("INSERT INTO scheduled_recordings (title, source_id, channel_item_id, channel_name, program_start, program_end, status, created_at, sport_game_id) VALUES ('Own', ?, 'pos_2', 'Two', ?, ?, 'completed', 1, ?)").run(source.id, at, at + 3 * H, AFL);
     const start = async (from = late) => {
         for (const t of ['scheduled_recordings', 'recording_rule_hits', 'recording_rules', 'sport_games', 'sports_dashboard_catalog', 'sports_score_history']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
         const r = every(); say('scheduled'); events = [listing('AFL: Collingwood v Carlton', from)];
         await rules.evaluate({ now: NOW, fresh: true });
         assert.equal(booked(r.id).length, 1);
+        other();
         return r;
     };
     const over = () => { say('finished'); stamp += 700e3; say('finished'); };
@@ -159,6 +174,17 @@ test('#502: a booking of a later showing goes in its last hour once ESPN has sai
     assert.equal(booked(r.id).length, 1, 'nothing said');
     r = await start(); load('db/recordingsDb.mts').scheduled.choose(booked(r.id)[0].id); over(); rules.checkOffGames(late - 0.5 * H);
     assert.equal(booked(r.id).length, 1, 'chosen');
+    r = await start(); over(); sqlite.getDb().exec("UPDATE scheduled_recordings SET status = 'failed' WHERE title = 'Own'"); rules.checkOffGames(late - 0.5 * H);
+    assert.equal(booked(r.id).length, 1, 'a delayed broadcast, with no other recording of it');
+});
+
+test('#502: a later showing in one event with the match is not booked and cancelled in turn', async () => {
+    const at = NOW - 4 * H, say = () => fixture(AFL, at, 'Collingwood', 'Carlton', { state: 'finished' });
+    stamp = NOW - 1.5 * H; say(); stamp += 700e3; say();
+    const a = listing('AFL: Collingwood v Carlton', at, { hours: 4.5 }), b = { ...listing('AFL: Collingwood v Carlton', at + 4.4 * H, { channel: 'two' }).channels[0], start: at + 4.4 * H, end: at + 7 * H };
+    events = [{ ...a, end: b.end, channels: [{ ...a.channels[0], start: a.start, end: a.end }, b] }];
+    every(); await rules.evaluate({ now: NOW, fresh: true });
+    assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM scheduled_recordings').get().n, 0);
 });
 
 test('a repeat of the same game later is not a second recording', async () => {

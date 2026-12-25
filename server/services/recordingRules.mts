@@ -111,11 +111,13 @@ const startsSoon = (s: MadeBooking, now: number): boolean => s.program_start - s
 /**
  * #502: whether a booking is of a match already played: ESPN has said twice that it is over (seenOver), and the listing starts so long
  * after it that a rule would take it for a repeat (ruleCandidates.joinOf). Only by what ESPN has said: a game it leaves out, or an
- * ESPN that cannot be read, takes nothing back. Never one a viewer chose or changed.
+ * ESPN that cannot be read, takes nothing back. Never one a viewer chose or changed, nor the only showing: with no recording of the
+ * match, made or under way, a delayed broadcast is all there is.
  */
 function isRepeat(s: MadeBooking): boolean {
     const game = sportsFixtures.enabled() ? officialGames.game(s.game) : null;
-    return Boolean(game && game.state === 'finished' && fixtureListings.oneMatch(game) && isLate(game, s.program_start) && sportsFixtures.seenOver(game.id) && !scheduledDb.isKept(s.id));
+    return Boolean(game && game.state === 'finished' && fixtureListings.oneMatch(game) && isLate(game, s.program_start) && sportsFixtures.seenOver(game.id) && !scheduledDb.isKept(s.id)
+        && db().prepare("SELECT 1 FROM scheduled_recordings WHERE sport_game_id = ? AND id <> ? AND status IN ('completed', 'recording')").get(game.id, s.id));
 }
 
 /** The guide as it is now, or null while a source is being synced or its guide could not be read: what it lists may be old. */

@@ -22,6 +22,7 @@
  * It works in slices, so thousands of listings never hold the server for long.
  */
 import * as gameJoin from './gameJoin.mts';
+import { showsGame } from './homeBroadcast.mts';
 import type { GuideEvent, JoinCandidate, JoinGame, ParsedEvent, Prepared } from './gameJoin.mts';
 import * as classify from './sportsClassify.mts';
 import * as fixtures from './sportsFixtures.mts';
@@ -45,7 +46,8 @@ export interface Listings<E> { joined: Map<string, E[]>; loose: Set<E> }
 /**
  * #594: whose an airing is, when its listing names two sides and no competition and those sides have a game in another
  * competition of the sport about then (a club's men's and women's sides). Each channel's own start decides first: one at
- * the start of one of the games is that game's. Then the channel's name, if it names one of the competitions alone. Else
+ * the start of one of the games is that game's, unless it runs on through this one too (the women's game first, on one
+ * listing): then it may be either's. Then the channel's name, if it names one of the competitions alone. Else
  * it is not known ('unsure').
  */
 export type Whose = 'own' | 'other' | 'unsure';
@@ -76,7 +78,7 @@ export function whoseOf(games: Dated[]): (g: Dated, e: GuideEvent, airing: { sta
         });
         if (!rivals.length) return 'own';
         const ours = isAt(g, start), theirs = rivals.some(o => isAt(o, start));
-        if (ours !== theirs) return ours ? 'own' : 'other';
+        if (ours !== theirs) return ours ? 'own' : showsGame(g, { start, end }) ? 'unsure' : 'other';
         const named = classify.leaguesNamed(name).filter(l => l === g.league || rivals.some(o => o.league === l));
         return named.length !== 1 ? 'unsure' : named[0] === g.league ? 'own' : 'other';
     };
