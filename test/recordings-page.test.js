@@ -585,6 +585,23 @@ test('#276: everything failing: one page-level error with Try again', async () =
     assert.ok(!allHtml(elements).includes('SECRET-BOOM'));
 });
 
+test('#661: one missed refresh keeps the lists on the screen and says so; the next good one takes the note away', async () => {
+    let down = false;
+    const { page, elements } = recordingsPage((url) => down ? failResponse('SECRET-BOOM') : jsonResponse(url.endsWith('/recordings') ? LIBRARY : []));
+    await page.refresh();
+    const before = elements['recordings-list'].innerHTML, note = elements['recordings-page-state'];
+    down = true;
+    await page.refresh();
+    assert.equal(elements['recordings-list'].innerHTML, before);
+    assert.match(elements['scheduled-recordings-list'].innerHTML, /Nothing scheduled/);
+    assert.equal(elements['recorded-section'].hidden, false);
+    assert.equal(note.hidden, false);
+    assert.match(note.innerHTML, /Could not be refreshed just now/);
+    down = false;
+    await page.refresh();
+    assert.deepEqual([note.hidden, note.innerHTML], [true, '']);
+});
+
 test('#276: every date on the page goes through ui.js (no toLocaleString)', () => {
     const src = webSource('js/pages/RecordingsPage.js');
     assert.doesNotMatch(src, /toLocale(Date|Time)?String/);

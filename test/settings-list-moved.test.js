@@ -184,3 +184,21 @@ test('an admin script that names only the position still works', async () => {
     assert.equal((await post('/api/lineup/numbers', { numbers: [{ sourceId: source.id, id, number: 900 }] }, 'PUT')).status, 200);
     assert.equal(numbers().Bravo, 900);
 });
+
+// #661: shows go before hides, in separate requests, and showing a group shows every channel in it.
+test('a save in Manage content that fails half way says so, reads the list again and keeps what is left to save', async () => {
+    const { context, manager, tick } = await manageContent();
+    manager.setAllVisibility(false);
+    await manager.saveContentChanges();
+    assert.deepEqual(hidden(), NAMES);
+    tick('Bravo', true); // shows the group; the other four stay unticked
+    const hide = context.API.channels.bulkHide;
+    context.API.channels.bulkHide = async () => { throw Object.assign(new Error('gone'), { status: 503 }); };
+    await manager.saveContentChanges();
+    assert.deepEqual(hidden(), [], 'the group was shown with every channel in it');
+    assert.match(context.toasts.at(-1)[0], /Only some of the changes were saved\. Press Save again/);
+    assert.equal(pending(manager), 4);
+    context.API.channels.bulkHide = hide;
+    await manager.saveContentChanges();
+    assert.deepEqual(hidden(), ['Alpha', 'Charlie', 'Delta', 'Echo']);
+});

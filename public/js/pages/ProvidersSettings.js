@@ -396,9 +396,12 @@ class ProvidersSettings {
         </div>`;
     }
 
-    render() {
+    /** Draw every card. What is typed in an open form stays (#661), except in the card `closed`. */
+    render({ closed = null } = {}) {
         const list = document.getElementById('providers-list');
         if (!list) return;
+        const forms = () => [...list.querySelectorAll('.provider-card')].filter(card => card.querySelector('.provider-form'));
+        const typed = new Map(forms().filter(card => card.dataset.id !== closed).map(card => [card.dataset.id, this.readForm(card)]));
         const ordered = ProviderFormat.order(this.providers);
         // With nothing set up yet there is one card, waiting to be filled in.
         const adding = this.open.has('new') || ordered.length === 0;
@@ -406,6 +409,10 @@ class ProvidersSettings {
             + (adding ? this.newCardHtml(ordered.length) : '')
             + (adding ? '' : `<button type="button" class="btn btn-secondary provider-add" data-provider-action="add" data-id="new">Add a ${ordered.length ? 'backup ' : ''}provider</button>`)
             + this.guidesHtml();
+        for (const card of forms()) {
+            for (const [field, value] of Object.entries(typed.get(card.dataset.id) || {})) card.querySelector(`[data-field="${field}"]`).value = value;
+            if (card.dataset.id === 'new') this.syncTypeFields(card);
+        }
     }
 
     /** The login boxes and the address label follow "Connects with" (a new card only). */
@@ -435,7 +442,7 @@ class ProvidersSettings {
 
     async act(action, rawId, button) {
         if (action === 'add') { this.open.set('new', null); return this.render(); }
-        if (action === 'cancel') { this.open.delete(rawId === 'new' ? 'new' : Number(rawId)); return this.render(); }
+        if (action === 'cancel') { this.open.delete(rawId === 'new' ? 'new' : Number(rawId)); return this.render({ closed: String(rawId) }); }
         if (action === 'save' && rawId === 'new') return this.create(button);
         if (action === 'save-anyway') return this.create(button, { tested: true });
         const id = Number(rawId);
