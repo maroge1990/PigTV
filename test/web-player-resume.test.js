@@ -10,7 +10,7 @@ const { webSource } = require('./helpers/webSource');
 // The real VideoPlayer and ChannelList scripts over a fake DOM.
 const read = (f) => webSource(f);
 
-const SEVEN = { id: '7', sourceId: 's1', name: 'Seven News', tvgLogo: 'https://logos.example/seven.png' };
+const SEVEN = { id: '7', sourceId: 's1', stableId: 's7', name: 'Seven News', tvgLogo: 'https://logos.example/seven.png' };
 const NINE = { id: '9', sourceId: 's1', name: 'Nine', tvgLogo: '' };
 
 function harness({ user = { id: 5, username: 'mark' }, storage = new Map(), session = new Map(), blocked = false, mediaSession = true } = {}) {
@@ -65,8 +65,8 @@ test('the last channel is kept per signed-in user, in this browser', () => {
     const storage = new Map();
     const a = harness({ user: { id: 5 }, storage });
     a.player.rememberChannel(SEVEN);
-    assert.deepEqual(JSON.parse(storage.get('pigtv_last_channel:5')), { sourceId: 's1', id: '7' });
-    assert.deepEqual({ ...a.player.recallChannel() }, { sourceId: 's1', id: '7' });
+    assert.deepEqual(JSON.parse(storage.get('pigtv_last_channel:5')), { sourceId: 's1', id: '7', stableId: 's7' });
+    assert.deepEqual({ ...a.player.recallChannel() }, { sourceId: 's1', id: '7', stableId: 's7' });
     const b = harness({ user: { id: 6 }, storage });
     assert.equal(b.player.recallChannel(), null, 'another user on the same browser sees nothing');
 });
@@ -89,7 +89,7 @@ test('a reload with a channel playing: the next start offers it once, over which
     assert.equal(action.label, 'Resume');
     await action.run();
     assert.deepEqual(h.navigations, ['live']);
-    assert.deepEqual({ ...h.selected[0][0] }, { sourceId: 's1', channelId: '7' });
+    assert.deepEqual({ ...h.selected[0][0] }, { sourceId: 's1', channelId: '7', stableId: 's7' });
     h.player.offerAfterReload();
     assert.equal(h.toasts.length, 1, 'once');
 });

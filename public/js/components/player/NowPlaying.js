@@ -89,7 +89,7 @@ Object.assign(VideoPlayer.prototype, {
         const key = this.lastChannelKey();
         if (!key || !channel) return;
         try {
-            localStorage.setItem(key, JSON.stringify({ sourceId: channel.sourceId, id: channel.id }));
+            localStorage.setItem(key, JSON.stringify({ sourceId: channel.sourceId, id: channel.id, stableId: channel.stableId }));
         } catch (err) { /* storage may be blocked: the channel is simply not remembered */ }
     },
 
@@ -110,7 +110,7 @@ Object.assign(VideoPlayer.prototype, {
         const key = this.lastChannelKey();
         if (!key || !channel) return;
         try {
-            sessionStorage.setItem('pigtv_was_watching', JSON.stringify({ key, sourceId: channel.sourceId, id: channel.id, name: channel.name || channel.tvgName || '' }));
+            sessionStorage.setItem('pigtv_was_watching', JSON.stringify({ key, sourceId: channel.sourceId, id: channel.id, stableId: channel.stableId, name: channel.name || channel.tvgName || '' }));
         } catch (err) { /* storage may be blocked: nothing is offered */ }
     },
 
@@ -125,9 +125,9 @@ Object.assign(VideoPlayer.prototype, {
     },
 
     async watchAgain(saved) {
-        const app = window.app;
-        try { if (!(await app.openPlayer())) return undefined; } catch (err) { return UI.toast('The channels could not be loaded. Try again.', { kind: 'error' }); }
-        if (app.channelList.findChannel(saved.sourceId, saved.id)) return app.channelList.selectChannel({ sourceId: saved.sourceId, channelId: saved.id });
+        const app = window.app, list = app.channelList;
+        try { if (!(await app.openPlayer(() => list.loadFor(saved.sourceId, saved.id, saved.stableId)))) return undefined; } catch (err) { return UI.toast('The channels could not be loaded. Try again.', { kind: 'error' }); }
+        if (list.findChannel(saved.sourceId, saved.id, saved.stableId)) return list.selectChannel({ sourceId: saved.sourceId, channelId: saved.id, stableId: saved.stableId });
         UI.toast('That channel isn’t in your channel list any more.', { kind: 'error' });
         return app.leavePlayer();
     },
@@ -136,7 +136,7 @@ Object.assign(VideoPlayer.prototype, {
     savedChannel() {
         const saved = this.recallChannel();
         const list = window.app && window.app.channelList;
-        return (saved && list && list.findChannel(saved.sourceId, saved.id)) || null;
+        return (saved && list && list.findChannel(saved.sourceId, saved.id, saved.stableId)) || null;
     },
 
     offerResumeFor(channel) {
@@ -172,7 +172,7 @@ Object.assign(VideoPlayer.prototype, {
         this._resumeChannel = null;
         if (!channel) return;
         const list = window.app && window.app.channelList;
-        if (list) list.selectChannel({ channelId: channel.id, sourceId: channel.sourceId });
+        if (list) list.selectChannel({ channelId: channel.id, sourceId: channel.sourceId, stableId: channel.stableId });
         else this.play(channel, null);
     },
 

@@ -128,7 +128,7 @@ class EpgGuide {
         const d = cell.dataset, now = Date.now();
         // A channel with no listings can still be watched.
         if (!d.start || (Date.parse(d.start) <= now && Date.parse(d.stop) > now)) {
-            return this.playChannel(row.dataset.channelName, row.dataset.channelId, row.dataset.sourceId);
+            return this.playChannel(row.dataset.channelName, row.dataset.channelId, row.dataset.sourceId, row.dataset.stableId);
         }
         return this.showProgramDetails(d);
     }
@@ -773,6 +773,7 @@ class EpgGuide {
         row.className = `epg-channel-row${this.favorites.has(this.favKey(channel)) ? ' is-favourite' : ''}`;
         row.dataset.channelId = channel.id;
         row.dataset.sourceId = channel.sourceId;
+        row.dataset.stableId = channel.stableId || '';
         row.dataset.favKey = this.favKey(channel);
         row.dataset.channelName = channel.name || '';
         row.dataset.index = index;
@@ -1034,23 +1035,22 @@ class EpgGuide {
     /**
      * Play channel from EPG
      */
-    async playChannel(channelName, channelId, sourceId) {
+    async playChannel(channelName, channelId, sourceId, stableId = null) {
         if (!window.app?.channelList) return;
 
         const cl = window.app.channelList;
 
         // The player first, so its element is there; it may be closed again while the channels load (openPlayer)
-        try { if (!(await window.app.openPlayer())) return; } catch (err) { UI.toast('The channels could not be loaded. Try again.', { kind: 'error' }); return; }
+        try { if (!(await window.app.openPlayer(() => cl.loadFor(sourceId, channelId, stableId)))) return; } catch (err) { UI.toast('The channels could not be loaded. Try again.', { kind: 'error' }); return; }
 
-        // The guide and the channel list share the library's ids.
-        let channel = cl.findChannel(sourceId, channelId);
+        let channel = cl.findChannel(sourceId, channelId, stableId);
         if (!channel && channelName) {
             const lower = channelName.toLowerCase();
             channel = cl.channels.find(c => (c.name || '').toLowerCase() === lower);
         }
 
         if (channel) {
-            await cl.selectChannel({ channelId: channel.id, sourceId: channel.sourceId });
+            await cl.selectChannel({ channelId: channel.id, sourceId: channel.sourceId, stableId: channel.stableId });
         } else {
             UI.toast('That channel isn’t in your channel list.', { kind: 'error' });
             window.app.leavePlayer();

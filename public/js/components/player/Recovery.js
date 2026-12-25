@@ -336,9 +336,10 @@ Object.assign(VideoPlayer.prototype, {
         await this.play(channel, this.currentStreamUrl, { audioEncode: true, isRetry: true });
     },
 
+    /** What makes two channels the same one: the identity, else the id (an M3U id is a line in the list, #657). */
     channelKey(channel) {
         return channel && channel.sourceId !== undefined && channel.id !== undefined
-            ? `${channel.sourceId}:${channel.id}` : null;
+            ? `${channel.sourceId}:${channel.stableId || channel.id}` : null;
     },
 
     /** Channels whose audio this browser could not decode as sent, remembered locally. */
@@ -354,10 +355,7 @@ Object.assign(VideoPlayer.prototype, {
     needsAudioEncode(channel) {
         const key = this.channelKey(channel);
         if (!key) return false;
-        const list = this.loadAudioEncodeChannels();
-        // Before 0121 the web keyed channels by their composite id (m3u_<source>_<id>).
-        const legacy = `${channel.sourceId}:${channel.sourceType === 'xtream' ? 'xtream' : 'm3u'}_${channel.sourceId}_${channel.id}`;
-        return list.includes(key) || list.includes(legacy);
+        return this.loadAudioEncodeChannels().includes(key);
     },
 
     rememberAudioEncode(channel, on) {
