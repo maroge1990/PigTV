@@ -36,9 +36,15 @@ class SourceManager {
         const state = new Map();
         for (const g of this.treeData.groups) {
             if (g.categoryId) state.set(`${this.groupItemType()}:${g.categoryId}`, set.has(`${this.groupItemType()}:${g.categoryId}`));
-            for (const i of g.items) for (const id of [i.id, i.alias]) if (id) state.set(`${i.type}:${id}`, set.has(`${i.type}:${i.id}`));
+            for (const i of g.items) for (const key of this.stateKeys(i)) state.set(key, set.has(`${i.type}:${i.id}`));
         }
         return state;
+    }
+
+    /** A channel's keys in such a state. One of several copies only while there are as many: which one went is not known. */
+    stateKeys(i) {
+        const copies = i.seen?.copies > 1 ? `\n(${i.seen.copies})` : '';
+        return [i.id, i.alias].filter(Boolean).map(id => `${i.type}:${id}${copies}`);
     }
 
     /** Every tick as it is on the screen, changed or not. */
@@ -58,7 +64,10 @@ class SourceManager {
         const put = (key, hidden) => { if (hidden === true) set.add(key); else if (hidden === false) set.delete(key); };
         for (const g of this.treeData.groups) {
             if (g.categoryId) put(`${this.groupItemType()}:${g.categoryId}`, state.get(`${this.groupItemType()}:${g.categoryId}`));
-            for (const i of g.items) put(`${i.type}:${i.id}`, state.get(`${i.type}:${i.id}`) ?? state.get(`${i.type}:${i.alias}`));
+            for (const i of g.items) {
+                const [own, alias] = this.stateKeys(i);
+                put(`${i.type}:${i.id}`, state.get(own) ?? state.get(alias));
+            }
         }
         return set;
     }
@@ -701,6 +710,7 @@ class SourceManager {
     /** #16: put back exactly what was hidden before the last save. */
     async undoLastSave() {
         if (!this.undoSnapshot || !this.treeData || this.saving) return;
+        if (this.unplaced) return; // the list could not be read (it says so, with Try again): there is nothing to undo on yet
         if (String(this.undoSnapshot.sourceId) !== String(this.treeData.sourceId)) { // #174
             this.undoSnapshot = null;
             this.showUndo(false);
