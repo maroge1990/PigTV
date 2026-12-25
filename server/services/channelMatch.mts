@@ -241,7 +241,7 @@ export const rawFeed = (raw: RawRow | null | undefined): string | null => (raw &
 export const feedsDiffer = (a: string | null, b: string | null): boolean => a !== null && b !== null && a !== b;
 
 /** What the raw rules compare for one channel's raw row ({ name, epg, category }), or null. */
-export function describeRaw(raw: RawRow | null | undefined): RawFeatures | null {
+function describeRaw(raw: RawRow | null | undefined): RawFeatures | null {
     if (!raw || !raw.name) return null;
     return {
         feed: rawFeed(raw),
@@ -339,8 +339,7 @@ export function describe({ name, group, tvgId, overlayTvgId, raw }: ChannelInput
 }
 
 /** Buckets of a backup's channels by tvg key, region + name key and region + Fox number. */
-export function indexBackup(rows: BackupRow[]): BackupIndex {
-    const idx: BackupIndex = { byTvg: new Map(), byName: new Map(), byFox: new Map(), byRawName: new Map(), byRawEpg: new Map() };
+export function indexBackup(rows: BackupRow[], idx: BackupIndex = { byTvg: new Map(), byName: new Map(), byFox: new Map(), byRawName: new Map(), byRawEpg: new Map() }): BackupIndex {
     const push = (map: Map<string, DescribedRow[]>, key: string, row: DescribedRow): void => { const list = map.get(key); if (list) list.push(row); else map.set(key, [row]); };
     for (const row of rows) {
         const f = row.f || (row.f = describe(row));

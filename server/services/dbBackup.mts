@@ -385,6 +385,7 @@ function syncDirNow(dir: string, { strict = false } = {}): void {
  * its final one, the folder fsynced, and only then the older ones pruned. An object so a test can watch the order.
  */
 export const steps = {
+    copy: (src: string, dest: string) => copyInWorker(src, dest),
     syncFile: (file: string) => syncFileNow(file),
     publish: (target: Target, from: string, ext: string) => publish(target, from, ext),
     syncDir: (dir: string) => syncDirNow(dir),
@@ -509,7 +510,7 @@ function copyInWorker(src: string, dest: string): Promise<void> {
 export async function backup(dbPath: string, { reason = 'manual', now = Date.now() }: CopyOptions = {}): Promise<string> {
     const target = prepare(dbPath, reason, now);
     try {
-        await copyInWorker(dbPath, target.partial);
+        await steps.copy(dbPath, target.partial);
     } catch (err) {
         ours.delete(target.partial);
         try { fs.unlinkSync(target.partial); } catch { /* none */ }
@@ -575,6 +576,10 @@ export function recordBuild(db: Db, build: string): void {
 let nightlyTimer: NodeJS.Timeout | null = null;
 let nightlyRunning: Promise<string | null> | null = null;
 let nightlySkipping = false;
+/** #599: when the run under way began, and whether it has been told as not ending. */
+let nightlyStarted = 0, nightlyStuck = false;
+/** A copy takes seconds. One still going after this long is waiting on a disk that does not answer. */
+const STUCK_MS = 30 * 60 * 1000;
 // #43: the last nightly run, a copy waiting for plays (for Status) and the retry back-off after a failed one.
 // Review of 0898: the deadline is not kept here: a copy falls due a day after the newest backup (any kind), and the 6 h
 // cap counts from then, so it survives a restart with nothing stored. With no backup at all it is overdue: it runs.
@@ -594,7 +599,18 @@ const RETRY_MAX_MS = 60 * 60 * 1000;
  * An `active` that throws counts as idle.
  */
 export async function nightlyCheck(dbPath: string, { now = Date.now(), busy, active }: Activity & { now?: number } = {}): Promise<string | null> {
-    if (nightlyRunning) return nightlyRunning;
+    if (nightlyRunning) {
+        // #599: no limit can safely end it (cleaning up after it is file work on the server's own thread, and the next copy
+        // could start beside it), so no other starts; Status says it failed, and if it ends after all that replaces this.
+        if (now - nightlyStarted < STUCK_MS) return nightlyRunning;
+        if (!nightlyStuck) {
+            nightlyStuck = true;
+            runState.lastRun = { at: nightlyStarted, late: false, waitedMin: 0, forced: false, ok: false, error: 'NOT_ENDED' };
+            lastFailure = { at: now, code: 'NOT_ENDED' };
+            console.error(`[Backup] Nightly copy has not ended after ${STUCK_MS / 60000} min: the disk may not be answering. No other starts while it runs.`);
+        }
+        return null;
+    }
     const idle = () => { try { return !(typeof active === 'function' && active()); } catch { return true; } };
     const newest = list(dbPath)[0]; // 0903: every listed copy is confirmed by construction
     const dueAt = newest ? newest.at + DAY_MS : null;
@@ -625,6 +641,8 @@ export async function nightlyCheck(dbPath: string, { now = Date.now(), busy, act
     const waitedMin = waited ? Math.round(overdueMs / 60000) : 0;
     runState.waitingFor = null;
     const run = { at: now, late: waited, waitedMin, forced };
+    nightlyStarted = now;
+    nightlyStuck = false;
     nightlyRunning = backup(dbPath, { reason: 'nightly', now })
         .then(file => {
             runState.lastRun = { ...run, ok: true };
@@ -640,7 +658,7 @@ export async function nightlyCheck(dbPath: string, { now = Date.now(), busy, act
             console.error(`[Backup] Nightly copy FAILED (retrying in ${Math.round(runState.retryMs / 60000)} min):`, err.message);
             return null;
         })
-        .finally(() => { nightlyRunning = null; });
+        .finally(() => { nightlyRunning = null; if (lastFailure?.code === 'NOT_ENDED') lastFailure = null; });
     return nightlyRunning;
 }
 
@@ -671,4 +689,6 @@ export function _resetState(): void {
     runState.retryMs = 0;
     lastFailure = null;
     nightlySkipping = false;
+    nightlyRunning = null;
+    nightlyStuck = false;
 }

@@ -111,6 +111,15 @@ function settledGuide(): string | null {
     return db().prepare<[], { source_id: number; active_gen: number }>('SELECT source_id, active_gen FROM epg_state ORDER BY source_id').all().map(r => `${r.source_id}:${r.active_gen}`).join(',');
 }
 
+/** Is an enabled provider syncing, or is no guide on screen at all (a provider just deleted or switched)? */
+function guideBeingReplaced(): boolean {
+    try {
+        const off = disabledProviders(db());
+        return db().prepare<[], { source_id: number }>("SELECT source_id FROM sync_status WHERE status = 'syncing'").all().some(s => !off.includes(s.source_id))
+            || !db().prepare('SELECT 1 FROM epg_live LIMIT 1').get();
+    } catch { return false; } // no guide tables (a partial test db)
+}
+
 /**
  * A booking the viewer keeps, its game booked anew (`to`): the viewer's from now on, a recording of its own slot. It gives up its game,
  * or it would record on until that ends, and its place in a clash to the new one: with one slot for both, the game's is recorded.
@@ -633,6 +642,20 @@ function remove(id: number | string): { cancelled: number } | null {
 
 let running: Promise<Made[]> | null = null;
 let lastRun = 0, retries = 0;
+/** By rule: the games starting within a day or so that the last pass that could read its guide found no airing for. */
+let unlisted = new Map<number, string[]>();
+/** Those of them that are still not booked, nor were (a viewer may have said no), with who made the rule: for the app's alert (alertNoChannel). */
+function unlistedGames(): { gameId: string; createdBy: number | null }[] {
+    if (!unlisted.size || !sportsFixtures.enabled()) return [];
+    const ruleOf = db().prepare<[number], Pick<Rule, 'created_by'>>('SELECT created_by FROM recording_rules WHERE id = ? AND enabled = 1');
+    const had = db().prepare(`SELECT 1 FROM scheduled_recordings s WHERE (s.status <> 'cancelled' OR s.rule_id IS NOT NULL)
+        AND (s.sport_game_id = @id OR EXISTS (SELECT 1 FROM schedule_fixture f WHERE f.schedule_id = s.id AND f.game_id = @id))
+        UNION ALL SELECT 1 FROM recording_rule_hits WHERE identity = 'game:' || @id LIMIT 1`);
+    return [...unlisted].flatMap(([id, games]) => {
+        const rule = ruleOf.get(id);
+        return rule ? games.filter(g => !had.get({ id: g })).map(gameId => ({ gameId, createdBy: rule.created_by ?? null })) : [];
+    });
+}
 const RETRY_MS = 60 * 1000, RETRIES = 5;
 
 /**
@@ -650,8 +673,10 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
         const made: Made[] = [];
         let rules: Rule[] = [];
         let guide: string | null = null;
+        const lacking = new Map<number, string[]>(); // unlisted, once this pass is over
         const failed = new Set<number>(), found = new Set<number>(); // rules whose guide could not be read; bookings where the guide has them
         const homes: HomeAsk[] = [], refused: number[] = []; // (refused: broadcasts on air not joined, by when each would have ended)
+        const replacing = guideBeingReplaced();
         try { restorePostponed(); releaseHits(now); guide = settledGuide(); } catch (e) { /* no table (a partial test db) */ }
         try { rules = db().prepare<[], Rule>('SELECT * FROM recording_rules WHERE enabled = 1 ORDER BY id').all(); } catch (e) { return made; }
         // #234: a game rule is spent once its game is long over (or gone from the catalogue a week on): removed, its
@@ -691,8 +716,11 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
             } catch (err) {
                 console.warn(`[Rules] Rule #${rule.id} could not be evaluated: ${(err as Error).message}`);
                 failed.add(rule.id);
+                if (unlisted.has(rule.id)) lacking.set(rule.id, unlisted.get(rule.id)!); // as it was
                 continue;
             }
+            const aired = new Set(candidates.map(gameIdOfAiring)), soon = pass.soon?.get(rule.id)?.filter(id => !aired.has(id) && !pass.listed?.has(id));
+            if (soon?.length) lacking.set(rule.id, soon);
             // An airing of a provider disabled since the lists were read neither pairs with a booking nor moves it.
             candidates = candidates.filter(c => !notListed(c.sourceId));
             // Episodes first (their identity), then everything else by instance (pairInstances).
@@ -837,6 +865,8 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
         try { soon = await settleHomes(homes, refused, now, pause); } catch (err) { console.warn(`[Rules] home broadcasts not looked at: ${(err as Error).message}`); }
         // Codex on 4.4.0 (round 3, high): a rule whose guide could not be read (a game rule's is built apart from the shared
         // list, so that one being there says nothing) is tried again within a minute, a few times, not a quarter of an hour on
+        // while a guide is being replaced, or there is none, nothing can be said of what is listed: as it was
+        if (!replacing && !guideBeingReplaced()) unlisted = lacking;
         cancelMoved(now, guide, found, failed);
         retries = failed.size ? retries + 1 : 0;
         lastRun = Date.now() - (soon || (failed.size && retries <= RETRIES) ? EVALUATE_EVERY_MS - RETRY_MS : 0);
@@ -890,5 +920,5 @@ export const _pairGames = (rule: Rule, c: AiringCandidate[]): Promise<Pairing> =
 export const _pairEvents = (c: AiringCandidate[], now: number): Pairing => pairEvents(c, now);
 export {
     followsStopped, checkOffGames, offBooking, teamMatcher, sharedIds, list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf,
-    create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, recordingLeagues, minutes, KINDS, NEAR_MS
+    create, update, remove, validate, evaluate, evaluateIfDue, unlistedGames, teamCandidates, gameCandidates, recordingLeagues, minutes, KINDS, NEAR_MS
 };

@@ -131,29 +131,38 @@ export async function dropGuide(sourceId: number, wanted: () => boolean = () => 
     try { lazyRequire('./sportsEvents.mts').scheduleRebuild(); } catch (e) { /* best-effort */ }
 }
 
-/** #595: the most programmes one slice deletes. At 20,000 a slice held the event loop for about 0.8 s on production's disk; far fewer take longer in all. */
+/** #595: the most programmes one step deletes. At 20,000 a step held the event loop for about 0.8 s on production's disk; far fewer take longer in all. */
 const PURGE_SLICE = 3000;
+/**
+ * #665: how long a step should take. 3,000 programmes took about 60 ms there, some far longer, and the next step came at once:
+ * a request that needs several turns paid for several. So a step's size follows how long the last one took, and each is followed
+ * by a pause as long as it was (within these bounds). The removal takes longer for it.
+ */
+const PURGE_STEP_MS = 30, PURGE_LEAST = 200, PURGE_PAUSE_MS = { least: 5, most: 100 };
 
 /**
  * Delete a source's programmes whose generation is (op '=') or is not
- * (op '<>') the given one, in slices that yield between them.
+ * (op '<>') the given one, in short steps with a pause after each.
  * #595: "not" is done as below, then above: both are ranges of idx_epg_source_gen, where `gen <> ?` read past every
  * programme of the live generation once a slice. Ends early once `wanted` (asked before each slice) says no.
  */
 export async function purgeEpgRows(sourceId: number, op: string, gen: number, wanted: () => boolean = () => true) {
     const db: Db = getDb();
-    let total = 0;
+    let total = 0, size = PURGE_SLICE / 3;
     for (const side of op === '=' ? ['='] : ['<', '>']) {
         const stmt = db.prepare(`
             DELETE FROM epg_programs WHERE id IN (
-                SELECT id FROM epg_programs WHERE source_id = ? AND gen ${side} ? LIMIT ${PURGE_SLICE}
+                SELECT id FROM epg_programs WHERE source_id = ? AND gen ${side} ? LIMIT ?
             )
         `);
         while (wanted()) {
-            const { changes } = stmt.run(sourceId, gen);
+            const from = performance.now();
+            const { changes } = stmt.run(sourceId, gen, size);
             if (!changes) break;
             total += changes;
-            await new Promise(resolve => setImmediate(resolve));
+            const took = Math.max(performance.now() - from, 1);
+            if (changes === size) size = Math.round(Math.max(PURGE_LEAST, Math.min(PURGE_SLICE, size * 2, size * PURGE_STEP_MS / took))); // the last of a range says nothing
+            await new Promise(resolve => setTimeout(resolve, Math.max(PURGE_PAUSE_MS.least, Math.min(PURGE_PAUSE_MS.most, took))));
         }
     }
     return total;
