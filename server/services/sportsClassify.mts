@@ -911,6 +911,8 @@ function placeGroups(words: string[], places: string[][] = F1_PLACES): Set<numbe
 }
 /** #377: an F1 location as samePlace compares it: folded, sponsors dropped ("qatar airways" alone is no place). */
 const f1PlaceWords = (location: string[]) => unsponsored(placeWords(location));
+/** Every name of the place an F1 weekend's title names (its country, its circuit). */
+const f1PlaceNames = (title: string): string[] => [...placeGroups(f1PlaceWords(normText(title).split(' ')))].flatMap(i => F1_PLACES[i]!);
 // The F1 page's refusals only, never a join: places F1_PLACES leaves out (two races in a country, or a new venue)
 const F1_PAGE_PLACES = [...F1_PLACES, ['miami'], ['spain', 'spanish grand prix', 'spanish gp', 'espana', 'madrid', 'madring'],
     ['barcelona', 'catalunya', 'catalonia'], ['emilia romagna', 'imola'], ['portugal', 'portuguese', 'portimao']];
@@ -1299,5 +1301,5 @@ export {
     parseSide, parseDates, teamMatch, pairMatch, clubNameMatch, classifyKind, channelTokens, loopedProgrammes,
     mergeAirings, cleanTitle, WOMENS_LEAGUES, FLAGS, LIVE_HOURS, liveHoursFor, inLiveHours, localClock,
     resolveLive, sessionMatch, locationMatch, fixtureVerdict, espnWhen, fixtureAt, foldText, samePlace,
-    f1PlaceWords, placeJoin, f1OtherPlace, replayOrHighlights
+    f1PlaceWords, f1PlaceNames, placeJoin, f1OtherPlace, replayOrHighlights
 };

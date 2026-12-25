@@ -62,13 +62,13 @@ beforeEach(() => {
 });
 
 let gen = 0, stamp = NOW - 60 * MIN;
-/** A guide update: [title, start, end, channel number, categories]. */
+/** A guide update: [title, start, end, channel number, more]. */
 function guide(...rows) {
     const d = sqlite.getDb();
     d.prepare('DELETE FROM epg_programs').run();
     d.prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, ?)').run(source.id, ++gen);
-    for (const [title, start, end, channel = 1] of rows) d.prepare('INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data, gen) VALUES (?, ?, ?, ?, ?, ?, 0, NULL, ?)')
-        .run(`guide${channel}`, source.id, start, end, title, '["Sport"]', gen);
+    for (const [title, start, end, channel = 1, { categories = ['Sport'], flags = 0, sub } = {}] of rows) d.prepare('INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data, gen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(`guide${channel}`, source.id, start, end, title, JSON.stringify(categories), flags, sub ? JSON.stringify({ sub }) : null, gen);
     sportsEvents.reset();
 }
 const side = (name) => ({ id: name.toLowerCase(), name, aliases: [name], logo: null });
@@ -202,4 +202,60 @@ test('a linked race that is moved is followed, and only to the listing it is in'
     reads(race(T + 3 * H + 5 * MIN));
     engine.followGuide();
     assert.equal(scheduled.getById(s.id).program_start, T + 3 * H);
+});
+
+/** Is a listing of this title, in the game's own slot, linked to it when booked? */
+async function links(g, title, more = {}) {
+    sqlite.getDb().prepare('DELETE FROM scheduled_recordings').run();
+    reads(g);
+    guide([title, T, T + 4 * H, 1, more]);
+    return linkOf(await book(title, T, T + 4 * H)) === g.id;
+}
+const nascar = (title) => ({ id: 'espn:racing/nascar-premier:1', league: 'NASCAR', start: T + 5 * MIN, end: T + 4 * H, title, session: 'Race' });
+
+test('a repeat in the slot of a live game is not linked, however the guide says so', async () => {
+    const f1 = race(T + 5 * MIN), afl = match(1, T + 20 * MIN, 'Geelong', 'Hawthorn');
+    assert.equal(await links(f1, RACE), true);
+    assert.equal(await links(afl, 'AFL: Geelong v Hawthorn'), true);
+    for (const more of [...['Replay', 'Sports Classics', 'Repeat', 'Highlights', '(R)', 'Delayed', 'Magazine'].map(c => ({ categories: ['Sport', c] })), { flags: 1 }, { sub: 'Replay' }]) {
+        assert.equal(await links(f1, RACE, more), false, JSON.stringify(more));
+        assert.equal(await links(afl, 'AFL: Grand Final', more), false, JSON.stringify(more));
+    }
+    for (const said of ['(R)', '[R]', 'Delayed', 'As Live', 'Classic', 'Repeat', 'Highlights', 'Encore', '2025', 'Driver Tracker', 'Data Channel', 'Onboard']) {
+        assert.equal(await links(f1, `${RACE} ${said}`), false, said);
+        assert.equal(await links(afl, `AFL: Geelong v Hawthorn ${said}`), false, said);
+    }
+});
+
+test('a title that names no teams is linked only by a round the game may be in', async () => {
+    const afl = (stage) => ({ ...match(1, T + 20 * MIN, 'Geelong', 'Hawthorn'), stage });
+    for (const title of ['AFL: Greatest Grand Finals', 'AFL: Grand Finals', 'AFL Premiership Football', 'Live: AFL', 'AFL: Grand Final 2025', 'AFL: Round 5', 'AFL: Grand Final Day']) assert.equal(await links(afl(), title), false, title);
+    assert.equal(await links(afl(), `Live: AFL Grand Final ${new Date(T).getUTCFullYear()}`), true);
+    assert.equal(await links(afl('Finals week 4'), 'AFL: Grand Final'), true);
+    assert.equal(await links(afl('Finals week 3'), 'AFL: Preliminary Final'), true);
+    assert.equal(await links(afl('Finals week 3'), 'AFL: Grand Final'), false, 'last year\'s, before the preliminary final is over');
+    assert.equal(await links(afl('Finals week 4'), 'AFL: Preliminary Final'), false, 'last week\'s');
+    assert.equal(await links(afl('Round 5'), 'AFL: Geelong v Hawthorn - Round 5'), true);
+    for (const title of ['AFL: Grand Final', 'AFL: Round 4', 'AFL: Geelong v Hawthorn - Round 4', 'AFL: Geelong v Hawthorn, Grand Final']) assert.equal(await links(afl('Round 5'), title), false, title);
+});
+
+test('a support class or a companion feed is not linked to the main race', async () => {
+    assert.equal(await links(nascar('Daytona 500'), 'NASCAR Cup Series: Daytona 500'), true);
+    assert.equal(await links(nascar('Xfinity 500'), 'NASCAR Cup Series: Xfinity 500'), true);
+    for (const title of ['NASCAR Xfinity Series: Daytona 300', 'NASCAR Truck Series: Daytona', 'NASCAR: ARCA Menards Series at Daytona', 'NASCAR: Daytona 500 Driver Tracker']) assert.equal(await links(nascar('Daytona 500'), title), false, title);
+    assert.equal(await links(nascar('Xfinity 500'), 'NASCAR Xfinity Series: Martinsville'), false);
+    assert.equal(await links(nascar('Daytona 500'), 'NASCAR: Daytona', { sub: 'Truck Series' }), false);
+    const indy = { id: 'espn:racing/irl:1', league: 'IndyCar', start: T + 5 * MIN, end: T + 4 * H, title: 'Grand Prix of Long Beach', session: 'Race' };
+    assert.equal(await links(indy, 'IndyCar: Grand Prix of Long Beach'), true);
+    for (const title of ['IndyCar: Indy NXT at Long Beach', 'IndyCar: Indy Lights - Long Beach']) assert.equal(await links(indy, title), false, title);
+    for (const title of ['F1: Las Vegas Grand Prix - Formula 2 Race', 'F1: Las Vegas Grand Prix - F3 Race', 'F1 Academy: Las Vegas Grand Prix - Race']) assert.equal(await links(race(T + 5 * MIN), title), false, title);
+    const moto = { id: 'espn:racing/motogp:1', league: 'MotoGP', start: T + 5 * MIN, title: 'Qatar Grand Prix', session: 'Race' };
+    assert.equal(await links(moto, 'MotoGP: Qatar Grand Prix - Race'), true);
+    for (const title of ['MotoGP: Qatar Grand Prix - Moto2 Race', 'MotoGP: Qatar Grand Prix - Moto 3 Race']) assert.equal(await links(moto, title), false, title);
+});
+
+test('a race is linked by the other names of its place, and past its sponsor', async () => {
+    const year = new Date(T).getUTCFullYear();
+    for (const title of ['Live F1: Vegas GP Race', `Formula 1 Heineken Las Vegas Grand Prix ${year}: Race`]) assert.equal(await links(race(T + 5 * MIN), title), true, title);
+    assert.equal(await links(race(T + 5 * MIN, { title: 'São Paulo Grand Prix' }), 'F1: Brazil Grand Prix - Race'), true);
 });
