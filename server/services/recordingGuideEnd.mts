@@ -27,6 +27,7 @@
  * which stays the floor. Unlinked, or with no fresh answer: exactly as before.
  * #625: one booked from the guide with neither goes by the game its listing seems to be of (endGame): its end only, never earlier than the floor.
  */
+import { createRequire } from 'node:module';
 import { getDb } from '../db/sqlite.mts';
 import { scheduled as scheduledDb } from '../db/recordingsDb.mts';
 import { followStart, normTitle, tvgIdFor, SAME_START_MS } from './recordingGuideStart.mts';
@@ -50,6 +51,7 @@ export interface GuideMove { id: number; from: number; to: number; guideEnd: num
 /** How a listed schedule ends (C-M, #217). */
 export interface EndView { endsWith: 'event' | 'guide'; stopsAt: number; overrun?: boolean }
 
+const lazyRequire = createRequire(import.meta.url);
 const MATCH_WINDOW_MS = 30 * 60 * 1000;
 const MAX_EXTENSION_MS = 3 * 60 * 60 * 1000;
 
@@ -141,6 +143,17 @@ function endGame(schedule: ScheduledRow): string | null {
     try { return scheduledDb.endGameOf(schedule); } catch (e) { return null; }
 }
 
+/** The game a schedule's end follows: its own, else the one its title or its listing is of, unless the guide says by now that it is a repeat (#680). */
+function followed(schedule: ScheduledRow, games: Game[] | null | undefined): string | null {
+    const named = gameFor(schedule, games)?.id ?? null;
+    if (schedule.sport_game_id) return named;
+    const id = named ?? endGame(schedule);
+    return id && Number.isInteger(schedule.id) && isRepeat(schedule, id, !named) ? null : id;
+}
+function isRepeat(schedule: ScheduledRow, id: string, noted: boolean): boolean {
+    try { return (lazyRequire('./recordingGameLink.mts') as typeof import('./recordingGameLink.mts')).isNoLonger(schedule, id, noted); } catch (e) { return false; }
+}
+
 const byId = (games: Game[], id: string | null): Game | null => (id ? games.find(g => g.id === id) ?? null : null);
 
 /** The league a schedule names: its title's, else its guide programme's categories' (one league only), else null. */
@@ -173,7 +186,7 @@ function eventStop(schedule: ScheduledRow, { now = Date.now(), store = null, cat
         const floor = floorOf(schedule);
         if (current === null && now < floor - EARLY_MS) return null;
         const scores = store || sportsDashboard.store();
-        const games = catalog || scores.catalog(), game = gameFor(schedule, games) ?? byId(games, endGame(schedule));
+        const games = catalog || scores.catalog(), game = byId(games, followed(schedule, games));
         // #358 (Codex high): a game's usual Finish late is 0 (ESPN's end). With no decision from the scores (stale or no
         // answer), or its linked game gone from the catalogue, Settings' Finish late is the safety net past the guide end;
         // a final or a fresh live roll (below) replaces it. Unlinked schedules: unchanged.
@@ -199,7 +212,7 @@ function eventStop(schedule: ScheduledRow, { now = Date.now(), store = null, cat
  */
 function endView(schedule: ScheduledRow, catalog: Game[] | null | undefined, now = Date.now()): EndView {
     let linked = Boolean(schedule.sport_game_id);
-    if (!linked) { try { linked = Boolean(gameFor(schedule, catalog) || endGame(schedule)); } catch (e) { linked = false; } }
+    if (!linked) { try { linked = Boolean(followed(schedule, catalog)); } catch (e) { linked = false; } }
     const stopsAt = stopOf(schedule);
     const extended = schedule.status === 'recording' && stopsAt > floorOf(schedule) && stopsAt > now;
     return { endsWith: linked ? 'event' : 'guide', stopsAt, ...(extended ? { overrun: true } : {}) };

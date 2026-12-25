@@ -545,7 +545,10 @@ function merge(db: Db, b: Booking, into: Booking) {
     // a Test's day: its game is in schedule_fixture alone, and goes with the row deleted below (#547)
     if (tableExists(db, 'schedule_fixture')) db.prepare('INSERT OR IGNORE INTO schedule_fixture (schedule_id, game_id) SELECT ?, game_id FROM schedule_fixture WHERE schedule_id = ?').run(into.id, b.id);
     // #625: the game its end goes by, at the other one's start
-    if (tableExists(db, 'schedule_end_game')) db.prepare('INSERT OR IGNORE INTO schedule_end_game (schedule_id, game_id, start) SELECT ?, game_id, ? FROM schedule_end_game WHERE schedule_id = ? AND start = ?').run(into.id, into.start, b.id, b.start);
+    if (tableExists(db, 'schedule_end_game')) {
+        db.prepare('DELETE FROM schedule_end_game WHERE schedule_id = ? AND start <> ?').run(into.id, into.start); // #680: one of a time it no longer has is no note
+        db.prepare('INSERT OR IGNORE INTO schedule_end_game (schedule_id, game_id, start) SELECT ?, game_id, ? FROM schedule_end_game WHERE schedule_id = ? AND start = ?').run(into.id, into.start, b.id, b.start);
+    }
     db.prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(b.id);
 }
 

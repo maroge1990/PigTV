@@ -359,6 +359,27 @@ test('a support class or a companion feed is not linked to the main race', async
     for (const title of ['MotoGP: Qatar Grand Prix - Moto2 Race', 'MotoGP: Qatar Grand Prix - Moto 3 Race']) assert.equal(await links(moto, title), false, title);
 });
 
+test('#680: a listing that becomes a repeat in the same slot no longer has the recording run on, whether noted or named by its title', async () => {
+    const f1 = race(T + 5 * MIN), afl = { ...match(1, T + 20 * MIN, 'Geelong', 'Hawthorn'), stage: 'Round 5' }, end = T + 2 * H, year = new Date(T).getUTCFullYear();
+    const views = async (g, title, more, sent) => {
+        sqlite.getDb().exec('DELETE FROM scheduled_recordings; DELETE FROM sports_dashboard_catalog; DELETE FROM sports_score_history; DELETE FROM sport_games');
+        reads(g); guide([title, T, end]);
+        const s = await book(title, T, end);
+        assert.equal(s.endsWith, 'event', title);
+        guide([title, T, end, 1, more]);
+        const floor = guideEnd.stopOf(scheduled.getById(s.id));
+        reads(g, 'live', floor);
+        sqlite.getDb().prepare("UPDATE scheduled_recordings SET status = 'recording' WHERE id = ?").run(s.id);
+        engine.followEvent(s.id, floor);
+        const on = guideEnd.stopOf(scheduled.getById(s.id)) > floor;
+        assert.equal(engine.listScheduled().find(x => x.id === s.id).endsWith, on ? 'event' : 'guide');
+        return on;
+    };
+    for (const [g, title, more, on] of [[f1, RACE, {}, true], [f1, RACE, { sub: '2019' }, false], [f1, RACE, { categories: ['Sport', 'Replay'] }, false], [f1, RACE, { sub: 'Live from Las Vegas' }, true],
+        ...[['2008', false], ['From the vault', false], ['Replay', false], ['Round 4', true], [`Round 5, ${year}`, true], ['Friday night: news and previews from the MCG', true]].map(([sub, is]) => [afl, 'AFL: Geelong v Hawthorn', { sub }, is]),
+        [afl, 'AFL: Geelong v Hawthorn', { flags: 1 }, false]]) assert.equal(await views(g, title, more), on, `${title} ${JSON.stringify(more)}`);
+});
+
 test('a race is linked by the other names of its place, and past its sponsor', async () => {
     const year = new Date(T).getUTCFullYear();
     for (const title of ['Live F1: Vegas GP Race', `Formula 1 Heineken Las Vegas Grand Prix ${year}: Race`]) assert.equal(await links(race(T + 5 * MIN), title), true, title);
@@ -367,7 +388,7 @@ test('a race is linked by the other names of its place, and past its sponsor', a
 
 test('a subtitle that names another year, match, round or session is of a repeat; an ordinary one is not', async () => {
     const year = new Date(T).getUTCFullYear(), afl = (stage) => ({ ...match(1, T + 20 * MIN, 'Geelong', 'Hawthorn'), stage }), f1 = race(T + 5 * MIN);
-    for (const sub of ['2008', '2008: Geelong v Hawthorn', 'Grand Final 2008', "'08 Grand Final", 'Season 2008', 'Sydney v West Coast, 2005', 'Sydney v West Coast', 'Geelong v North Hawthorn', 'Preliminary Final', 'Semi-Final 2', 'Round 5',
+    for (const sub of ['2008', '2008: Geelong v Hawthorn', 'Grand Final 2008', "'08 Grand Final", 'Season 2008', 'Sydney v West Coast, 2005', 'Sydney v West Coast', 'Geelong v North Hawthorn', 'Preliminary Final', 'Preliminary Finals', 'Semi-Final 2', 'Round 5', 'Season 7', 'Collingwood d Brisbane', 'Geelong def. Hawthorn', 'Catch up',
         'From the vault', 'From the AFL Archives', 'The Greatest Games', 'Recorded', 'Pre-recorded', 'AFLW']) assert.equal(await links(afl('Finals week 5'), 'AFL: Grand Final', { sub }), false, sub);
     for (const category of ['Archive', 'Not live']) assert.equal(await links(afl('Finals week 5'), 'AFL: Grand Final', { categories: ['Sport', category] }), false, category);
     for (const sub of ['Live from the MCG', 'Live at the MCG', 'Friday Night Football at the MCG', 'Geelong v Hawthorn', 'Hawthorn vs Geelong Cats, live from the MCG', `${year} Grand Final`, `Finals Week 5, ${year}`, 'Under the lights', 'Friday Night Lights'])
