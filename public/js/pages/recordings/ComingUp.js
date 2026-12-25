@@ -49,7 +49,7 @@ Object.assign(RecordingsPage.prototype, {
 
     /** Two badges, or the picture. */
     rowArt(look) {
-        if (look.teams) return look.teams.map(t => SportView.badge(t.name, t.logo, 32, look.league)).join('');
+        if (look.teams) return look.teams.map(t => SportView.pageBadge(t.name, t.logo, 32, look.league)).join('');
         return look.image ? `<img src="${UI.escape(look.image)}" alt="" loading="lazy" data-hide-broken>` : '';
     },
 

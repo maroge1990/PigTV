@@ -313,7 +313,7 @@ class SearchPage {
     /** What a row shows: { art, title, mark (markup), name, sub, when, said }. `when`: when it starts, or how long it is. */
     face(row, now) {
         const e = UI.escape, V = SportView, { kind, item } = row, star = '<span class="star" aria-hidden="true">★</span>';
-        const badges = (teams, league) => teams.map((t) => V.badge(t.name, t.logo, 38, league)).join('');
+        const badges = (teams, league) => teams.map((t) => V.pageBadge(t.name, t.logo, 38, league)).join('');
         const names = (look) => look.teams.map((t, i) => `${e(t.name)}${look.followed.includes(i) ? star : ''}`).join(' v ');
         const ring = (mark) => (mark ? `<span class="rec-ring${mark === 'recording' ? ' is-on' : ''}" aria-hidden="true"></span>` : '');
         const live = (words) => `<span class="search-live"><span class="live-dot" aria-hidden="true"></span>${e(words)}</span>`;
@@ -330,7 +330,7 @@ class SearchPage {
                 when: row.live ? '' : UI.dateTime(g ? g.start : row.start), mark: ring(mark) + (words && live(words)), said: [words && `live, ${words}`, said(mark)] };
         }
         if (kind === 'team') {
-            return { art: V.badge(item.name, item.logo, 38, item.league), title: e(item.name) + (item.followed ? star : ''), name: `${item.name}${item.followed ? ', followed' : ''}`,
+            return { art: V.pageBadge(item.name, item.logo, 38, item.league), title: e(item.name) + (item.followed ? star : ''), name: `${item.name}${item.followed ? ', followed' : ''}`,
                 sub: `Team · ${V.label(item.league, this.sports()?.labels || {})}` };
         }
         if (kind === 'recording') {

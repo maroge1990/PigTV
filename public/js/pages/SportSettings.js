@@ -692,7 +692,7 @@ class SportFollowSettings {
     }
 
     static badge(logo, name) {
-        if (logo && /^\/api\/logo\//.test(logo)) return `<img class="sport-badge" src="${UI.escape(logo)}" data-name="${UI.escape(name)}" alt="" loading="lazy">`;
+        if (logo && /^\/api\/logo\//.test(logo)) return `<img class="sport-badge" src="${UI.escape(Theme.pageLogo(logo))}" data-page-logo="${UI.escape(logo)}" data-name="${UI.escape(name)}" alt="" loading="lazy">`;
         const letters = String(name).split(/\s+/).map(w => w[0]).filter(Boolean);
         return `<span class="sport-badge sport-badge-letters" aria-hidden="true">${UI.escape((letters[0] || '') + (letters.length > 1 ? letters.at(-1) : ''))}</span>`;
     }

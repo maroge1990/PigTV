@@ -14,6 +14,8 @@ const SOURCE = fs.readFileSync(path.join(__dirname, '../../public/js/ui.js'), 'u
 function loadUi(context, { realToast = false } = {}) {
     if (vm.runInContext('typeof UI', context) === 'undefined') {
         vm.runInContext(SOURCE, context);
+        // theme.js starts at once on the page's document; a test of it loads it itself (web-page-logos.test.js). Here: dark.
+        if (vm.runInContext('typeof Theme', context) === 'undefined') context.Theme = { pageLogo: (path) => path };
         if (!realToast) {
             context.toasts = [];
             vm.runInContext('UI.toast = (message, options) => { toasts.push([message, options]); return null; };', context);

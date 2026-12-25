@@ -42,7 +42,7 @@ Object.assign(RecordingsPage.prototype, {
     ruleHtml(rule) {
         const e = UI.escape, next = this.nextOf(rule), series = rule.kind === 'series';
         const team = !series && (this.data.upcoming || []).flatMap(b => b.teams || []).find(t => t.name === rule.match);
-        const art = !series ? SportView.badge(rule.match, team && team.logo, 40)
+        const art = !series ? SportView.pageBadge(rule.match, team && team.logo, 40)
             : next && (next.image || next.channel_logo) ? `<img src="${e(next.image || next.channel_logo)}" alt="" loading="lazy" data-hide-broken>` : '';
         const words = !next ? [series ? 'No new episodes' : 'No upcoming games']
             : [series ? '' : next.title, next.status === 'recording' ? 'Recording now' : UI.dayTime(next.program_start)].filter(Boolean);
