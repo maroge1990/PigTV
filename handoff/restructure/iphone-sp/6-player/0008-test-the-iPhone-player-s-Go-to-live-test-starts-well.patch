@@ -1,0 +1,36 @@
+From c7d9b94a29cd33ae574324dde4182973e7665877 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 04:56:10 +0000
+Subject: [PATCH 8/8] test: the iPhone player's Go to live test starts well
+ short of the live point
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigTVUITests/TouchPlayerButtonsUITests.swift | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/PigTVUITests/TouchPlayerButtonsUITests.swift b/PigTVUITests/TouchPlayerButtonsUITests.swift
+index 01d46ebb..38197131 100644
+--- a/PigTVUITests/TouchPlayerButtonsUITests.swift
++++ b/PigTVUITests/TouchPlayerButtonsUITests.swift
+@@ -79,7 +79,13 @@ final class TouchPlayerButtonsUITests: XCTestCase {
+         let app = try launch("recording-player-golive")
+         let live = app.buttons["recording.goLive"]
+         pause(app, "recording.playPause")
+-        XCTAssertTrue(live.waitForExistence(timeout: 20), "no Go to live: \(app.buttons.allElementsBoundByIndex.map(\.identifier))")
++        // Back to 30 s of the 120, past the break: a slow machine may have played on to near the live point, where Go to
++        // live is rightly not offered.
++        let bar = app.descendants(matching: .any)["player.scrub"]
++        let reached = bar.value as? String ?? "no time"
++        bar.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
++        XCTAssertTrue(live.waitForExistence(timeout: 20), "no Go to live, paused at \(reached), now \(bar.value ?? "no time"): "
++                      + "\(app.buttons.allElementsBoundByIndex.map(\.identifier))")
+         XCTAssertTrue(live.isHittable)
+         atBarsEnd(live, app.descendants(matching: .any)["player.scrub"], "Go to live")
+         XCTAssertFalse(app.descendants(matching: .any)["recording.goLive"].frame.minY < app.frame.height * 0.3,
+-- 
+2.43.0
+
