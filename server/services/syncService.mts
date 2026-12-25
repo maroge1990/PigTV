@@ -816,9 +816,7 @@ class SyncService {
                     });
                 }
             }
-            if (credentialsLine) {
-                this.noteLogin(source, credentialsLine);
-            }
+            this.noteLogin(source, credentialsLine);
             // 0183: the playlist (an EPGenius M3U is a curated cut) is not all the provider has.
             // With the login the playlist names, the provider's whole list is read too, and the
             // channels the playlist leaves out are added, so they can back the primary up as well.
@@ -1030,9 +1028,7 @@ class SyncService {
             }
             pending.length = 0;
 
-            if (credentialsLine) {
-                this.noteLogin(source, credentialsLine);
-            }
+            this.noteLogin(source, credentialsLine);
 
             console.log(`[Sync] M3U Parsed: ${totalChannels} channels, ${allGroups.size} groups`);
             // Evidence that the identity derivation suits this provider, before anything
