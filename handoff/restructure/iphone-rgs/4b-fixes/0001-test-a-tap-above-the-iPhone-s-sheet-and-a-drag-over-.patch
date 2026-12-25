@@ -1,0 +1,49 @@
+From 5a635ea0fd5a4ca59cb38c8453229ea71b51b38d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:20:39 +0000
+Subject: [PATCH 1/2] test: a tap above the iPhone's sheet and a drag over a
+ tall row, where they always count
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigTVUITests/TouchLayoutUITests.swift | 14 +++++++++++---
+ 1 file changed, 11 insertions(+), 3 deletions(-)
+
+diff --git a/PigTVUITests/TouchLayoutUITests.swift b/PigTVUITests/TouchLayoutUITests.swift
+index c125e16a..1ba0b954 100644
+--- a/PigTVUITests/TouchLayoutUITests.swift
++++ b/PigTVUITests/TouchLayoutUITests.swift
+@@ -75,7 +75,10 @@ final class TouchLayoutUITests: XCTestCase {
+                     XCTAssertTrue(extra.waitForExistence(timeout: 5), "back to the rows")
+                     XCTAssertEqual(save.waitForExistence(timeout: 2), saves, "Save after \(step)")
+                 }
+-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
++                // The page above the sheet, clear of the status bar: iOS keeps a tap there for itself.
++                XCTAssertGreaterThan(app.descendants(matching: .any)["record.page"].frame.minY, app.frame.height * 0.2 + 1,
++                                     "the page shows above the sheet")
++                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+                 XCTAssertTrue(button.waitForNonExistence(timeout: 5), "a tap outside closes it")
+                 XCTAssertFalse(app.descendants(matching: .any)["undo.toast"].exists, "and changes nothing")
+             }
+@@ -148,8 +151,13 @@ final class TouchLayoutUITests: XCTestCase {
+         let handles = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reorder'"))
+         XCTAssertEqual(handles.count, rows.count, "every sport shows its reorder handle: \(app.buttons.allElementsBoundByIndex.map(\.label))")
+         let before = rows.allElementsBoundByIndex.map(\.identifier)
+-        handles.element(boundBy: 1).press(forDuration: 0.8, thenDragTo: handles.element(boundBy: 0), withVelocity: .slow,
+-                                             thenHoldForDuration: 0.5)
++        // Let go near the top of the first row. Its middle is where the list changes its mind when that row is the taller
++        // one (Football's words wrap beside its teams on a narrow iPhone), so the order there was down to timing.
++        let topHandle = handles.element(boundBy: 0), top = rows.element(boundBy: 0).frame.minY
++        let target = topHandle.coordinate(withNormalizedOffset: .zero)
++            .withOffset(CGVector(dx: topHandle.frame.width / 2, dy: top + 8 - topHandle.frame.minY))
++        handles.element(boundBy: 1).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
++            .press(forDuration: 0.8, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.5)
+         XCTAssertTrue(waitUntil(5) { rows.allElementsBoundByIndex.map(\.identifier) == [before[1], before[0]] + before.dropFirst(2) },
+                       "not reordered: \(rows.allElementsBoundByIndex.map(\.identifier))")
+         attach(app, "iphone-sport-drag")
+-- 
+2.43.0
+

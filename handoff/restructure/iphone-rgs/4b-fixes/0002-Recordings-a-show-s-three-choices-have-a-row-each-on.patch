@@ -1,0 +1,125 @@
+From f17cedaa8fb7e255401816a0dcf72952a3b1a09c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:20:39 +0000
+Subject: [PATCH 2/2] Recordings: a show's three choices have a row each on the
+ iPhone
+
+Three across broke "programme" over two lines.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ .../RecordingsCore/RecordPopUpRules.swift        |  8 ++++++--
+ PigKit/Sources/RecordingsUI/RecordPage.swift     |  9 ++++++---
+ PigTVTests/RecordPopUpRulesTests.swift           |  2 ++
+ PigTVTests/TouchPagesJourneyRulesTests.swift     | 16 ++++++++++++++++
+ 4 files changed, 30 insertions(+), 5 deletions(-)
+
+diff --git a/PigKit/Sources/RecordingsCore/RecordPopUpRules.swift b/PigKit/Sources/RecordingsCore/RecordPopUpRules.swift
+index c6e3fec2..b6e2b53e 100644
+--- a/PigKit/Sources/RecordingsCore/RecordPopUpRules.swift
++++ b/PigKit/Sources/RecordingsCore/RecordPopUpRules.swift
+@@ -19,7 +19,9 @@ nonisolated package enum RecordPopUpRules {
+     /// row (spec item 2; Codex R1 #14: never 2 + 1), the words shrinking to fit their share (`pillWidth`,
+     /// `pillMinimumScale`). Four: all in a row when the widest label fits its share of `width` (with `spacing` between
+     /// them), else 2 × 2. No width offered: one row. Half a point of slack so a row measured at its own width still fits.
+-    package static func pillsPerRow(widest: Double, width: Double?, count: Int, spacing: Double) -> Int {
++    /// `stacked` (the iPhone's sheet): one to a row. Three across leave each about 90 pt there, which broke "programme" in two.
++    package static func pillsPerRow(widest: Double, width: Double?, count: Int, spacing: Double, stacked: Bool = false) -> Int {
++        if stacked { return 1 }
+         guard count > 3, let width, width.isFinite else { return max(1, count) }
+         let share = (width - spacing * Double(count - 1)) / Double(count)
+         return widest <= share + 0.5 ? count : 2
+@@ -27,8 +29,10 @@ nonisolated package enum RecordPopUpRules {
+ 
+     /// Every pill's one width in a row of `perRow`: the widest label's own, never more than its share of `width`, so the
+     /// row never runs past the card (a label wider than its share shrinks its words, `pillMinimumScale`).
+-    package static func pillWidth(widest: Double, width: Double?, perRow: Int, spacing: Double) -> Double {
++    /// `stacked`: the full width, like the rows under them.
++    package static func pillWidth(widest: Double, width: Double?, perRow: Int, spacing: Double, stacked: Bool = false) -> Double {
+         guard let width, width.isFinite, perRow > 0 else { return widest }
++        if stacked { return max(0, width) }
+         let share = (width - spacing * Double(perRow - 1)) / Double(perRow)
+         return max(0, min(widest, share))
+     }
+diff --git a/PigKit/Sources/RecordingsUI/RecordPage.swift b/PigKit/Sources/RecordingsUI/RecordPage.swift
+index 69f7b768..49865d6d 100644
+--- a/PigKit/Sources/RecordingsUI/RecordPage.swift
++++ b/PigKit/Sources/RecordingsUI/RecordPage.swift
+@@ -446,7 +446,8 @@ package struct RecordPage: View {
+         // 1.12.0 (item 2): one width, never cut. Codex R1 #14: a show's three always one row, the words shrinking to
+         // fit their share (never 2 + 1); only four choices go 2 × 2 when they do not fit. Follow-up: past the smallest
+         // size they wrap (`RecordPillLabel`), never "…". 1.12.1 (I1): the iPad's pills, at touch sizes.
+-        RecordPillRows(spacing: Metrics.pillSpacing) {
++        // The iPhone's sheet has one to a row, the full width: three across broke their words.
++        RecordPillRows(spacing: Metrics.pillSpacing, stacked: inSheet) {
+             ForEach(whats, id: \.self) { option in
+                 let words = Self.pillWords(RecordPlan.title(option, request: request, leagueLabel: leagueLabel))
+                 Button { what = option } label: {
+@@ -1080,6 +1081,8 @@ private struct RecordPillLabel: View {
+ 
+ private struct RecordPillRows: Layout {
+     var spacing: CGFloat
++    /// One to a row (the iPhone's sheet).
++    var stacked = false
+ 
+     /// Each pill's size and how many sit in a row, for a width offered (nil: unbounded).
+     private func measure(_ subviews: Subviews, width: CGFloat?) -> (cell: CGSize, perRow: Int) {
+@@ -1091,10 +1094,10 @@ private struct RecordPillRows: Layout {
+         }
+         let offered = width.flatMap { $0.isFinite ? Double($0) : nil }
+         let perRow = RecordPopUpRules.pillsPerRow(widest: Double(widest.width), width: offered,
+-                                                  count: subviews.count, spacing: Double(spacing))
++                                                  count: subviews.count, spacing: Double(spacing), stacked: stacked)
+         // Codex R1 #14: one width, at most its share (a show's three stay one row; their words shrink to fit).
+         widest.width = CGFloat(RecordPopUpRules.pillWidth(widest: Double(widest.width), width: offered, perRow: perRow,
+-                                                          spacing: Double(spacing)))
++                                                          spacing: Double(spacing), stacked: stacked))
+         // Codex R1 #14 follow-up: the height at that width, so words that wrap there (never cut) make every pill as tall.
+         let atWidth = ProposedViewSize(width: widest.width, height: nil)
+         widest.height = subviews.map { $0.sizeThatFits(atWidth).height }.max() ?? widest.height
+diff --git a/PigTVTests/RecordPopUpRulesTests.swift b/PigTVTests/RecordPopUpRulesTests.swift
+index 71935713..d3a0eb0c 100644
+--- a/PigTVTests/RecordPopUpRulesTests.swift
++++ b/PigTVTests/RecordPopUpRulesTests.swift
+@@ -40,6 +40,8 @@ final class RecordPopUpRulesTests: XCTestCase {
+             XCTAssertLessThanOrEqual(pill * 3 + 2 * 18, 976 + 0.001, "the row stays inside the card")
+         }
+         XCTAssertEqual(RecordPopUpRules.pillsPerRow(widest: 600, width: nil, count: 3, spacing: 18), 3, "no width offered")
++        XCTAssertEqual(RecordPopUpRules.pillsPerRow(widest: 150, width: 358, count: 3, spacing: 8, stacked: true), 1, "the iPhone's sheet: one to a row")
++        XCTAssertEqual(RecordPopUpRules.pillWidth(widest: 150, width: 358, perRow: 1, spacing: 8, stacked: true), 358, "the full width")
+         XCTAssertGreaterThan(RecordPopUpRules.pillMinimumScale, 0)
+         XCTAssertLessThan(RecordPopUpRules.pillMinimumScale, 1, "the words may shrink rather than be cut")
+     }
+diff --git a/PigTVTests/TouchPagesJourneyRulesTests.swift b/PigTVTests/TouchPagesJourneyRulesTests.swift
+index fe44fac2..d6780c43 100644
+--- a/PigTVTests/TouchPagesJourneyRulesTests.swift
++++ b/PigTVTests/TouchPagesJourneyRulesTests.swift
+@@ -241,6 +241,22 @@ final class TouchPagesJourneyRulesTests: XCTestCase {
+         }
+     }
+ 
++    /// A show's three choices each have a row of the sheet on the iPhone. Three across broke "programme" over two lines.
++    func testTheIPhonesShowChoicesAreARowEach() async throws {
++        try only(.phone)
++        let screen = try await openRecord(.programme)
++        var last = CGRect.zero
++        for choice in ["record.what.this", "record.what.newEpisodes", "record.what.episodes"] {
++            let row = try await screen.find(choice)
++            XCTAssertEqual(row.frame.width, screen.window.bounds.width - 32, accuracy: 1, choice)
++            XCTAssertEqual(row.frame.height, 44, accuracy: 1, "\(choice): its words on one line")
++            XCTAssertGreaterThan(row.frame.minY, last.maxY, "\(choice): under the one before")
++            last = row.frame
++        }
++        let quality = try await screen.find("record.row.quality").frame
++        XCTAssertGreaterThan(quality.minY, last.maxY)
++    }
++
+     /// Set to record has no Done: Save comes under Cancel recording once something has changed.
+     func testTheIPhoneOffersSaveOnlyOnceSomethingHasChanged() async throws {
+         try only(.phone)
+-- 
+2.43.0
+
