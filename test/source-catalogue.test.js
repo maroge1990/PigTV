@@ -74,9 +74,9 @@ test('the live catalogue lists every category and channel of the source, hidden 
             { id: 'Sport', name: 'Sport', hidden: true, channelCount: 1, sport: false }
         ],
         channels: [
-            { id: 'pos_1', name: 'BBC News', categoryId: 'News', hidden: false, number: 7 },
-            { id: 'pos_2', name: 'Hidden News', categoryId: 'News', hidden: true, number: null },
-            { id: 'pos_3', name: 'Sky Sport', categoryId: 'Sport', hidden: false, number: null }
+            { id: 'pos_1', key: 's:s1', name: 'BBC News', categoryId: 'News', hidden: false, number: 7 },
+            { id: 'pos_2', key: 's:s2', name: 'Hidden News', categoryId: 'News', hidden: true, number: null },
+            { id: 'pos_3', key: 's:s3', name: 'Sky Sport', categoryId: 'Sport', hidden: false, number: null }
         ]
     });
 });

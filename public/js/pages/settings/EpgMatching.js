@@ -215,13 +215,11 @@ class EpgMatchingSettings {
 
     /** Map the channel `key` (sourceId:id) to `tvgId`; null removes its mapping. */
     async mapEpgChannel(key, tvgId) {
-        const [sourceText, ...rest] = String(key || '').split(':');
-        const sourceId = parseInt(sourceText, 10);
-        const channelId = rest.join(':');
-        if (!Number.isFinite(sourceId) || !channelId) return;
+        const row = [...this.epgUnmatched, ...this.epgMappings].find(r => r.id && this.epgKey(r) === key);
+        if (!row) return;
         this.setEpgStatus('Saving…');
         try {
-            await API.epg.setMapping(sourceId, channelId, tvgId);
+            await API.epg.setMapping(row, tvgId);
             this.epgSelected = null;
             this.epgSearchResults = [];
             await this.loadEpgMatching();
@@ -230,6 +228,7 @@ class EpgMatchingSettings {
             window.app?.channelList?.loadChannels?.();
             if (window.app?.epgGuide?.loaded) window.app.epgGuide.loadEpg();
         } catch (err) {
+            if (err.code === 'channel-list-changed') await this.loadEpgMatching(); // #656
             this.setEpgStatus(UI.errorText(err, 'The mapping was not saved.'), true);
         }
     }

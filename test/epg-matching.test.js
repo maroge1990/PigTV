@@ -250,6 +250,6 @@ test('the web Settings panel lists unmatched channels with candidate buttons and
 
     await settings.epgMatching.mapEpgChannel('1:pos_1', 'seven.au');
     const put = requests.find(r => r.key === 'PUT /api/epg/mapping');
-    assert.deepEqual(JSON.parse(JSON.stringify(put.body)), { sourceId: 1, channelId: 'pos_1', tvgId: 'seven.au' });
+    assert.deepEqual(JSON.parse(JSON.stringify(put.body)), { sourceId: 1, channelId: 'pos_1', name: 'AU: <Seven> HD', tvgId: 'seven.au' });
     assert.equal(elements['epg-match-status'].textContent, 'Mapped to seven.au');
 });

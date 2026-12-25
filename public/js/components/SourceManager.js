@@ -26,6 +26,19 @@ class SourceManager {
         return false;
     }
 
+    /** The unsaved ticks: a group's or channel's key in the sets -> whether it is to be hidden. */
+    unsavedTicks() {
+        const ticks = new Map();
+        for (const key of this.hiddenSet) if (!this.originalHiddenSet.has(key)) ticks.set(key, true);
+        for (const key of this.originalHiddenSet) if (!this.hiddenSet.has(key)) ticks.set(key, false);
+        return ticks;
+    }
+
+    /** What the hide and show requests name an item by: a channel also by its group and key (#656). */
+    itemRequest(sourceId, item) {
+        return { sourceId, itemType: item.type, itemId: item.itemId, ...(item.key ? { categoryId: item.categoryId, key: item.key } : {}) };
+    }
+
     /** #16: the counts a save would apply: channels newly shown and newly hidden, and the total shown after. */
     pendingCounts() {
         const visible = (set, group, item) => !set.has(`${item.type}:${item.id}`)
@@ -244,8 +257,11 @@ class SourceManager {
      * 0121 (W2.1): one request, GET /api/sources/:id/catalogue?type=live (0120) -
      * every category and channel of the source, hidden ones included, with their
      * hidden flags - instead of the Xtream-emulation routes plus /channels/hidden.
+     *
+     * #656: a channel is known here by its group and `key`, which last; its `itemId` is a line in the provider's list.
+     * `ticks` (unsavedTicks) are put back on the list just read.
      */
-    async loadContentTree(sourceId) {
+    async loadContentTree(sourceId, ticks = null) {
         // #176: the previous provider's new-group list goes at once (its buttons would act on the wrong provider).
         this.clearNewGroups();
         // #174: an Undo belongs to the provider it was saved on.
@@ -255,7 +271,8 @@ class SourceManager {
         }
         UI.setState(this.contentTree, 'loading', 'Loading the groups and channels…');
         this.treeData = { type: 'channels', sourceId, groups: [] };
-        this.expandedGroups.clear();
+        if (!ticks) this.expandedGroups.clear();
+        const idOf = (ch) => ch.key ? `${ch.categoryId ?? ''}\n${ch.key}` : String(ch.id);
 
         try {
             const { categories = [], channels = [] } = await API.sources.catalogue(sourceId);
@@ -263,9 +280,16 @@ class SourceManager {
             // The saved state, keyed as the save and bulk routes expect it
             this.hiddenSet = new Set([
                 ...categories.filter(c => c.hidden).map(c => `group:${c.id}`),
-                ...channels.filter(ch => ch.hidden).map(ch => `channel:${ch.id}`)
+                ...channels.filter(ch => ch.hidden).map(ch => `channel:${idOf(ch)}`)
             ]);
             this.originalHiddenSet = new Set(this.hiddenSet); // Track original state for diffing
+            if (ticks) {
+                const listed = new Set([...categories.map(c => `group:${c.id}`), ...channels.map(ch => `channel:${idOf(ch)}`)]);
+                for (const [key, hidden] of ticks) {
+                    if (!listed.has(key)) continue;
+                    if (hidden) this.hiddenSet.add(key); else this.hiddenSet.delete(key);
+                }
+            }
 
             // Groups in the provider's category order; a channel whose category is
             // not listed gets a group of its own, after them. Empty categories are
@@ -279,16 +303,17 @@ class SourceManager {
                 if (!groupMap.has(key)) {
                     groupMap.set(key, { id: key, name: key, categoryId: ch.categoryId ?? null, type: 'group', items: [] });
                 }
-                groupMap.get(key).items.push({ id: String(ch.id), name: ch.name || 'Unknown', number: ch.number ?? null, type: 'channel' });
+                groupMap.get(key).items.push({ id: idOf(ch), itemId: String(ch.id), categoryId: ch.categoryId ?? null, key: ch.key, name: ch.name || 'Unknown', number: ch.number ?? null, type: 'channel' });
             }
             this.treeData.groups = [...groupMap.values()].filter(g => g.items.length > 0);
 
             this.renderTree();
+            this.updateSaveLabel();
             this.loadNewGroups(sourceId);
 
         } catch (err) {
             console.error('Error loading content tree:', err);
-            UI.setState(this.contentTree, 'error', 'The groups and channels could not be loaded.', { run: () => this.loadContentTree(sourceId) });
+            UI.setState(this.contentTree, 'error', 'The groups and channels could not be loaded.', { run: () => this.loadContentTree(sourceId, ticks) });
         }
     }
 
@@ -694,10 +719,10 @@ class SourceManager {
                         }
 
                         if (isNowHidden) {
-                            itemsToHide.push({ sourceId, itemType: item.type, itemId: String(item.id) });
+                            itemsToHide.push(this.itemRequest(sourceId, item));
                             hideKeys.add(key);
                         } else {
-                            itemsToShow.push({ sourceId, itemType: item.type, itemId: String(item.id) });
+                            itemsToShow.push(this.itemRequest(sourceId, item));
                         }
                     }
                 });
@@ -710,7 +735,7 @@ class SourceManager {
                 group.items.forEach(item => {
                     const key = `${item.type}:${item.id}`;
                     if (target.has(key) && !hideKeys.has(key)) {
-                        itemsToHide.push({ sourceId, itemType: item.type, itemId: String(item.id) });
+                        itemsToHide.push(this.itemRequest(sourceId, item));
                         hideKeys.add(key);
                     }
                 });
@@ -796,6 +821,8 @@ class SourceManager {
                 saveBtn.textContent = SourceManager.SAVE_LABEL;
                 saveBtn.disabled = false;
             }
+            // #656: a channel ticked here is not in the provider's list any more: the list is read again, with the other ticks.
+            if (err.code === 'channel-list-changed') await this.loadContentTree(savedSource, this.unsavedTicks());
         } finally {
             this.saving = false;
         }

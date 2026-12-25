@@ -62,7 +62,7 @@ function restoring(db: Db, sourceId: number): boolean {
 }
 
 /** A live row and the key its record uses. */
-interface KeyedRow { id: string; category_id: string | null; is_hidden: Flag; identity: string; key: string }
+interface KeyedRow { id: string; item_id: string; category_id: string | null; is_hidden: Flag; identity: string; key: string }
 
 /** What a source had before a sync wrote its rows: its groups, the channels on screen, and the groups an older server never imported. */
 export interface BeforeSync { groups: Set<string>; shown: Set<string>; neverImported: Set<string> }
@@ -76,7 +76,7 @@ export interface ListedGroup { categoryId: string; name: string; channels: numbe
  * (production lists some NBA League Pass channels twice; rehearsal, 30 Oct).
  */
 function keyedRows(db: Db, sourceId: number): KeyedRow[] {
-    const rows = db.prepare<[number], KeyedRow>(`SELECT p.id, p.category_id, p.is_hidden, ${IDENTITY} AS identity FROM playlist_items p
+    const rows = db.prepare<[number], KeyedRow>(`SELECT p.id, p.item_id, p.category_id, p.is_hidden, ${IDENTITY} AS identity FROM playlist_items p
         WHERE p.source_id = ? AND p.type = 'live' ORDER BY p.sort_order, p.id`).all(sourceId);
     const seen = new Map<string, number>();
     for (const r of rows) {
@@ -86,6 +86,25 @@ function keyedRows(db: Db, sourceId: number): KeyedRow[] {
         r.key = n ? `${r.identity}#${n}` : r.identity;
     }
     return rows;
+}
+
+/** #656: every live row's key by its row id: with its group, what Manage content names a channel by. */
+export function keysByRow(db: Db, sourceId: number): Map<string, string> {
+    return new Map(keyedRows(db, sourceId).map(r => [r.id, r.key]));
+}
+
+/**
+ * #656: finds a channel by its group and key where the list has it now (its item id), or null when it is not listed there
+ * any more. A page can be older than the list: a position it read may hold another channel since. Each source is read once.
+ */
+export function finder(db: Db): (sourceId: number, categoryId: unknown, key: string) => string | null {
+    const at = (category: unknown, key: string) => `${category ?? ''}\u0000${key}`;
+    const lists = new Map<number, Map<string, string>>();
+    return (sourceId, categoryId, key) => {
+        let list = lists.get(sourceId);
+        if (!list) lists.set(sourceId, list = new Map(keyedRows(db, sourceId).map(r => [at(r.category_id, r.key), r.item_id])));
+        return list.get(at(categoryId, key)) ?? null;
+    };
 }
 
 /** Record a source's hidden live channels as they sit now. Run after every write that hides or shows. */

@@ -47,7 +47,7 @@ class LineupSettings {
     }
 
     lineupKey(row) {
-        return `${row.sourceId}:${row.id}`;
+        return `${row.sourceId}:${row.stableId || row.id}`; // #656: an id alone is a line in the provider's list
     }
 
     setLineupStatus(text, isError = false) {
@@ -57,7 +57,8 @@ class LineupSettings {
         status.classList.toggle('error', isError);
     }
 
-    async loadLineup() {
+    /** `edits`: typed numbers to put back on the list just read, by lineupKey. */
+    async loadLineup(edits = null) {
         const list = document.getElementById('lineup-list');
         try {
             const [lineup, categories] = await Promise.all([
@@ -67,11 +68,12 @@ class LineupSettings {
             this.lineup = Array.isArray(lineup) ? lineup : [];
             this.lineupCategoryNames = new Map((categories || []).map(c => [`${c.sourceId}:${c.id}`, c.name]));
             this.lineupEdits.clear();
+            for (const [key, typed] of edits || []) this.editLineupNumber(key, typed);
             this.renderLineup();
             this.updateLineupSaveState();
         } catch (err) {
             console.error('Channel numbers failed to load:', err);
-            UI.setState(list, 'error', 'The channel numbers could not be loaded.', { run: () => this.loadLineup() }, { colspan: 3 });
+            UI.setState(list, 'error', 'The channel numbers could not be loaded.', { run: () => this.loadLineup(edits) }, { colspan: 3 });
         }
     }
 
@@ -130,7 +132,7 @@ class LineupSettings {
         for (const [key, typed] of this.lineupEdits) {
             const row = this.lineup.find(r => this.lineupKey(r) === key);
             if (!row) continue;
-            numbers.push({ sourceId: row.sourceId, id: row.id, number: /^\d+$/.test(typed) ? parseInt(typed, 10) : typed });
+            numbers.push({ sourceId: row.sourceId, id: row.id, stableId: row.stableId, name: row.name, number: /^\d+$/.test(typed) ? parseInt(typed, 10) : typed });
         }
         return numbers;
     }
@@ -188,6 +190,8 @@ class LineupSettings {
             window.app?.channelList?.loadChannels?.();
             if (window.app?.epgGuide?.loaded) window.app.epgGuide.loadEpg();
         } catch (err) {
+            // #656: a channel typed for is not in the provider's list any more: read it again and keep the other numbers.
+            if (err.code === 'channel-list-changed') await this.loadLineup(new Map(this.lineupEdits));
             // The server words a refusal ("Duplicate number 5", "Channel numbers must be whole numbers ..."): UI.errorText adds it.
             this.setLineupStatus(UI.errorText(err, 'The channel numbers were not saved.'), true);
             this.updateLineupSaveState();
