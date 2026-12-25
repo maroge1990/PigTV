@@ -7,7 +7,7 @@ A schedule (made by hand or by a rule) is started by the engine, captured in pie
 | The addresses clients call | `routes/recordings.mts` |
 | The timer, a start, what an exit means | `services/recordingEngine.mts` |
 | Making, moving, cancelling a schedule | `services/recordingSchedules.mts`, `services/recordingRemoval.mts` |
-| A booking from the guide finds its game | `services/recordingGameLink.mts` |
+| The end of a booking from the guide follows its game | `services/recordingGameLink.mts` |
 | File names | `services/recordingNames.mts` |
 | A rule's booking goes to the home broadcast (D-101) | `services/recordingHome.mts` |
 | Clashes, and which one wins | `services/recordingClash.mts` |

@@ -263,11 +263,15 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   is its own, so it never changes another rule's or a viewer's pick. "Record on B instead"
   is `moveScheduled` (`POST /scheduled/:id/move`): one transaction re-points the row (only `scheduled` or `waiting`;
   never a running capture) and clears its `rule_id`; a start under way sees the moved row and stops, for the next tick.
-- **A booking from the guide finds its game** (#625, `recordingGameLink.mts`): after it is made, never before, its exact channel and
-  slot is looked up among the rules' own joins. A wrong link costs more than none (it records on for hours, and rules take the game as
-  booked), so any doubt leaves it unlinked. The request waits 2 s at most; the write checks everything again.
+- **The end of a booking from the guide follows its game** (#625, `recordingGameLink.mts`): after it is made (or moved by a viewer), never before, its
+  exact channel and slot is looked up among the rules' own joins. No words of a guide tell every repeat from the live broadcast, so what is found is no
+  claim on the game: it is kept in `schedule_end_game`, never in `sport_game_id` or `schedule_fixture`, and only `recordingGuideEnd` (`eventStop`,
+  `endView`) reads it. Rules, `findActiveByGame`, cards, a recording's `gameId` and the start (`recordingGuideStart`) do not. Any doubt still leaves it out.
+  A wrong one costs a run-on while that game is played, floor + 4 h at most. In a clash that is any followed recording's: shown as a clash
+  (`stopsAt`), never a hold (`floor`); with no connection free, a booking due then starts late.
+  The note counts only at the start it was made for; an older build ignores the table and ends the recording by the guide. The request waits 2 s at most.
 - **A sport recording ends with its event** (0440, #217; C-M). `scheduled_recordings.sport_game_id` (a team rule's game, a
-  client's `gameId`, or the game its guide listing is of: `recordingGameLink.mts`, #625) or, failing it, the dashboard's join (`recordingGuideEnd.gameFor`) links a schedule to a fixture game.
+  client's `gameId`) or, failing it, the dashboard's join (`recordingGuideEnd.gameFor`) links a schedule to a fixture game; failing both, `schedule_end_game` (#625).
   From a minute before its guide end + post-padding (the floor), each tick and the hard stop read the score collector's
   stored answer (never ESPN itself) through `sportOverrun.recordingEnd`: still being played on an answer ≤15 min old rolls
   `event_stop` to now + 10 min; a final stops it at the final + post-padding; never before the floor, never past floor + 4 h.

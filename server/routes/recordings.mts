@@ -236,7 +236,7 @@ router.post('/schedule', async (req, res) => {
             // #217 (C-M, additive): the fixture game (a C-O/C-R card's `id`) it records: it then stops when that game ends
             gameId: typeof gameId === 'string' ? gameId : null
         }) as ScheduledRow & { alreadyScheduled?: true }; // refused is a rule's answer only (guard)
-        // #625: booked from the guide, with no game named: linked to the one its listing is of
+        // #625: booked from the guide, with no game named: its end follows the one its listing is of
         const schedule: typeof made = (made.sport_game_id || made.rule_id !== null ? null : await linkFromGuide(made.id)) ?? made;
 
         // #12 (D-28): a clash is said when scheduling (additive `conflictsWith`, as on the schedule list).
@@ -324,7 +324,9 @@ router.post('/scheduled/:id/move', async (req, res) => {
         const body = req.body && typeof req.body === 'object' ? req.body : {};
         const result = recordingEngine.moveScheduled(parseInt(req.params.id), { ...body, channelLogo: listedLogo(body.channelLogo) });
         if (result.error) return res.status(result.status).json({ error: result.error });
-        res.json(result.row);
+        // #625: on another listing: its end goes by the game that one is of
+        const id = parseInt(req.params.id), linked = await linkFromGuide(id);
+        res.json((linked && recordingEngine.listScheduled().find(s => s.id === id)) || result.row);
     } catch (err) {
         res.status(500).json({ error: (err as Error).message });
     }
