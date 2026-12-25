@@ -11,6 +11,7 @@ import * as redactApi from '../redact.mts'; // #315: logged error texts carry no
 import * as providerLabels from '../providerLabel.mts';
 import * as m3uParser from './m3uParser.mts';
 import * as backupChannels from './backupChannels.mts';
+import * as goneGroups from './goneGroups.mts';
 import * as hiddenChannels from './hiddenChannels.mts';
 import * as epgParser from './epgParser.mts';
 import * as feedCheck from './feedCheck.mts';
@@ -937,6 +938,10 @@ class SyncService {
                 console.error(`[Sync] Carrying the lineup over to ${source.name} failed (kept for the next sync): ${(e as Error).message}`);
             }
             if (arriving && providerPromotion.currentPrimary(db) !== source.id) throw heldError('It is not to be the primary any more: its channels are not shown');
+            try {
+                const gone = goneGroups.note(db, source.id, state.shownGroups); // #679
+                if (gone.length) console.log(`[Sync] ${gone.length} shown group(s) no longer on ${source.name}'s list: ${gone.map(g => `${g.name} (${g.channels})`).join(', ')}`);
+            } catch (e) { console.warn('[Sync] The groups gone from the list were not noted:', (e as Error).message); }
         };
         let ok = false;
         try {

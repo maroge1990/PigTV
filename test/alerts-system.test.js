@@ -60,7 +60,7 @@ beforeEach(() => {
     system.uptime.ms = () => 10 * DAY;
     alerts._reset(); system._reset(); routing.reset();
     sqlite.getDb().exec(`DELETE FROM push_devices; DELETE FROM alert_prefs; DELETE FROM alert_facts; DELETE FROM alerts; DELETE FROM alert_sends; DELETE FROM alert_episodes; DELETE FROM alert_games;
-        DELETE FROM devices; DELETE FROM provider_accounts; DELETE FROM scheduled_recordings; DELETE FROM sport_fixture_reads;`);
+        DELETE FROM devices; DELETE FROM provider_accounts; DELETE FROM scheduled_recordings; DELETE FROM sport_fixture_reads; DELETE FROM sync_status; DELETE FROM meta WHERE key LIKE 'groups_gone:%';`);
     // quiet hours are off until asked for; most of what is here is about them on
     for (const u of [mark, anna]) alertDevices.setPrefs(u.id, { quietHours: { on: true } });
 });
@@ -211,13 +211,51 @@ test('the disk is read off the main thread, and one that does not answer holds n
     } finally { fs.promises.statfs = own; fs.statfsSync = sync; }
 });
 
+const status = (id, type, value) => sqlite.getDb().prepare('INSERT OR REPLACE INTO sync_status (source_id, type, last_sync, status) VALUES (?, ?, 0, ?)').run(id, type, value);
+
+test('#679: a channel list or guide held or failing is told after a day, through the tries in between, once, and when it updates again', async () => {
+    await listen();
+    status(main.id, 'all', 'success'); status(main.id, 'epg', 'held'); status(spare.id, 'epg', 'error'); // a backup's guide is not read
+    await pass(NOW + MIN);
+    for (const [h, value] of [[1, 'syncing'], [1.1, 'error'], [5, 'held'], [23.9, 'syncing']]) { status(main.id, 'epg', value); await pass(NOW + h * HOUR); }
+    await pass(NOW + DAY + 2 * MIN); assert.deepEqual(asked, [], 'being tried just now');
+    status(main.id, 'epg', 'held');
+    await pass(NOW + DAY + 3 * MIN); await pass(NOW + DAY + 4 * MIN); await pass(NOW + 3 * DAY);
+    assert.deepEqual(texts(), ['The TV guide has not updated for a day: new ones are held back. See Settings, Providers.']);
+    assert.deepEqual([asked[0].body.aps.alert.title, asked[0].body.pigtv.kind], ['Channels and guide', 'updates']);
+    status(main.id, 'epg', 'success'); await pass(NOW + 3 * DAY + MIN); await pass(NOW + 3 * DAY + 12 * MIN);
+    assert.deepEqual(texts().slice(1), ['The TV guide is updating again.']);
+});
+
+test('#679: an update that fails for less than a day says nothing; a provider switched off since is not updating again', async () => {
+    await listen();
+    status(spare.id, 'all', 'error'); await pass(NOW + MIN);
+    status(spare.id, 'all', 'success'); await pass(NOW + 20 * HOUR);
+    status(spare.id, 'all', 'error'); await pass(NOW + 21 * HOUR); await pass(NOW + 30 * HOUR); assert.deepEqual(asked, []);
+    await pass(NOW + 46 * HOUR);
+    assert.deepEqual(texts(), ['A backup TV provider’s channel list has not updated for a day: every try has failed. See Settings, Providers.']);
+    await db.sources.update(spare.id, { enabled: false });
+    try { await pass(NOW + 47 * HOUR); await pass(NOW + 48 * HOUR); assert.equal(asked.length, 1); } finally { await db.sources.update(spare.id, { enabled: true }); }
+});
+
+test('#679: groups gone from a provider list are told by name, those of one update together, once', async () => {
+    const put = groups => sqlite.getDb().prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(`groups_gone:${main.id}`, JSON.stringify(groups));
+    await listen();
+    put([{ id: 'a', name: 'UK Sport', channels: 1, at: NOW + MIN }]);
+    await pass(NOW + 2 * MIN); await pass(NOW + 3 * MIN);
+    assert.deepEqual(texts(), ['A group you show is no longer in your TV provider’s list: “UK Sport”, with 1 channel.']);
+    put(['UK Sport', 'Kids', 'News', 'Films'].map((name, i) => ({ id: name, name, channels: 10 + i, at: NOW + 9 * MIN })));
+    await pass(NOW + 10 * MIN); await pass(NOW + 11 * MIN);
+    assert.deepEqual(texts().slice(1), ['4 groups you show are no longer in your TV provider’s list: “UK Sport”, “Kids” and 2 more, with 46 channels in all.']);
+});
+
 test('only admins are told, and only they have the switches', async () => {
     device(anna, 2); await listen();
     wrong.disk = [{ key: 'disk:low', kind: 'diskLow', text: 'Nearly full.' }];
     await pass(NOW + MIN);
     assert.equal(asked.length, 1);
     assert.ok(!alerts.kindsFor(anna).some(k => k.group === 'system'));
-    assert.deepEqual(alerts.kindsFor(mark).filter(k => k.group === 'system').map(k => k.id), ['providerDown', 'diskLow', 'subscriptionEnding', 'dataStale', 'newDevice', 'backupFailed', 'recorderOff']);
+    assert.deepEqual(alerts.kindsFor(mark).filter(k => k.group === 'system').map(k => k.id), ['providerDown', 'diskLow', 'subscriptionEnding', 'dataStale', 'updates', 'newDevice', 'backupFailed', 'recorderOff']);
 });
 
 test('a problem that lasts is said again each day only while a recording is due', async () => {

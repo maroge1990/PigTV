@@ -65,7 +65,10 @@ function restoring(db: Db, sourceId: number): boolean {
 interface KeyedRow { id: string; item_id: string; name: string | null; category_id: string | null; is_hidden: Flag; identity: string; key: string }
 
 /** What a source had before a sync wrote its rows: its groups, the channels on screen, and the groups an older server never imported. */
-export interface BeforeSync { groups: Set<string>; shown: Set<string>; neverImported: Set<string> }
+/** `shownGroups`: by group id (goneGroups.mts). */
+export interface BeforeSync { groups: Set<string>; shown: Set<string>; neverImported: Set<string>; shownGroups: Map<string, ShownGroup> }
+/** A group on screen, and the identities of its channels there. */
+export interface ShownGroup { name: string; channels: string[] }
 
 /** A new group, as a sync lists it for review. */
 export interface ListedGroup { categoryId: string; name: string; channels: number }
@@ -213,10 +216,21 @@ export function before(db: Db, sourceId: number): BeforeSync {
     if (!db.prepare('SELECT 1 FROM meta WHERE key = ?').get(markerKey(sourceId))) capture(db, sourceId);
     const groups = new Set(db.prepare<[number], { category_id: string }>(`SELECT category_id FROM categories WHERE source_id = ? AND type = 'live'`)
         .all(sourceId).map(r => r.category_id));
-    const shown = new Set(db.prepare<[number], { identity: string }>(`SELECT ${IDENTITY} AS identity FROM playlist_items p
+    const shownGroups = shownIn(db, sourceId);
+    const shown = new Set([...shownGroups.values()].flatMap(g => g.channels));
+    return { groups, shown, neverImported: neverImported(db, sourceId), shownGroups };
+}
+
+/** The channels on screen, by group. */
+export function shownIn(db: Db, sourceId: number): Map<string, ShownGroup> {
+    const groups = new Map<string, ShownGroup>();
+    for (const r of db.prepare<[number], { id: string; name: string; identity: string }>(`SELECT c.category_id AS id, c.name, ${IDENTITY} AS identity FROM playlist_items p
         JOIN categories c ON c.source_id = p.source_id AND c.type = p.type AND c.category_id = p.category_id
-        WHERE p.source_id = ? AND p.type = 'live' AND p.is_hidden = 0 AND c.is_hidden = 0`).all(sourceId).map(r => r.identity));
-    return { groups, shown, neverImported: neverImported(db, sourceId) };
+        WHERE p.source_id = ? AND p.type = 'live' AND p.is_hidden = 0 AND c.is_hidden = 0`).iterate(sourceId)) {
+        const group = groups.get(r.id);
+        if (group) group.channels.push(r.identity); else groups.set(r.id, { name: r.name, channels: [r.identity] });
+    }
+    return groups;
 }
 
 /**
