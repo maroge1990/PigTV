@@ -4,6 +4,7 @@ const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { once } = require('node:events');
+const Database = require('better-sqlite3');
 const express = require('express');
 const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
@@ -96,4 +97,52 @@ test('a database that cannot be written to: signing in still works, and a sign-i
     at(4 * HOUR);
     await me(token);
     assert.equal(rows()[0].used_at, T0 + 4 * HOUR, 'and it is written down again once it can be');
+});
+
+/** Another program holds the file while `fn` runs. */
+async function held(fn) {
+    const other = new Database(sqlite.getDb().name), warn = console.warn;
+    other.exec('BEGIN IMMEDIATE'); console.warn = () => {};
+    try { return await fn(); } finally { other.exec('ROLLBACK'); other.close(); console.warn = warn; }
+}
+
+test('signing out holds while the row cannot be deleted, for a day\'s token too, and stops nothing for long', async () => {
+    const kept = await signIn();
+    await held(async () => {
+        const day = await signIn();
+        assert.ok(!day.startsWith('web_'));
+        const started = Date.now();
+        for (const token of [kept, day]) assert.equal((await call('POST', '/api/auth/logout', token)).status, 200);
+        for (let i = 0; i < 5; i++) await call('POST', '/api/auth/logout', `web_made-up-${i}`);
+        assert.ok(Date.now() - started < 3000, 'not the five seconds a write may wait');
+        assert.deepEqual([await me(kept), await stream(kept), await me(day)], [401, 401, 401]);
+    });
+    assert.equal(await me(kept), 401);
+});
+
+test('a paired device\'s token is not ended by signing out', async () => {
+    const pairing = load('services/deviceAuth.mts'), { code } = pairing.startPairing({ name: 'TV' });
+    pairing.approvePairing(code, owner);
+    const { token } = pairing.pollPairing(code);
+    await call('POST', '/api/auth/logout', token);
+    assert.equal(await me(token), 200);
+});
+
+test('weeks in which nothing can be written down do not end a sign-in in use', async () => {
+    const token = await signIn();
+    await held(async () => { for (let day = 1; day <= 20; day += 3) { at(day * DAY); assert.equal(await me(token), 200, `day ${day}`); } });
+    at(21 * DAY);
+    await signIn();
+    assert.equal(await me(token), 200, 'nor does the clearing at another sign-in');
+});
+
+test('a sign-in made while the clock was ahead still ends after seven days unused', async () => {
+    at(3650 * DAY);
+    const token = await signIn();
+    at(0); assert.equal(await me(token), 200);
+    at(8 * DAY); assert.equal(await me(token), 401);
+    at(3650 * DAY);
+    const unused = await signIn();
+    at(9 * DAY); await signIn();
+    at(17 * DAY); assert.equal(await me(unused), 401, 'one not used since, once anybody signs in');
 });

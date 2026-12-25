@@ -279,6 +279,9 @@ the previous image first):
    an older backup.
 5. Start the container and check the log and the Status page. Write down the folder name (`echo "$R"`).
 
+**Web sign-ins after a restore.** One that was signed out after the backup was made, and used in the seven days before the restore, is good
+again. To end them all: change the password, or before the start `docker run --rm -v /mnt/disk1/appdata/pigtv/data:/app/data --entrypoint node <image> -e "new (require('better-sqlite3'))('/app/data/content.db').exec('DELETE FROM web_sign_ins')"`.
+
 **Recordings after a restore.** The list is as old as the backup; the files on the share are as they were. So:
 - A recording made after the backup keeps its file on the share, but is not in the list, and PigTV cannot add it back. Play it from the share.
 - One deleted after the backup is listed again without a file: delete it again.

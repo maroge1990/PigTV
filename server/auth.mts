@@ -10,8 +10,8 @@ import type { Account } from './routes/types.mts';
 
 /**
  * Authentication and Authorization Module
- * Handles user authentication and role-based access control with JWT bearer
- * tokens, verified directly with jsonwebtoken (0136; passport, passport-jwt
+ * Handles user authentication and role-based access control with bearer tokens: a
+ * browser's own (services/webSignIn.mts), or a JWT (a paired device's), verified directly with jsonwebtoken (0136; passport, passport-jwt
  * and passport-local were removed - they wrapped exactly this).
  */
 
@@ -47,7 +47,9 @@ export function signIn(user: Pick<User, 'id' | 'username' | 'role' | 'sessionEpo
 /** Signing out ends the sign-in the request came with. A paired device's stays: it is removed on the Devices page. */
 export function signOut(req: Request): void {
     const token = bearerToken(req);
-    if (token && webSignIn.isOne(token)) webSignIn.end(token);
+    if (!token) return;
+    if (webSignIn.isOne(token)) return webSignIn.end(token);
+    try { if (!(jwt.verify(token, JWT_SECRET) as unknown as Claims).deviceId) webSignIn.end(token, true); } catch { /* no good already */ }
 }
 
 /**
@@ -160,6 +162,7 @@ async function userFromToken(token: string | null, client: string | null = null)
         } catch (err) {
             return null;
         }
+        if (webSignIn.isEnded(token)) return null;
     }
 
     const user = await lookupById(payload.id);
@@ -216,7 +219,7 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
  * out of logs by redact(), and every response carries Referrer-Policy:
  * no-referrer).
  *
- * The token is validated exactly as userFromBearer does (userFromToken): JWT
+ * The token is validated exactly as userFromBearer does (userFromToken): token
  * verified, user looked up in the store (the role is the store's, not the
  * token's), device revocation checked. Any failure, including a user-store
  * error, is a 401 JSON: a stream request is never let through unchecked.

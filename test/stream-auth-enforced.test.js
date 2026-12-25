@@ -136,7 +136,7 @@ test('session control is admin only: 401 without a token, 403 for a viewer, 200 
 });
 
 test('the role comes from the user store, not the token: a viewer holding admin claims is still a viewer', async () => {
-    const viewerId = JSON.parse(Buffer.from(viewerToken.split('.')[1], 'base64url')).id;
+    const viewerId = (await (await fetch(`${base}/api/auth/me`, json(viewerToken))).json()).id;
     const promoted = require('jsonwebtoken').sign({ id: viewerId, username: 'viewer', role: 'admin' }, SECRET);
     assert.equal((await fetch(`${base}/api/transcode/sessions/all`, { method: 'DELETE', ...json(promoted) })).status, 403);
     assert.equal((await fetch(`${base}/api/transcode/sessions/all?token=${encodeURIComponent(promoted)}`, { method: 'DELETE' })).status, 403);

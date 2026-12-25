@@ -10350,8 +10350,7 @@ components:
     bearer:
       type: http
       scheme: bearer
-      bearerFormat: JWT
-      description: The token from /api/auth/login or device pairing
+      description: The token from /api/auth/login or device pairing (opaque)
     tokenQuery:
       type: apiKey
       in: query

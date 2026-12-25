@@ -101,9 +101,8 @@ app.use(express.json({ limit: '2mb' }));
 // (Express 4 set {}); the routes destructure it, so keep it an object.
 app.use((req, res, next) => { if (req.body === undefined) req.body = {}; next(); });
 
-// Authentication is stateless (JWT bearer tokens, verified in server/auth.mts), so
-// there is deliberately no server-side session store: nothing to grow with
-// cookieless requests, and nothing to lose on a restart.
+// Authentication is by bearer token (server/auth.mts) and there is no cookie session: only signing in with a password
+// keeps anything (services/webSignIn.mts), so nothing grows with requests that carry none.
 
 // HTML is always revalidated so a redeploy's new page (and the new ?v= script
 // URLs inside it) reaches the browser without a hard reload. Scripts and CSS

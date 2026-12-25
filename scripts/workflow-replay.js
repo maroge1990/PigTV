@@ -62,6 +62,7 @@ const RULES = [
     at('time', String.raw`db\.(sport_fixture_teams\[\]\.updated_at|sport_fixture_reads\[\]\.read_at|sports_(dashboard_catalog|score_history|score_confirmed|dashboard_coverage)\[\]\.(observed|confirmed)_at|sports_competition_aliases\[\]\.seen_at|sport_cards\[\]\.at|sport_games\[\]\.seen_at)`),
     at('time', String.raw`db\.sports_dashboard_coverage\[\]\.covered_(from|to)`), // a window around the moment it was asked
     at('near', String.raw`db\.feed_lag\[\]\.live_sec`, 2), at('near', String.raw`db\.feed_lag\[\]\.worst_behind_sec`, 1),
+    at('time', String.raw`db\.web_sign_ins\[\]\.(created|used)_at`),
     at('time', String.raw`db\.feed_lag\[\]\.(started|ended)_at`),
     at('time', String.raw`body\.(start|end|now|horizon)`), // a guide's or Upcoming's own window, from the clock
     at('time', String.raw`body\.channels\[\]\.links\[\]\.updatedAt`),
@@ -131,7 +132,7 @@ function diff(a, b, where, pairs, out = []) {
 /** How a time is written: a number of seconds is not one of milliseconds, nor an ISO time without them one with. */
 const shape = v => typeof v === 'number' ? `n${String(Math.trunc(v)).length}` : v.replace(/\d/g, '0');
 // a token, a UUID, or a run of hex with a letter in it (without one it is a number: a time, say, and must be equal)
-const RANDOM = /eyJ[\w-]+\.[\w-]+\.[\w-]+|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|(?<![0-9a-zA-Z])(?=[0-9]*[a-f])[0-9a-f]{12,64}(?![0-9a-zA-Z])/g;
+const RANDOM = /web_[\w-]{43}|eyJ[\w-]+\.[\w-]+\.[\w-]+|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|(?<![0-9a-zA-Z])(?=[0-9]*[a-f])[0-9a-f]{12,64}(?![0-9a-zA-Z])/g;
 const GAPS = /(Gaps: \d+, )\d+( s in all)/g; // a recording's note: as long as its restart took
 function mask(text) {
     const ids = [];

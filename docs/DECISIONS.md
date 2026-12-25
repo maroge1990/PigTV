@@ -1214,5 +1214,6 @@ reviews.
 
 - **Context:** a web sign-in ended 24 hours after it was made, mid-programme too (#654), and signing out did not end it on the server.
 - **Choice:** Mark: 7 days unused (over 30, and over 24 hours as it was). Claude: the server keeps each sign-in (`webSignIn.mts`,
-  a digest only), so the browser's token never has to be renewed and signing out ends it at once.
+  a digest only), so the browser's token never has to be renewed and signing out ends it at once
+  (with a database that cannot be written to, only until the server restarts).
 - **Consequence:** a step back to an older server signs the web out once. Paired devices keep their year.
