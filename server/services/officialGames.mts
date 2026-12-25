@@ -187,6 +187,11 @@ function correct(db: Db, { id, asked, start }: { id: string; asked: number; star
     })();
 }
 
+/** Those of `ids` (a JSON list) ESPN has not set the time of. */
+function unsettled(db: Db, ids: string): Set<string> {
+    try { return new Set(db.prepare<[string], { id: string }>('SELECT id FROM sport_games WHERE settled = 0 AND id IN (SELECT value FROM json_each(?))').all(ids).map(r => r.id)); } catch { return new Set(); }
+}
+
 let listener: ((news: News) => void) | null = null;
 /**
  * #545: a competition's whole window is read for the first time this run. What its listings are (live or replay) can
@@ -281,4 +286,4 @@ function revision(): number {
     try { return getDb().prepare<[], { n: number }>("SELECT n FROM sport_counters WHERE name = 'revision'").get()?.n ?? 0; } catch { return 0; }
 }
 
-export { WAS_MS, getDb, game, stateOf, games, settledGames, coming, lastSeen, sidesOf, isOff, undecided, revision, onChange, windowRead, tell, take, held, correct, factOf, cardFact, nextRead, noteCard, prepare, prune, forget };
+export { WAS_MS, getDb, game, stateOf, games, settledGames, unsettled, coming, lastSeen, sidesOf, isOff, undecided, revision, onChange, windowRead, tell, take, held, correct, factOf, cardFact, nextRead, noteCard, prepare, prune, forget };

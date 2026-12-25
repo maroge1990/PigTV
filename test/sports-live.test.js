@@ -557,3 +557,41 @@ test('a club the roster and the fixture name differently is one team by its ESPN
     assert.deepEqual([read(data('167')).live, read(data('167')).absence], [false, undefined], 'the game two days ago: a repeat, whatever the flag');
     assert.equal(read(data('999')).absence, true, 'another club: not that game');
 });
+
+// #504
+test('a club ESPN\'s fixture gives a name with no word of the guide\'s is that team by its id; another club\'s fixture is not', () => {
+    const side = (...names) => names.map(n => classify.parseSide(n)), at = Date.parse('2026-12-22T20:00Z');
+    const data = id => ({ fixtures: [{ start: at - 48 * H, end: null, teamIds: ['160', id], teamsAliases: [side('Paris Saint-Germain'), side('Internazionale')] }],
+        teamsAliases: [side('Milan Nerazzurri', 'Nerazzurri'), side('Paris Saint-Germain')], teamIds: ['110', '160'], coverage: { from: at - 72 * H, to: at + 72 * H, at } });
+    const read = (id, title = 'Nerazzurri v Paris Saint-Germain') => classify.fixtureVerdict(airing(title, at, { league: 'Champions League', flags: FLAGS.LIVE }), data(id), at);
+    assert.deepEqual([read('110').live, read('110').absence], [false, undefined], 'the game two days ago: a repeat, whatever the flag');
+    assert.equal(read('999').absence, true, 'another club\'s');
+    assert.equal(read(null).absence, true, 'no id to go by');
+    assert.equal(read('110', 'Nerazzurri v Marseille'), null, 'one side is not the game');
+});
+
+// #506: NZ v Bangladesh, the guide of 22 Dec 2026
+test('a short programme about a match makes the match no repeat, and is no game of its own the day after', () => {
+    const title = 'Rugby: Wallabies v All Blacks', match = MORNING + 24 * H;
+    for (const league of ['Rugby', "Women's Cricket"]) {
+        const got = resolve(airing(title, match - 14 * H, { hours: 1, league }), airing(title, match, { hours: 9, league }), airing(title, match + 23 * H, { hours: 1, league }));
+        assert.match(got[1], /^event/, league);
+        assert.match(got[2], /^replay: a short programme/, league);
+    }
+    assert.match(resolve(airing(title, match, { hours: 3 }), airing(title, match + 12 * H, { hours: 9 }))[1], /^replay/, 'a match listed for three hours is no programme about it');
+    assert.match(resolve(airing(title, match, { hours: 3 }), airing(title, match + 10 * M, { hours: 1 }))[1], /^event/, 'an event channel\'s short slot at the same time');
+});
+
+// #528
+test('a game ESPN has not set the time of: how far its airing is from that time does not make it a repeat', () => {
+    const side = (...names) => names.map(n => classify.parseSide(n)), at = Date.parse('2026-12-22T09:00Z');
+    const data = fixture => new Map([['AFL', { fixtures: [{ end: null, teamsAliases: [side('Collingwood'), side('Carlton')], ...fixture }], teamsAliases: [side('Collingwood'), side('Carlton')],
+        coverage: { from: at - 72 * H, to: at + 72 * H, at } }]]);
+    const kind = (fixture, flags = 0) => { const a = airing('AFL: Collingwood v Carlton', at, { flags }); classify.resolveLive([a], data(fixture), at); return a.kind; };
+    assert.equal(kind({ start: at - 7 * H }), 'replay', 'a time that is set');
+    assert.equal(kind({ start: at - 7 * H, unset: true }), 'event');
+    assert.equal(kind({ start: at + 7 * H, unset: true }), 'event');
+    assert.equal(kind({ start: at - 7 * H, unset: true }, FLAGS.PREVIOUSLY_SHOWN), 'replay', 'the guide says so');
+    assert.equal(kind({ start: at - 7 * H, unset: true, over: at - 4 * H }, FLAGS.LIVE), 'replay', 'the game is over');
+    assert.equal(kind({ start: at - 48 * H, unset: true }), 'replay', 'another day\'s');
+});

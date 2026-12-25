@@ -295,6 +295,10 @@ function initSchema() {
     db.exec('CREATE TABLE IF NOT EXISTS schedule_joined (schedule_id INTEGER PRIMARY KEY, cut INTEGER NOT NULL DEFAULT 0)');
     ifTables(db, `CREATE TRIGGER IF NOT EXISTS schedule_joined_gone AFTER DELETE ON scheduled_recordings
             BEGIN DELETE FROM schedule_joined WHERE schedule_id = OLD.id; END;`); /* a partial test db */
+    // #644: the bookings of a programme the guide has no title for, whose title is only the words it is shown by (NO_TITLE). Older builds ignore the table.
+    db.exec('CREATE TABLE IF NOT EXISTS schedule_untitled (schedule_id INTEGER PRIMARY KEY)');
+    ifTables(db, `CREATE TRIGGER IF NOT EXISTS schedule_untitled_gone AFTER DELETE ON scheduled_recordings
+            BEGIN DELETE FROM schedule_untitled WHERE schedule_id = OLD.id; END;`); /* a partial test db */
     // ... and whether a viewer has changed a rule's booking since (its start early or finish late): then no rule cancels it for its game's new date
     addColumn(db, 'ALTER TABLE schedule_rule_made ADD COLUMN changed INTEGER NOT NULL DEFAULT 0');
     ifTables(db, `CREATE TRIGGER IF NOT EXISTS schedule_fixture_gone AFTER DELETE ON scheduled_recordings
@@ -403,6 +407,11 @@ function row<T>(x: T): NonNullable<T> | null { return x || null; }
 /** `s` is a join (schedule_joined): not cancelled, nor chosen by a viewer. */
 export const JOINED = "(s.chosen_at IS NULL AND s.status <> 'cancelled' AND EXISTS (SELECT 1 FROM schedule_joined j WHERE j.schedule_id = s.id))";
 
+/** Why a recording ended when appdata was filling up (recordingEngine.enforceFreeSpaceDuringRecording). */
+export const LOW_SPACE = 'free space in appdata ran low';
+/** `s` was ended by the server for that: nobody's word on what it recorded (#598). */
+export const NO_ROOM = `(s.status IN ('completed', 'failed') AND COALESCE(s.error, '') LIKE '%: ${LOW_SPACE}%')`;
+
 const scheduled = {
     create(data: NewSchedule, joined: { cut: boolean } | null = null): ScheduledRow {
         const db = getDb();
@@ -493,6 +502,19 @@ const scheduled = {
     /** Whether a booking is a join, over or not; not one that was cancelled: that was somebody's word on the game. */
     isJoin(id: number): boolean {
         return Boolean(getDb().prepare(`SELECT 1 FROM scheduled_recordings s WHERE s.id = ? AND ${JOINED}`).get(id));
+    },
+
+    /** #644: its programme has no title in the guide; what it is called is no programme's name. */
+    setUntitled(id: number): void {
+        getDb().prepare('INSERT OR IGNORE INTO schedule_untitled (schedule_id) VALUES (?)').run(id);
+    },
+    isUntitled(id: number): boolean {
+        return Boolean(getDb().prepare('SELECT 1 FROM schedule_untitled WHERE schedule_id = ?').get(id));
+    },
+
+    /** #598: whether the server ended it for lack of space. */
+    ranOutOfRoom(id: number): boolean {
+        return Boolean(getDb().prepare(`SELECT 1 FROM scheduled_recordings s WHERE s.id = ? AND ${NO_ROOM}`).get(id));
     },
 
     /** A viewer asked for it themselves: no join any more, and it goes on for the minutes after the end they asked for (`post`). -> whether it was to end before its listing (`cut`). */

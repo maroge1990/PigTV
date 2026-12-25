@@ -490,6 +490,32 @@ test('#592: one unanswered team list of several never drops its teams; it is ask
     } finally { globalThis.fetch = real; requestPolicy.reset(); db.prepare("DELETE FROM sport_fixture_teams WHERE league = 'Internationals'").run(); }
 });
 
+// #684: ESPN answered 200 with two clubs, which replaced the twenty held for a day
+test('#684: a list that lost more than half its clubs is not taken over the one held; a promotion and relegation is', async () => {
+    const db = sqlite.getDb(), now = Date.parse('2026-12-10T12:00Z'), DAY = 24 * H;
+    const list = ids => ({ sports: [{ leagues: [{ teams: ids.map(n => ({ team: { id: String(n), displayName: `Club ${n}`, name: `Club ${n}`, abbreviation: `C${n}` } })) }] }] });
+    const twenty = Array.from({ length: 20 }, (_, i) => i + 1), ids = () => fixtures.teamsOf('EPL').map(t => Number(t.id));
+    const read = async (answer, at) => { // a day old, and asked for
+        db.prepare("UPDATE sport_fixture_teams SET updated_at = ? WHERE league = 'EPL'").run(at - 25 * H);
+        await withEspn({ 'soccer/eng.1/teams': list(answer) }, () => fixtures.refreshRoster('EPL', { now: at, db }));
+    };
+    db.prepare("DELETE FROM sport_fixture_teams WHERE league = 'EPL'").run();
+    try {
+        await read(twenty, now);
+        await read([1, 2], now + DAY);
+        assert.deepEqual(ids(), twenty);
+        assert.equal(db.prepare("SELECT updated_at FROM sport_fixture_teams WHERE league = 'EPL'").get().updated_at, now + DAY - 25 * H, 'asked for again on the next pass');
+        const next = [...twenty.slice(3), 21, 22, 23];
+        await read(next, now + 2 * DAY);
+        assert.deepEqual(ids(), next);
+        await read([1, 2], now + 3 * DAY);
+        await read([1, 2], now + 9 * DAY);
+        assert.deepEqual(ids(), next);
+        await read([1, 2], now + 10 * DAY);
+        assert.deepEqual(ids(), [1, 2], 'all ESPN gives for a week: the league is that now');
+    } finally { db.prepare("DELETE FROM sport_fixture_teams WHERE league = 'EPL'").run(); requestPolicy.reset(); }
+});
+
 test('504 S1: a failed /teams never replaces a full roster with the teams one window names; it is asked again next pass', async () => {
     const db = sqlite.getDb();
     // the teams the collector's last whole window names (sports_dashboard_coverage)

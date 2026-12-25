@@ -211,7 +211,7 @@ test("Mark's export: after merging, one event per game", () => {
 
     const gf = byTitle['Fremantle v Brisbane Lions · Grand Final'];
     assert.equal(gf.league, 'AFL', 'AFLW at the same time stays apart');
-    assert.equal(gf.channels.length, 5);
+    assert.equal(gf.channels.length, 4, 'not the one that says only "AFL Premiership Football" (#482)');
     assert.deepEqual([...gf.aliases].sort(), ['AFL - AFL Grand Final: FRE v BRL', 'AFL : AFL Grand Final', 'AFL Grand Final 2026',
         'AFL Premiership Football', 'AFL Premiership Football - Fremantle vs. Brisbane Lions']);
     assert.equal(gf.start, Date.parse('2026-09-26T14:25:00+10:00'), 'the broadcast title adds a channel, not its longer coverage');
@@ -302,7 +302,10 @@ test('World Series evidence joins every game broadcast and leaves unrelated show
         const item = events.find(e => e.aliases.includes(p.title));
         assert.equal(item?.kind ?? null, p.kind, p.title);
     }
-    assert.deepEqual(games[0].channels.map(c => c.name).sort(), fx.programmes.filter(p => p.joins).map(p => p.channel).sort());
+    // #482 (Mark, 22 Dec 2026: both teams must be named to count as a way to watch): "MLB" alone is the game's, not a way to watch it
+    const general = ['TNT Sports 1', 'ESPN Australia', 'Sportsnet West', 'ESPN4 NL'];
+    assert.deepEqual(games[0].channels.map(c => c.name).sort(), fx.programmes.filter(p => p.joins && !general.includes(p.channel)).map(p => p.channel).sort());
+    assert.equal(games[0].general.length, general.length);
     assert.equal(sportsEvents.classify({ title: 'Arsenal v Tampa' }, follow), null, 'both teams must match');
     assert.equal(sportsEvents.classify({ title: 'Brewers v Brewers' }, follow), null, 'two distinct teams');
     assert.equal(sportsEvents.classify({ title: 'Brewers v Rays' }, sportsEvents.compileFollow(['NFL'], rosters)), null, 'the league must be followed');
@@ -370,11 +373,12 @@ test('generic MLB broadcasts stay shows when two different games overlap, even w
     assert.equal(games.length, 2);
     assert.deepEqual(games.flatMap(e => e.channels.map(c => c.name)).sort(), ['fox-a', 'fox-b']);
     assert.deepEqual(events.filter(e => e.kind === 'show').flatMap(e => e.channels.map(c => c.name)).sort(), ['espn-au', 'tnt']);
-    // Removing either game makes the generic channel safe to add to the one remaining event.
+    // Removing either game leaves one the generic channels are of; #482: that is no way to watch it, as they name neither team.
     for (const gone of ['fox-a', 'fox-b']) {
         const one = sportsEvents.eventsFromProgrammes(channels, rows.filter(r => r.channel_id !== gone), ['MLB']);
         assert.equal(one.filter(e => e.kind === 'event').length, 1);
-        assert.equal(one.find(e => e.kind === 'event').channels.length, 3);
+        const game = one.find(e => e.kind === 'event');
+        assert.deepEqual([game.channels.length, game.general.map(c => c.key).sort()], [1, ['8:2', '8:3']]);
     }
 });
 
@@ -408,11 +412,35 @@ test('category and sport-channel generic broadcasts join one named game but stay
         const one = sportsEvents.eventsFromProgrammes(channels, rows.slice(0, 2), []);
         assert.equal(one.length, 1);
         assert.equal(one[0].kind, 'event');
-        assert.deepEqual(one[0].channels.map(c => c.name).sort(), ['a', 'generic']);
+        assert.deepEqual([one[0].channels.map(c => c.name), one[0].general.map(c => c.key)], [['a'], ['8:generic']], '#482: the channel names neither team');
         const two = sportsEvents.eventsFromProgrammes(channels, rows, []);
         assert.equal(two.filter(e => e.kind === 'event').length, 2);
         assert.deepEqual(two.filter(e => e.kind === 'show').flatMap(e => e.channels.map(c => c.name)), ['generic']);
     }
+});
+
+test('#482: a channel whose own listing names neither team is not offered for the match, on whichever side of a nickname or a day', () => {
+    const start = Date.parse('2026-12-26T08:00:00Z'), end = start + 4 * 3600000;
+    for (const named of ['BBL: Sydney Sixers v Melbourne Renegades', 'BBL: Sixers v Renegades']) {
+        const channels = ['named', 'two'].map((name, order) => ({ key: `8:${order}`, id: `pos_${order}`, sourceId: 8, stableId: null, tvgId: name, name, order, sportChannel: true }));
+        const rows = [named, 'Big Bash League'].map((title, i) => ({ channel_id: channels[i].tvgId, title, start_time: start, end_time: end, flags: 8 }));
+        const events = sportsEvents.eventsFromProgrammes(channels, rows, ['BBL']);
+        assert.deepEqual(events.map(e => [e.kind, e.channels.map(c => c.name), e.general]), [['event', ['named'], [{ key: '8:1', sourceId: 8, id: 'pos_1', stableId: null }]]], named);
+        const alone = sportsEvents.eventsFromProgrammes(channels, rows.slice(1), ['BBL']);
+        assert.deepEqual(alone.map(e => [e.channels.map(c => c.name), e.general]), [[['two'], undefined]], 'with no match named, it is listed as before');
+    }
+});
+
+test('#483: two races\' sessions at one time stay two, though one is named by its country alone', () => {
+    const start = Date.parse('2026-12-26T18:00:00Z'), end = start + 3600000;
+    const merged = titles => sportsEvents.eventsFromProgrammes(titles.map((_, i) => ({ key: `8:${i}`, tvgId: `${i}`, name: `${i}`, order: i, sportChannel: true })),
+        titles.map((title, i) => ({ channel_id: `${i}`, title, start_time: start, end_time: end, flags: 8 })), ['F1']).map(e => e.channels.map(c => c.name).join());
+    for (const [us, other] of [['United States GP', 'United States Miami GP'], ['Spanish GP', 'Spanish Barcelona GP'], ['United States GP', 'United States Las Vegas GP']]) {
+        const listings = [us, other, us].map(gp => `F1: ${gp} - Qualifying`);
+        assert.deepEqual(merged(listings).sort(), ['0,2', '1'], other);
+        assert.deepEqual(merged([listings[1], listings[0], listings[2]]).sort(), ['0', '1,2'], `${other} first`);
+    }
+    assert.deepEqual(merged(['F1: Qatar Airways Azerbaijan GP - Qualifying', 'F1: Azerbaijan GP - Qualifying', 'F1: Baku Azerbaijan GP - Qualifying']), ['0,1,2']);
 });
 
 // #195 (D-41): the curated football competitions are leagues of their own; UEFA is three; the International groups take

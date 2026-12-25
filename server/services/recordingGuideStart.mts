@@ -38,7 +38,7 @@ export function normTitle(t: unknown): string {
  * there is no guide to follow (its old position may be another channel's now). The position is
  * for schedules that never had an identity.
  */
-export function tvgIdFor(db: Db, schedule: ScheduledRow): string | null {
+export function tvgIdFor(db: Db, schedule: Pick<ScheduledRow, 'source_id' | 'channel_item_id' | 'channel_stable_id' | 'guide_id'>): string | null {
     if (schedule.channel_stable_id) {
         const listed = db.prepare<[number, string], ItemRow>(`
             SELECT item_id, stable_id, tvg_id, data FROM playlist_items

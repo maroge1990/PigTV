@@ -45,8 +45,8 @@ export interface AiringCandidate { identity: string; title: string; titles?: (st
     /** D-101: of a game with a home broadcast to come (recordingHome.mts). */
     home?: Pick<HomeAsk, 'homes' | 'plain'> & { country: string } }
 /** The columns SCHEDULE_COLUMNS reads (a whole row where the schedule was read by its id). */
-/** `joined`: a join (recordingsDb.isJoin). */
-export type OldSchedule = { joined?: number } & Pick<ScheduledRow, 'id' | 'source_id' | 'channel_item_id' | 'channel_stable_id' | 'title' | 'program_start' | 'program_end' | 'status' | 'rule_id' | 'sport_game_id'>
+/** `joined`: a join (recordingsDb.isJoin). `no_room`: ended by the server for lack of space (recordingsDb.NO_ROOM). */
+export type OldSchedule = { joined?: number; no_room?: number } & Pick<ScheduledRow, 'id' | 'source_id' | 'channel_item_id' | 'channel_stable_id' | 'title' | 'program_start' | 'program_end' | 'status' | 'rule_id' | 'sport_game_id'>
     & { cancelling?: number | null; fixture_id?: string | null };
 /** `replaces`: a game's own booking on the channel it was on before, whose place the new one takes (scheduleFromProgram). `leaves`: such a one the viewer keeps. */
 export interface Pairing { pairs: Map<AiringCandidate, OldSchedule>; declined: Map<AiringCandidate, Set<number>>; replaces?: Map<AiringCandidate, number>; leaves?: Map<AiringCandidate, number> }
@@ -58,7 +58,7 @@ export interface PriorHit { get(ruleId: number, identity: string): { schedule_id
 // What this module asks of modules not converted yet.
 export interface EventChannel { id: string | number; sourceId: number; stableId?: string | null; name: string; logo?: string | null; start?: number; end?: number;
     quality?: string | null; measured?: { label: string; fps?: number | null } | null; region?: string | null; homeFor?: string | null }
-export interface SportEvent { id: string; kind?: string; league?: string | null; title: string; aliases?: string[]; start: number; end: number; channels?: EventChannel[] }
+export interface SportEvent { id: string; kind?: string; league?: string | null; title: string; aliases?: string[]; start: number; end: number; channels?: EventChannel[]; resumed?: boolean }
 interface Dashboard {
     store(): ScoreStore;
 }

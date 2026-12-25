@@ -4,7 +4,7 @@ import * as fixtures from './sportsFixtures.mts';
 import { overrunEnd } from './sportOverrun.mts';
 import * as onAir from './sportOnAir.mts';
 import { isCricket, CRICKET_GROUPS } from './sportCatalog.mts';
-import { isTournament } from './sportGroups.mts';
+import { isTournament, playsFor } from './sportGroups.mts';
 import * as individual from './sportIndividual.mts';
 import type { DashboardSource, GameMeta, Observation, Progress, SourceGame } from './sportsDashboardStore.mts';
 import { MOTOR, norm, matchForPages } from './gameJoin.mts';
@@ -313,10 +313,12 @@ function buildDashboard(store: DashboardSource,{now=Date.now(),userId,league=nul
         return known;
     };
     events=withCompetitions(events,allGames);
-    const listedBy=driversListed(catalog),represented=new Set<string>(),unresolved=new Set<string>(),matches=matchForPages(catalog,events,represented,unresolved,endedAt),games: DashboardCard[]=[];
+    // #594: with the starts each had before, where the store knows them and has the same start now
+    const starts=new Map(allGames().map(g=>[g.id,g])),timed=catalog.map(g=>{ const s=starts.get(g.id); return s?.was?.length && s.start===g.start ? {...g,was:s.was} : g; });
+    const listedBy=driversListed(catalog),represented=new Set<string>(),unresolved=new Set<string>(),matches=matchForPages(timed,events,represented,unresolved,endedAt),games: DashboardCard[]=[];
     // #191: airings that have already ended (sportsEvents.endedEvents), joined exactly as the current ones but on their own,
     // so they never change a card's `events`, nor which guide listings count as represented or unresolved.
-    const endedMatches=matchForPages(catalog,withCompetitions(endedEvents.filter(e=>e.end<=now),allGames),new Set<string>(),new Set<string>(),endedAt);
+    const endedMatches=matchForPages(timed,withCompetitions(endedEvents.filter(e=>e.end<=now),allGames),new Set<string>(),new Set<string>(),endedAt);
     const rounds=upcomingHours>0 && !league ? new Set([...nextRounds(catalog,view.selected,now,upcomingHours),...followNext(catalog,view.selected,now,upcomingHours,teams)]) : new Set<string>();
     const fixedSeries=fixedCricketSeries();
     // O4 (Codex round 2 on 1.4.3, high): a side's record is ESPN's latest, cumulative over its games, so it is left out
@@ -326,7 +328,7 @@ function buildDashboard(store: DashboardSource,{now=Date.now(),userId,league=nul
     const darkLogo=darkLogos(rosterOf);
     for(const g of catalog) {
         if(league && league!==g.league || leagues && !leagues.has(g.league) || strayGroupCard(g,fixedSeries)) continue;
-        if(narrowed.has(g.league) && !isTournament(g) && !followMatchesFor(g,teams,listedBy,withheld).length) continue;
+        if(narrowed.has(g.league) && !isTournament(g) && !followMatchesFor(g,teams,listedBy,withheld).length && !playsFor(g.league,teams?.[g.league],g.competitors.map(c=>[c.name,...(c.aliases || [])]))) continue;
         if(follow && !broadLeagues.has(g.league) && !follow.some(k=>classify.canonicalLeague(k)===g.league)) {
             const teams=follow.map(classify.teamFollow).filter(t=>t?.league===g.league) as { league: string; team: string }[];
             if(teams.length && !teams.some(t=>g.competitors.some(c=>c.aliases.some(a=>norm(a)===norm(t.team))))) continue;

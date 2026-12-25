@@ -54,6 +54,8 @@ export interface Airing {
     channel?: { name?: string };
     /** Live by the guide's flag alone while ESPN lists no game of its competition at all (FixtureVerdict.unlisted). */
     unlisted?: boolean;
+    /** One-day cricket going on the next day, its reserve day (FixtureVerdict.resumed). */
+    resumed?: boolean;
 }
 /** An ESPN game or session (services/sportsFixtures.mts's snapshot); a team is each of its names, parsed. */
 export interface Fixture {
@@ -66,6 +68,8 @@ export interface Fixture {
     hours?: number;
     /** ESPN's ids of the two teams, in teamsAliases' order. */
     teamIds?: (string | null)[];
+    /** ESPN has not set its time (`start` is about when). */
+    unset?: boolean;
 }
 export interface LeagueFixtures {
     fixtures?: Fixture[]; teamsAliases?: Side[][];
@@ -74,7 +78,7 @@ export interface LeagueFixtures {
     coverage?: { from: number; to: number; at: number | null } | null;
 }
 export type FixturesByLeague = ReadonlyMap<string, LeagueFixtures>;
-export interface FixtureVerdict { live: boolean; why: string; absence?: boolean; unlisted?: boolean }
+export interface FixtureVerdict { live: boolean; why: string; absence?: boolean; unlisted?: boolean; resumed?: boolean }
 /** Airings of one game, as mergeAirings groups them; `title`, `aliases` and `key` are set by finishItem. */
 export interface MergedItem<A extends Airing = Airing> {
     kind: Kind; why: string; league: string; start: number; end: number; airings: A[];
@@ -242,6 +246,12 @@ function detectLeague(text: unknown): string | null {
         return l.name === 'Cricket' && /(?:^| )wom[ae]ns?(?= |$)/.test(t) ? "Women's Cricket" : l.name;
     }
     return null;
+}
+
+/** #594: every competition a text names ("Arsenal TV: EPL / WSL" names two). */
+function leaguesNamed(text: unknown): string[] {
+    const t = normText(text);
+    return LEAGUES.filter(l => l.re.test(t) && !l.not?.test(t)).map(l => l.name);
 }
 
 // ---- word lists (normText spelling) ---------------------------------------------------
@@ -747,7 +757,8 @@ const decidable = (a: Airing) => a.kind === 'event' && (a.parsed.teams
  *   (b) the first airing wins: the earliest airing within 36 h is live, and later airings
  *       starting more than 30 min after it are replays - except one 20 h or more later that is
  *       inside its league's live hours (the next game of a series: MLB, NBA and NHL teams meet
- *       on consecutive days), which starts a new first airing;
+ *       on consecutive days), which starts a new first airing. A programme of 75 minutes or less beside
+ *       a listing twice as long is about the game (#506): never the first airing, nor the next game;
  *   (c) a title marked "Live" -> live (after (b): a rebroadcast often copies the live title);
  *   (d) the league's live hours (LIVE_HOURS): outside them -> replay.
  * An airing that is a replay, or outside its league's hours, is never the first airing others
@@ -799,7 +810,7 @@ function resolveLive<A extends Airing>(airings: A[], fixturesByLeague?: Fixtures
         } else {
             if (!sessionsOf.has(a.league)) sessionsOf.set(a.league, []);
             const list = sessionsOf.get(a.league)!;
-            g = list.find(c => c.session!.id === p.session!.id && locationMatch(c.location, p.location));
+            g = list.find(c => c.session!.id === p.session!.id && locationMatch(c.location, p.location) && !c.list.some(b => otherVenue(a.league, b.parsed.location, p.location)));
             if (!g) {
                 g = { league: a.league, teams: [], session: p.session, location: p.location, list: [] };
                 groups.push(g);
@@ -822,7 +833,7 @@ function resolveLive<A extends Airing>(airings: A[], fixturesByLeague?: Fixtures
                 // A "Live" title does not: a rebroadcast often copies it.
                 if (verdict?.unlisted && (flags & FLAGS.LIVE)) a.unlisted = true; // else it is a replay, and listed as one
                 if (verdict && !(verdict.absence && (flags & FLAGS.LIVE))) {
-                    if (verdict.live) { a.why = `${a.why}, ${verdict.why}`; first = a; } else { replay(a, verdict.why); }
+                    if (verdict.live) { a.why = `${a.why}, ${verdict.why}`; first = a; if (verdict.resumed) a.resumed = true; } else { replay(a, verdict.why); }
                     continue;
                 }
             }
@@ -832,19 +843,22 @@ function resolveLive<A extends Airing>(airings: A[], fixturesByLeague?: Fixtures
             // (b)
             if (first && a.start - first.start <= FIRST_AIRING_WINDOW_MS) {
                 const gap = a.start - first.start;
-                if (gap <= SAME_AIRING_MS) continue;
                 // #533: a match of several days is on again the next day, though no title says which; one whose title names a
                 // one-day format is not
                 const nextDay = sportCatalog.isLongCricket(a.league) && !ONE_DAY_RE.test(a.title);
-                if (gap >= NEXT_GAME_MS && (nextDay || (hours().hours && hours().inside))) {
+                // #560: nor is a day's play a repeat of a much shorter listing: that is the repeat of the day before, which the guide read no longer has
+                const before = aboutIt(first, a) || (nextDay && (first.end - first.start) * 2 < a.end - a.start);
+                if (gap <= SAME_AIRING_MS) { if (before) first = a; continue; }
+                // #506: a short programme on the match is not its next game, nor is the match a repeat of one shown before it
+                if (aboutIt(a, first)) { replay(a, `a short programme, ${minutesText(gap)} after the game`); continue; }
+                if (!before && gap >= NEXT_GAME_MS && (nextDay || (hours().hours && hours().inside))) {
                     // play starts at about the same time each day: a repeat of the last day shortly before it is not the next one
-                    if (nextDay && nearerADay(g.list, a, first.start)) { replay(a, `aired first ${minutesText(gap)} earlier, before the next day of play`); continue; }
+                    if (nextDay && (nearerADay(g.list, a, first.start) || partOfADay(g.list, a, first))) { replay(a, `aired first ${minutesText(gap)} earlier, before the next day of play`); continue; }
                     a.why = `${a.why}, a day after the last airing${nextDay ? ' (the next day of play)' : ` and within ${a.league} hours (the next game)`}`;
                     first = a;
                     continue;
                 }
-                replay(a, `aired first ${minutesText(gap)} earlier${first.channel?.name ? ` (${first.channel.name})` : ''}`);
-                continue;
+                if (!before) { replay(a, `aired first ${minutesText(gap)} earlier${first.channel?.name ? ` (${first.channel.name})` : ''}`); continue; }
             }
             // (c)
             if (a.parsed.live) { a.why = `${a.why}, "live" in the title`; first = a; continue; }
@@ -864,6 +878,17 @@ function nearerADay(list: { start: number; flags?: number | null | undefined }[]
     const off = (start: number): number => Math.abs(start - from - DAY_MS);
     return list.some(b => b.start >= a.end && b.start - a.start > SAME_AIRING_MS && off(b.start) <= SAME_AIRING_MS && !((b.flags! | 0) & FLAGS.PREVIOUSLY_SHOWN) && off(b.start) < off(a.start));
 }
+/**
+ * #560: the repeat of the last day has no play after it. One that starts before the day's hour, is less than half as long as the last
+ * day's airing, and that nothing of the match goes on from, is that: a day that starts early is as long, or shown in parts.
+ */
+function partOfADay<A extends { start: number; end: number }>(list: A[], a: A, first: A): boolean {
+    return a.start < first.start + DAY_MS - SAME_AIRING_MS && (a.end - a.start) * 2 < first.end - first.start
+        && !list.some(b => b.start > a.start && b.end > a.end && b.start - a.end <= SAME_AIRING_MS);
+}
+/** #506: no match is over in this long, so beside one listed for twice as long or more it is a programme about it. */
+const ABOUT_IT_MS = 75 * 60 * 1000;
+const aboutIt = (a: Airing, game: Airing): boolean => Boolean(a.parsed.teams) && a.end - a.start <= ABOUT_IT_MS && game.end - game.start >= 2 * (a.end - a.start);
 const ONE_DAY_RE = /\b(?:t20i?s?|twenty ?20|odis?|one[- ]day)\b/i;
 
 // ---- merging --------------------------------------------------------------------------------
@@ -918,6 +943,16 @@ const F1_PAGE_PLACES = [...F1_PLACES, ['miami'], ['spain', 'spanish grand prix',
     ['barcelona', 'catalunya', 'catalonia'], ['emilia romagna', 'imola'], ['portugal', 'portuguese', 'portimao']];
 // the groups that are a country with a second race ("united states" is also Austin's own name)
 const F1_SHARED = ['united states', 'italy', 'spain'].map(name => F1_PAGE_PLACES.findIndex(g => g.includes(name)));
+/** #483: two F1 locations that share words but are two races' ("United States" is Austin, "United States Miami" Miami): the venue decides over its country. */
+function otherVenue(league: string, a: string[], b: string[]): boolean {
+    if (league !== 'F1') return false;
+    const [ours, theirs] = [a, b].map(words => {
+        const groups = placeGroups([...f1PlaceWords(words), 'gp'], F1_PAGE_PLACES);
+        if (groups.size > 1) for (const i of F1_SHARED) groups.delete(i);
+        return groups;
+    }) as [Set<number>, Set<number>];
+    return ours.size > 0 && theirs.size > 0 && ![...ours].some(i => theirs.has(i));
+}
 /**
  * The F1 page: `title` names a Grand Prix place that is not the weekend's (`grandPrix`): a known place, or another race
  * of the season's calendar (`season`, its titles). One naming no place is not another's.
@@ -980,9 +1015,6 @@ function espnWhen(ms: number, tz?: string): string {
 
 /** Does any of a fixture team's alias "sides" (parseSide of its displayName/shortDisplayName/…) match this airing side? */
 const aliasHit = (aliases: Side[], side: Side) => aliases.some(alias => teamMatch(side, alias) || clubNameMatch(side, alias));
-/** The fixture's two teams (each already an array of alias-sides) against the airing's pair, either order. */
-const fixtureTeamsMatch = (aliasesA: Side[], aliasesB: Side[], teams: Pair) =>
-    (aliasHit(aliasesA, teams[0]) && aliasHit(aliasesB, teams[1])) || (aliasHit(aliasesA, teams[1]) && aliasHit(aliasesB, teams[0]));
 /** #22: the same name, word for word (in any order): "South Africa" is ESPN's "South Africa", "RSA" its alias "RSA". */
 const sortedWords = new WeakMap<string[], string>(); // a league's names are asked again for every airing; a side's words never change
 function sideWords(side: Side): string {
@@ -1012,12 +1044,12 @@ function matchDay(title: unknown): number | null {
  * day is live when its airing overlaps that day's estimated eight-hour playing window
  * (with pre-play grace), or with the guide's live flag. Overnight blocks remain replays.
  */
-function fixtureLiveVerdict(a: Airing, best: Fixture, kind: string): FixtureVerdict {
+function fixtureLiveVerdict(a: Airing, best: Fixture, kind: string): FixtureVerdict | null {
     const tz = liveHoursFor(a.league)?.tz;
     // An airing that starts once the game is over is a replay, whatever its flags or ESPN's envelope end say (a Test won on
     // its fifth day kept an end a day later, and the next day's replays read as play). A finish seen
     // before the start, or within the half hour an airing of it may start late, is no finish of this game.
-    const over = Number.isFinite(best.over) && best.over! > best.start + ESPN_GRACE_MS && a.start >= best.over!;
+    const over = Number.isFinite(best.over) && (best.unset || best.over! > best.start + ESPN_GRACE_MS) && a.start >= best.over!;
     const near = a.start <= best.start + ESPN_GRACE_MS && a.end > best.start;
     // ESPN gives one-day games an envelope end too (a T20's next day): only a match of several days has days of play
     const multiDaySpan = sportCatalog.isCricket(a.league) && best.days !== false && best.end && best.end > best.start + DAY_MS
@@ -1034,8 +1066,10 @@ function fixtureLiveVerdict(a: Airing, best: Fixture, kind: string): FixtureVerd
         && (a.flags! & FLAGS.LIVE) && !(a.flags! & FLAGS.PREVIOUSLY_SHOWN);
     const stillOn = oneDay && a.start < best.start + (best.hours || 0) * 60 * 60 * 1000;
     const resumed = oneDay && best.end && a.start >= best.start + DAY_MS / 2 && a.start < best.end;
-    if (!over && (near || multiDay || stillOn || resumed)) return { live: true, why: `ESPN: the ${kind} started ${espnWhen(best.start, tz)}` };
+    if (!over && (near || multiDay || stillOn || resumed)) return { live: true, why: `ESPN: the ${kind} started ${espnWhen(best.start, tz)}`, ...(resumed ? { resumed: true } : {}) };
     const deltaMs = a.start - best.start;
+    // #528: ESPN has not set its time, only about the day: how far off the airing is says nothing, and the guide decides
+    if (!over && best.unset && Math.abs(deltaMs) <= DAY_MS) return null;
     const later = deltaMs >= 0;
     return {
         live: false,
@@ -1083,15 +1117,19 @@ function fixtureVerdict(a: Airing, leagueData: LeagueFixtures | null | undefined
         // ("South Africa" holds the letters of Sri Lanka's "SRI").
         // Two names for one club (Lyon, Olympique Lyonnais) are one team by ESPN's id, whatever each list calls it.
         const roster = (leagueData.teamsAliases || []).map((aliases, i) => ({ aliases, id: leagueData.teamIds?.[i] ?? null }));
-        const known = p.teams.map(side => roster.filter(t => aliasExact(t.aliases, side))).filter(teams => teams.length);
+        const sides = p.teams.map(side => roster.filter(t => aliasExact(t.aliases, side))), known = sides.filter(teams => teams.length);
         const plays = (f: Fixture, teams: typeof roster) => f.teamsAliases!.some((side, i) => teams.some(t => (t.id !== null && t.id === f.teamIds?.[i])
             || t.aliases.some(alias => aliasExact(side, alias))));
-        const candidates = (leagueData.fixtures || []).filter(f => f.teamsAliases && fixtureTeamsMatch(f.teamsAliases[0]!, f.teamsAliases[1]!, p.teams!)
-            && known.every(teams => plays(f, teams)));
+        // #504: and whatever the fixture calls it, when the two names have no word in common
+        const isTeam = (f: Fixture, i: number, side: Side): boolean => typeof f.teamIds?.[i] === 'string'
+            && sides[p.teams!.indexOf(side)]!.some(t => t.id === f.teamIds![i]);
+        const pairs = (f: Fixture, hit: (aliases: Side[], side: Side) => boolean): boolean => [p.teams!, [p.teams![1], p.teams![0]]].some(teams =>
+            f.teamsAliases!.every((aliases, i) => hit(aliases, teams[i]!) || isTeam(f, i, teams[i]!)));
+        const candidates = (leagueData.fixtures || []).filter(f => f.teamsAliases && pairs(f, aliasHit) && known.every(teams => plays(f, teams)));
         if (candidates.length) {
             // #22: a fixture naming both teams exactly beats a nearer one that only matches loosely (an abbreviation by
             // its letters, a name inside a longer one: South Australia v Western Australia for South Africa v Australia).
-            const exact = candidates.filter(f => fixtureTeamsExact(f.teamsAliases![0]!, f.teamsAliases![1]!, p.teams!));
+            const exact = candidates.filter(f => pairs(f, aliasExact));
             const pool = exact.length ? exact : candidates;
             const best = pool.reduce((b, c) => (Math.abs(c.start - a.start) < Math.abs(b.start - a.start) ? c : b));
             return fixtureLiveVerdict(a, best, 'game');
@@ -1214,7 +1252,8 @@ function mergeAirings<A extends Airing>(airings: A[], normalise: (a: A) => strin
         const k = `${a.kind}\u0001${a.league}`;
         if (!sessions.has(k)) sessions.set(k, []);
         const list = sessions.get(k)!;
-        item = list.find(c => c.end > a.start && c.squad === squad && c.session!.id === a.parsed.session!.id && locationMatch(c.location!, a.parsed.location));
+        item = list.find(c => c.end > a.start && c.squad === squad && c.session!.id === a.parsed.session!.id && locationMatch(c.location!, a.parsed.location)
+            && !c.airings.some(b => otherVenue(a.league, b.parsed.location, a.parsed.location)));
         if (item) {
             join(item, a);
             if (a.parsed.location.length && (!item.location!.length || a.parsed.location.length < item.location!.length)) item.location = a.parsed.location;
@@ -1297,7 +1336,7 @@ function finishItem<A extends Airing>(item: MergedItem<A>): MergedItem<A> {
 }
 
 export {
-    ESPN_GRACE_MS, LEAGUES, normText, canonicalLeague, detectLeague, teamFollow, parseTitle, parseSession, parseMatchup, titleSquad,
+    ESPN_GRACE_MS, LEAGUES, normText, canonicalLeague, detectLeague, leaguesNamed, teamFollow, parseTitle, parseSession, parseMatchup, titleSquad,
     parseSide, parseDates, teamMatch, pairMatch, clubNameMatch, classifyKind, channelTokens, loopedProgrammes,
     mergeAirings, cleanTitle, WOMENS_LEAGUES, FLAGS, LIVE_HOURS, liveHoursFor, inLiveHours, localClock,
     resolveLive, sessionMatch, locationMatch, fixtureVerdict, espnWhen, fixtureAt, foldText, samePlace,

@@ -61,7 +61,11 @@ function listingIn(s: ScheduledRow): Listing | null {
 const { normText } = sportsClassify;
 const wordsOf = (...said: unknown[]): string[] => said.flatMap(t => normText(sportsClassify.foldText(t)).split(' ')).filter(Boolean);
 /** What a category, a subtitle or a race's title says of a repeat, a programme about the sport, or a race that is not the main one. */
-const OTHER_RE = /(?:^| )(?:r|delay(?:ed)?|as live|news|magazines?|previews?|reviews?|talk|documentar[a-z]*|tracker|companion|xfinity|trucks?|arca|nxt|indy lights|moto ?[23e]|f ?[234]|formula ?[234e]|archives?|vault|(?:pre ?)?recorded|greatest|originally|flashback|not live)(?= |$)/;
+const OTHER_RE = /(?:^| )(?:r|delay(?:ed)?|as live|news|magazines?|previews?|reviews?|talk|documentar[a-z]*|tracker|companion|xfinity|trucks?|arca|nxt|indy lights|moto ?[23e]|f ?[234]|formula ?[234e]|archives?|vault|(?:pre ?)?recorded|greatest|originally|flashback|not live|catch ?up)(?= |$)/;
+/** What only a repeat's subtitle says. Not "classic", "encore" or "delayed", which a live game's may ("Winter Classic"), nor a repeat it only mentions. */
+const REPEAT_RE = /(?:^| )(?:archives?|vault|pre ?recorded|originally (?:aired|broadcast|shown|televised)|flashback)(?= |$)|^(?:recorded|catch ?up|as live|not live)$/;
+/** ... and what begins one, set off from the rest: "Replay: Round 5", never "Highlights include". */
+const REPEAT_FIRST_RE = /^\W*(?:replay|repeat|re[ -]?run|highlights)\s*(?:$|[^\w\s])/i;
 const isOther = (said: unknown): boolean => sportsClassify.replayOrHighlights(normText(said)) || OTHER_RE.test(normText(said));
 const json = (text: string | null): unknown => { try { return JSON.parse(text || 'null'); } catch (e) { return null; } };
 const subOf = (l: Listing): string => { const { sub } = (json(l.data) ?? {}) as { sub?: unknown }; return typeof sub === 'string' ? sub : ''; };
@@ -77,8 +81,8 @@ const SESSION = wordsOf('qualifying sprint shootout free practice 1 2 3'), ROUND
 const LEAGUE_WORDS: Record<string, string[]> = { NASCAR: ['cup'], IndyCar: ['ntt'] };
 const ROUND_RE = /(?:^| )(?:(?:round|rd|week|wk) ?|r)(\d{1,2})(?= |$)/, FINAL_RE = /(?:^| )(?:(?:qf|ef|sf|pf|(?:semi|qualifying|elimination|preliminary) final) ?[1-4]?|(?:grand )?final)(?= |$)/;
 /** The finals a text names, and which are played in each week of a competition's finals: the AFL's have a wildcard round first (from 2026). */
-const FINALS: [RegExp, string][] = ([['wild ?card(?: round)?', 'wildcard'], ['(?:qualifying final|qf) ?[1-4]?', 'qualifying'], ['(?:elimination final|ef) ?[1-4]?', 'elimination'],
-    ['quarter ?finals?', 'quarter'], ['(?:semi ?finals?|sf) ?[1-4]?', 'semi'], ['(?:preliminary final|pf) ?[1-4]?', 'preliminary'], ['(?:grand )?final', 'last']] as const)
+const FINALS: [RegExp, string][] = ([['wild ?card(?: round)?', 'wildcard'], ['(?:qualifying finals?|qf) ?[1-4]?', 'qualifying'], ['(?:elimination finals?|ef) ?[1-4]?', 'elimination'],
+    ['quarter ?finals?', 'quarter'], ['(?:semi ?finals?|sf) ?[1-4]?', 'semi'], ['(?:preliminary finals?|pf) ?[1-4]?', 'preliminary'], ['(?:grand )?final', 'last']] as const)
     .map(([words, name]) => [new RegExp(`(?:^| )(?:${words})(?= |$)`, 'g'), name]);
 const FINALS_WEEKS: Record<string, string[][]> = {
     AFL: [['wildcard'], ['qualifying', 'elimination'], ['semi'], ['preliminary'], ['last']],
@@ -148,17 +152,51 @@ function yearsIn(text: string): Set<number>[] {
         return new Set(last === first + 1 ? [first, last] : [first]);
     });
 }
+/** A result: "Collingwood d Brisbane". */
+/** A numbered season is a show's, or an old one's: "Season 25". */
+const SEASON_RE = /(?:^| )season (\d{1,2})(?= |$)/;
+const RESULT_RE = /[a-z] (?:d|def|defeated|beat) [a-z]/;
 const SESSION_NAMES = /^(?:race|qualifying|sprint|sprint qualifying|practice(?: \d)?)$/;
 /** Does a listing's subtitle name another year, competition, match, round or session than the game's? What it says of a repeat is isNotLive's. */
 function saysAnother(g: OfficialGame, sub: string): boolean {
     const said = wordsOf(sub).join(' '), league = sportsClassify.detectLeague(sub), year = new Date(g.start).getUTCFullYear();
     if (!said) return false;
-    if ((league && league !== g.league) || yearsIn(sub).some(years => !years.has(year))) return true;
+    const season = SEASON_RE.exec(said)?.[1];
+    if (RESULT_RE.test(said) || (season && Number(season) !== year % 100) || (league && league !== g.league) || yearsIn(sub).some(years => !years.has(year))) return true;
     const sides = sidesIn(g, sub), [a, b] = g.competitors;
     if (sides && !(fixtureListings.oneMatch(g) && a && b && ((isSide(sides[0], a) && isSide(sides[1], b)) || (isSide(sides[0], b) && isSide(sides[1], a))))) return true;
     if (fixtureListings.oneMatch(g)) return isOtherRound(g, said);
     const its = sportsClassify.parseSession(normText(g.session))?.id ?? 'race', named = sportsClassify.parseSession(said.replace(/(?:^| )(?:grand prix|gp)(?= |$)/g, ' '))?.id;
     return Boolean(named && SESSION_NAMES.test(named) && named !== its && !(named === 'practice' && its.startsWith('practice')));
+}
+
+const STAGE = new Set(wordsOf('season round rd week wk game match day race qualifying grand final finals semi preliminary elimination quarter the from v vs live'));
+/**
+ * Is a subtitle only an old season's name, with a round, a final or the game's own names at most? Not when it says more, as a live game's
+ * may ("2023 Grand Final rematch", "World Test Championship 2024-26"), nor a year to come ("2030 World Cup Qualifying") or a club's own ("Como 1907").
+ */
+function isOldSeason(g: OfficialGame, sub: string): boolean {
+    const own = new Set(wordsOf(g.league, g.title, g.session, ...g.competitors.flatMap(c => [c.name, ...(c.aliases || [])]))), year = new Date(g.start).getUTCFullYear();
+    const said = wordsOf(sub), last = Math.max(...said.flatMap((w, i) => (/^(?:19|20)\d\d$/.test(w) ? [Number(w), ...(/^\d\d$/.test(said[i + 1] ?? '') ? [Number(w.slice(0, 2) + said[i + 1])] : [])] : [])));
+    return Number.isFinite(last) && last >= 1950 && year - last > 1 && said.every(w => /^\d+$/.test(w) || STAGE.has(w) || own.has(w));
+}
+
+/**
+ * #680: does the guide now say that what is in the booking's slot is a repeat? Only by what no live game's listing says, as its end would
+ * be lost: a season two or more back (one is often named by the year it began in) and nothing else (isOldSeason), and never another round,
+ * which guides have wrong. One
+ * noted from its listing (`noted`) also by the guide's own mark or category. Not when the guide has nothing there.
+ */
+export function isNoLonger(s: ScheduledRow, id: string, noted: boolean): boolean {
+    const db = getDb(), guide = tvgIdFor(db, s), g = officialGames.game(id);
+    if (!guide) return false;
+    const its = db.prepare<[string, number], Listing>('SELECT title, start_time AS start, end_time AS end, categories, flags, data FROM epg_live WHERE channel_id = ? AND start_time = ?').all(guide, s.program_start)
+        .filter(l => normTitle(l.title) === normTitle(s.title));
+    const marked = (l: Listing): boolean => {
+        const categories = json(l.categories);
+        return Boolean((l.flags ?? 0) & PREVIOUSLY_SHOWN) || (Array.isArray(categories) && categories.some(isOther));
+    };
+    return its.length > 0 && its.every(l => REPEAT_FIRST_RE.test(subOf(l)) || REPEAT_RE.test(normText(subOf(l))) || Boolean(g && isOldSeason(g, subOf(l))) || (noted && marked(l)));
 }
 
 const sidesOf = (g: OfficialGame): string => g.competitors.map(c => String(c.id ?? c.name)).sort().join('|');

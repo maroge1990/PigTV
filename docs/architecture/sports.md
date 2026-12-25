@@ -39,7 +39,8 @@ no game) > `event` (a match-up "A v/vs/at/@/x B", or a session: practice 1–3, 
 same kind + canonical league + overlapping times + the same game: teams in either order (one name's words within the other's,
 single letters as initials, "FRE"/"BRL" by their letters in order), or the same session and a compatible grand prix location;
 a teamless session ("AFL Grand Final 2026") joins the one overlapping match-up of its league; a plain broadcast title ("AFL
-Premiership Football") adds its channel only when exactly one event of that league/kind overlaps (not its times);
+Premiership Football") adds its title only when exactly one event of that league/kind overlaps (not its times, and since #482 its
+channel not to a match: `general`, for the Guide's live marks alone); two Grands Prix at once stay two, though one is named by its country (#483);
 several candidates make a show (0297). With none, category/sport-channel recognition remains an event, while
 keyword-only recognition becomes a show (0301). MLB broadcasts include `World Series`, `Game N`, `Postseason` and bare `MLB` (0294);
 "World Series" alone is not a league alias, and recaps such as "World Series in 30" stay shows. French `c.` is also a
@@ -115,7 +116,7 @@ leagues). AFLW has no ESPN feed and stays on the heuristics above. `PIGTV_SPORT_
   ESPN's envelope end; only a Test or first-class match has days of play, and one titled with another day ("Day 1" on day
   four, not flagged live) is a replay; one-day cricket not finished, flagged live and not as shown before, is live while it can still be on (T20 4.5 h, one-day 9 h) and on the next day (12 hours on or later). A round or final flagged live of a
   competition with no game at all in the window (not cricket) stays an event for recording rules, and is left off a
-  viewer's list until it starts (`unlisted`): ESPN may lack a moved final. The G League is `NBA G League`, never the NBA.
+  viewer's list, a sport page's too (#505), until it starts (`unlisted`): ESPN may lack a moved final. The G League is `NBA G League`, never the NBA.
 
 **Coverage in the collector (#272, 0550).** The score collector keeps, per team league and International cricket group, the
 last window it has wholly answered (`sports_dashboard_coverage`: the span, 36 h back and 72 h ahead of its oldest answer

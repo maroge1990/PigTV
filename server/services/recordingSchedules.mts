@@ -8,7 +8,8 @@ import { getDb } from '../db/sqlite.mts';
 import * as streamCoordinator from './streamCoordinator.mts';
 import { bareChannelId } from './channelIds.mts';
 import { recordingWindow, stopOf } from './recordingWindow.mts';
-import { noteAiring, followedFrom, wasAt, normTitle } from './recordingGuideStart.mts';
+import { noteAiring, followedFrom, wasAt, normTitle, tvgIdFor } from './recordingGuideStart.mts';
+import { isNoTitle } from './programmeFields.mts';
 import { clashOutcome, shutOut, waitsNow } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
 import * as recordingRows from './recordingRows.mts'; // R6, #217: rows as the API lists them
 import { programmeImage, channelLogo, withImage, withEndView, withTeams } from './recordingRows.mts';
@@ -50,8 +51,8 @@ export type Edited = { row: Row; status?: never; error?: never } | { status: num
 const coordinator = streamCoordinator as unknown as Coordinator;
 
 /** The engine's own steps: for an edit, a running recording's stop is timed again; for a choice, what a due booking would cost is weighed as at its start. */
-let armHardStop: (scheduleId: number, entry: CaptureEntry) => void, wouldSpare: (schedule: ScheduledRow, settings: Settings) => Promise<ScheduledRow | null>;
-function wire(steps: { armHardStop: typeof armHardStop; wouldSpare: typeof wouldSpare }): void { ({ armHardStop, wouldSpare } = steps); }
+let armHardStop: (scheduleId: number, entry: CaptureEntry) => void, wouldSpare: (schedule: ScheduledRow, settings: Settings) => Promise<ScheduledRow | null>, tickSoon: () => void = () => {};
+function wire(steps: { armHardStop: typeof armHardStop; wouldSpare: typeof wouldSpare; tickSoon: typeof tickSoon }): void { ({ armHardStop, wouldSpare, tickSoon } = steps); }
 
 /**
  * Where a channel is listed now: { itemId, guideId } or null. One stream (`stableId`) can be listed under several guide ids:
@@ -177,6 +178,7 @@ async function scheduleFromProgram({
             // stamped afterwards (a later stamp could take a row it only found)
             rule_id: Number.isInteger(ruleId) ? ruleId : null
         }, joined);
+        if (ruleId === null && isNoTitle(title) && !isListedAs(created, title!)) scheduledDb.setUntitled(created.id); // #644
         // R6: the programme's artwork, when the guide has it.
         const image = programmeImage(sourceId, channelItemId, programStart);
         if (image) {
@@ -191,6 +193,7 @@ async function scheduleFromProgram({
         throw err;
     }
     if (!answer.refused && !answer.alreadyScheduled && answer.rule_id === null) noteAiring(getDb(), answer);
+    if (!answer.refused && endsSoon(answer)) tickSoon(); // #598: over before the next look at what is due, it would be marked missed
     if (replaced) saidUnbooked(replaced, ruleId, 'game moved to another channel');
     if (lengthened !== null) {
         choiceEpoch++; // new times can change who wins a clash
@@ -198,6 +201,20 @@ async function scheduleFromProgram({
         if (entry && !entry.stopRequested) armHardStop(lengthened, entry);
     }
     return answer;
+}
+
+/** Whether the guide has a programme really called this at the booking's time. */
+function isListedAs(s: ScheduledRow, title: string): boolean {
+    const guide = tvgIdFor(getDb(), s);
+    return Boolean(guide && getDb().prepare('SELECT 1 FROM epg_live WHERE channel_id = ? AND start_time = ? AND lower(trim(title)) = ?').get(guide, s.program_start, title.trim().toLowerCase()));
+}
+
+/** Two of the engine's ticks: what ends sooner may be over before one starts it. */
+const TICKS_MS = 30 * 1000;
+/** A booking on now, waiting to be started, that ends within them. */
+function endsSoon(s: ScheduledRow): boolean {
+    const { startsAt, stopsAt } = recordingWindow(s), now = Date.now();
+    return s.status === 'scheduled' && startsAt <= now && stopsAt > now && stopsAt - now < TICKS_MS;
 }
 
 /** A join that has been told to stop (recordingMakeWay.mts). */

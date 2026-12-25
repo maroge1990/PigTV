@@ -45,7 +45,7 @@ after(() => {
 });
 
 /** The starts a rule for `league` books, from listings { title, at } of one game of `teams`. */
-async function booked(league, teams, category, listings, { format = null, days = 1, rule = league } = {}) {
+async function booked(league, teams, category, listings, { format = null, days = 1, rule = league, looks = 3 } = {}) {
     const d = db.getDb(), id = `espn:x/${++ids}:1`;
     const programme = (at, hours, title, of) => d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data)
         VALUES ('one', ?, ?, ?, ?, ?, 0, NULL)`).run(source, at, at + hours * H, title, JSON.stringify([of]));
@@ -57,7 +57,7 @@ async function booked(league, teams, category, listings, { format = null, days =
     dashboard.store().ingest([{ id, league, start: AT, end: days > 1 ? AT + (days - 1) * DAY + 8 * H : null, title: teams.join(' v '), session: null, circuit: null, format,
         competitors: teams.map(side), snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } }], NOW - 1000);
     const made = Number(d.prepare("INSERT INTO recording_rules (kind, match, enabled, created_at) VALUES ('sport', ?, 1, 1)").run(rule).lastInsertRowid);
-    for (const later of [0, DAY, 2 * DAY]) await rules.evaluate({ now: NOW + later, fresh: true }); // a day's listing is booked once it is within three days
+    for (const later of Array.from({ length: looks }, (_, i) => i * DAY)) await rules.evaluate({ now: NOW + later, fresh: true }); // a day's listing is booked once it is within three days
     assert.equal(events.stats.inlineBuilds, 0);
     return d.prepare("SELECT program_start AS at FROM scheduled_recordings WHERE rule_id = ? AND status = 'scheduled' ORDER BY at").all(made).map(s => s.at);
 }
@@ -115,7 +115,7 @@ test('a repeat of the last day early the next morning, under the same title, doe
     for (const [after, hours] of [[19, 3], [20, 3], [21, 2], [22, 1.5], [23, 0.75]]) { // 05:00 to 09:00, before play at 10:00
         clear();
         const listings = DAYS.flatMap(at => [{ title, at, hours: 7 }, { title, at: at + after * H, hours, alone: true }]); // alone: no news after it
-        assert.deepEqual(await booked('Other cricket', ['Surrey', 'Essex'], 'Cricket', listings, long), DAYS, `${after} hours after`);
+        assert.deepEqual(await booked('Other cricket', ['Surrey', 'Essex'], 'Cricket', listings, { ...long, looks: 4 }), DAYS, `${after} hours after`); // #560: the last look hours before it
     }
 });
 
@@ -139,4 +139,55 @@ test('another country\'s "One-Day Cup" is other cricket\'s, though Australia\'s 
         assert.deepEqual(await booked('Other cricket', ['Lions', 'Titans'], category, [{ title: 'One-Day Cup: Lions v Titans', at: AT, hours: 8 }], { format: 'list-a' }), [AT], `${category}, ${later}`);
         assert.equal(db.getDb().prepare('SELECT COUNT(*) AS n FROM scheduled_recordings WHERE rule_id = ?').get(own).n, 0, 'not the Australian cup\'s');
     }
+});
+
+// #528: the event list took the start ESPN only guesses for the game's, and its live airing for a replay
+test('a game whose time ESPN has not set is recorded from the listing that names both its sides', async () => {
+    const d = db.getDb(), id = 'espn:australian-football/afl:528', start = AT + 7 * H, official = load('services/officialGames.mts');
+    d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES ('one', ?, ?, ?, 'AFL: Collingwood v Carlton', '["Sport"]', 0, NULL)`).run(source, AT, AT + 3 * H);
+    dashboard.store().putCoverage('AFL', { from: NOW - 36 * H, to: NOW + 200 * H, at: NOW - 1000, listed: [id], teams: [] });
+    const game = { id, league: 'AFL', start, end: null, title: 'Collingwood v Carlton', session: null, circuit: null, format: null, competitors: ['Collingwood', 'Carlton'].map(side),
+        snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } };
+    dashboard.store().ingest([game], NOW - 1000);
+    official.take(d, [official.factOf(game, official.nextRead(d), false)], NOW - 1000);
+    assert.equal(official.game(id).startKnown, false);
+    const rule = Number(d.prepare("INSERT INTO recording_rules (kind, match, enabled, created_at) VALUES ('sport', 'AFL', 1, 1)").run().lastInsertRowid);
+    await rules.evaluate({ now: NOW, fresh: true });
+    assert.deepEqual(d.prepare('SELECT program_start AS at FROM scheduled_recordings WHERE rule_id = ?').all(rule).map(s => s.at), [AT]);
+});
+
+test('#503: a one-day match going on the next day, its reserve day, is recorded then too; its repeat is not', async () => {
+    const LIVE = 8, d = db.getDb(), next = AT + 24 * H, prefs = load('services/sportPagePrefs.mts');
+    const user = await load('db.mts').users.create({ username: 'viewer', passwordHash: 'x', role: 'admin' });
+    prefs.setFollows(user.id, { sports: [{ sport: 'Cricket', leagues: ['IPL'] }] });
+    const rule = (kind, extra) => Number(d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_at, sport, game_id) VALUES (?, ?, 1, 1, ?, ?)`).run(kind, ...extra).lastInsertRowid);
+    const starts = () => d.prepare("SELECT program_start AS at, status FROM scheduled_recordings ORDER BY at").all().map(s => [(s.at - AT) / H, s.status]);
+    const game = (id, at, state) => dashboard.store().ingest([{ id, league: 'IPL', start: AT, end: next + 12 * H, title: 'Chennai Super Kings v Delhi Capitals', session: null, circuit: null, format: 't20',
+        competitors: ['Chennai Super Kings', 'Delhi Capitals'].map(side), snapshot: { state, progress: {}, scores: null, situation: null } }], at);
+    const kinds = { team: () => ['Chennai Super Kings', 'Cricket', null], game: id => ['Chennai Super Kings v Delhi Capitals', 'Cricket', id], sport: () => ['IPL', null, null] };
+    for (const [kind, extra] of Object.entries(kinds)) for (const [name, flags, cancelled, state, want] of [
+        ['live', LIVE, false, 'suspended', [[0, 'completed'], [24, 'scheduled']]],
+        ['a repeat', 0, false, 'suspended', [[0, 'completed']]],
+        ['shown before', LIVE | 1, false, 'suspended', [[0, 'completed']]],
+        ['not wanted by a viewer', LIVE, true, 'suspended', [[0, 'cancelled']]],
+        ['over', LIVE, false, 'finished', [[0, 'completed']]]]) {
+        clear();
+        d.prepare('DELETE FROM recording_rule_hits').run();
+        const id = `espn:cricket/ipl:${++ids}`;
+        for (const [at, f] of [[AT, LIVE], [next, flags]]) d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data)
+            VALUES ('one', ?, ?, ?, 'IPL: Chennai Super Kings v Delhi Capitals', '["Cricket"]', ?, NULL)`).run(source, at, at + 4 * H, f);
+        dashboard.store().putCoverage('IPL', { from: NOW - 36 * H, to: NOW + 200 * H, at: NOW - 1000, listed: [id], teams: [] });
+        game(id, NOW - 1000, 'scheduled');
+        rule(kind, extra(id));
+        await rules.evaluate({ now: AT - H, fresh: true });
+        await rules.evaluate({ now: AT - H / 2, fresh: true });
+        assert.deepEqual(starts(), [[0, 'scheduled']], `${kind}, ${name}: before it, only the day it is set for`);
+        d.prepare('UPDATE scheduled_recordings SET status = ?').run(cancelled ? 'cancelled' : 'completed');
+        game(id, NOW - 500, state);
+        await rules.evaluate({ now: AT + 5 * H, fresh: true });
+        await rules.evaluate({ now: AT + 14 * H, fresh: true });
+        await rules.evaluate({ now: AT + 15 * H, fresh: true });
+        assert.deepEqual(starts(), want, `${kind}, ${name}`);
+    }
+    prefs.setFollows(user.id, { sports: [] });
 });

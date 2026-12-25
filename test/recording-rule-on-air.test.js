@@ -106,6 +106,12 @@ test('of several on air, the one with the most of the game left', async () => {
     assert.deepEqual(await booked(), ['two -25']);
 });
 
+test('#594: a match in two listings, its rule made during the first: the second is recorded', async () => {
+    rule('sport', 'Cricket'); espn(5, { id: 'espn:cricket/1:8', league: 'Cricket', sides: ['Australia', 'India'], format: 'odi', state: 'live' });
+    guide = [[-5, 210], [240, 450]].map(at => listing('one', ...at, 'ODI Cricket: Australia v India', 'Cricket'));
+    assert.deepEqual(await booked(), ['one 240']);
+});
+
 test('one the viewer stopped is not started again', async () => {
     rule('team', 'Arsenal', { sport: 'Football' }); espn(-30, { state: 'live' }); guide = [listing('one', -40, 90)];
     assert.deepEqual(await booked(), ['one -40']);
@@ -243,6 +249,37 @@ test('a broadcast the viewer cancelled or stopped is not started again by anothe
     assert.deepEqual(await booked(), []);
 });
 
+test('#598: a stop pressed just before the server went down still holds after it', async () => {
+    espn(-30, { state: 'live' }); guide = [listing('one', -40, 90)]; rule('team', 'Arsenal', { sport: 'Football' });
+    await booked();
+    const { id } = active()[0], { scheduled: bookings } = load('db/recordingsDb.mts');
+    bookings.setStatus(id, 'recording'); bookings.setCancelling(id, true); bookings.setViewerNo(id, true); // all cancelScheduled writes before it waits for the capture
+    await engine._reconcileOnStartup();
+    assert.equal(bookings.getById(id).status, 'cancelled');
+    assert.deepEqual(await booked(), []);
+});
+
+test('#598: what the server ended for lack of space is joined again once there is room, not what anybody stopped', async () => {
+    require('node:fs').mkdirSync(load('services/recordingSegments.mts').workRoot(), { recursive: true });
+    for (const [kind, match, facts, on] of [['team', 'Arsenal', { state: 'live' }, listing('one', -40, 90)], ['sport', 'Cricket', { ...TEST, state: 'live' }, day('one', -10, 180)]]) {
+        const why = 'Stopped early: free space in appdata ran low (1.2 GB free)';
+        for (const [status, error, room, found] of [['completed', why, 0, 1], ['failed', why.replace('Stopped early', 'Recording failed'), 0, 1], ['completed', why, 1e9, 0], ['completed', null, 0, 0], ['cancelled', why, 0, 0]]) {
+            again(); sqlite.getDb().exec('DELETE FROM recording_rules; DELETE FROM sport_games'); espn(-30, facts); guide = [on];
+            rule(kind, match, kind === 'team' ? { sport: 'Football' } : {});
+            await booked();
+            sqlite.getDb().prepare('UPDATE scheduled_recordings SET status = ?, error = ?').run(status, error);
+            await db.settings.update({ minFreeSpaceGB: room });
+            try { for (const pass of [1, 2]) assert.equal((await booked()).length, found, `${match}: ${status}, ${error}, ${room}, pass ${pass}`); } finally { await db.settings.update({ minFreeSpaceGB: 0 }); }
+        }
+    }
+});
+
+test('#598: a Test session on air is not taken for one booked on another channel a few minutes later', async () => {
+    rule('sport', 'Cricket', {}); espn(-60, { ...TEST, state: 'live' }); sqlite.getDb().exec('UPDATE recording_rules SET pre_buffer_min = 0, post_buffer_min = 0');
+    guide = [day('two', 10, 200)]; assert.deepEqual(await booked(), ['two 10']);
+    guide = [day('one', -4, 9)]; assert.deepEqual(await booked(), ['two 10', 'one -4']);
+});
+
 // The rule every review case came down to: never worse than before, when nothing on air was ever booked. The same guide twice: once
 // with a viewer's no to everything on air, so that no rule may join it (and which no other choice of a rule sees), once without.
 test('what is on air never changes what else is booked, over random guides', async () => {
@@ -369,6 +406,19 @@ test('a join cancelled before every rule has noted it holds back their later sho
     db.settings.get = async (...a) => { if (!asked++) await engine.cancelScheduled(join.id, { byViewer: true }); return settings(...a); };
     try { assert.deepEqual(await booked(), []); } finally { db.settings.get = settings; }
     assert.ok(asked);
+});
+
+test('#611: a later showing first listed while the cancelled join is still closing is not booked', async () => {
+    for (const kinds of [[['team', 'Arsenal', { sport: 'Football' }]], [['sport', 'EPL'], ['game', 'Arsenal v Chelsea', { game: ID }]]]) {
+        again(); sqlite.getDb().exec('DELETE FROM recording_rules; DELETE FROM sport_games'); espn(-20, { state: 'live' }); kinds.forEach(k => rule(...k));
+        guide = [listing('one', -30, 40)]; await booked(); const [join] = active();
+        scheduled.setStatus(join.id, 'recording'); scheduled.setCancelling(join.id, true);
+        guide = [listing('one', -30, 40), listing('two', 60, 170)];
+        scheduled.setViewerNo(join.id, true);
+        assert.deepEqual(await booked(), []);
+        scheduled.setStatus(join.id, 'cancelled'); scheduled.setCancelling(join.id, false);
+        assert.deepEqual(await booked(), [], 'nor once it has');
+    }
 });
 
 // Codex on 4.22.1: the rule was older than the cancelled join, however lately its game had been asked for

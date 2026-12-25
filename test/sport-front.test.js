@@ -328,6 +328,29 @@ test('front: Internationals: a followed nation narrows qualifiers and friendlies
     clearGames();
 });
 
+test('#546: front and the Cricket page: following Australia keeps other nations\' tours out though Australia plays no match for days, women\'s too', async () => {
+    clearGames();
+    const now = Date.now(), tour = 'Oman tour of Nepal', icc = 'ICC Cricket World Cup League 2';
+    const match = (n, league, days, sides, competition) => ({ ...game(`espn:cricket/${n}:${n}`, league, now + days * 24 * H + H, sides.map(([id, name]) => team(id, name)), scheduled), competition, format: 'odi' });
+    for (const [league, w] of [['Cricket', ''], ["Women's Cricket", ' Women']]) {
+        clearGames();
+        // as the collector keeps it: only who plays in the next three days
+        sql().prepare('INSERT OR REPLACE INTO sport_fixture_teams (league, data, updated_at) VALUES (?, ?, ?)').run(league, JSON.stringify([{ id: '33', displayName: `Nepal${w}` }, { id: '37', displayName: `Oman${w}` }]), now);
+        const games = [match(9101, league, 0, [['33', `Nepal${w}`], ['37', `Oman${w}`]], tour), match(9102, league, 0, [['33', `Nepal${w}`], ['37', `Oman${w}`]], icc),
+            match(9103, league, 10, [['2', `Australia${w}`], ['1', `England${w}`]], 'The Ashes')];
+        dashboard.store().ingest(games, now - 100000);
+        const ids = async () => (await front()).games.map(g => g.id.split(':').pop()).sort();
+        const follow = teams => call('/api/sports/follows', { sports: [{ sport: 'Cricket', leagues: [league], teams }] });
+        await follow(['Australia']);
+        assert.deepEqual((await ids()).filter(id => id !== '9103'), ['9102'], `${league}: the ICC event alone`);
+        dashboard.store().ingest([match(9104, league, 0, [['2', `Australia${w}`], ['37', `Oman${w}`]], tour)], now - 90000);
+        assert.deepEqual((await ids()).filter(id => id !== '9103'), ['9102', '9104'], `${league}: and Australia's own`);
+        await follow(['Sydney Sixers']);
+        assert.deepEqual((await ids()).filter(id => id !== '9103'), ['9101', '9102', '9104'], `${league}: no nation followed`);
+    }
+    clearGames();
+});
+
 test('arrange: between live followed cards the one closest to finishing leads, by its end or the league\'s typical length', () => {
     const { arrange } = load('services/sportFront.mts');
     const now = Date.now();

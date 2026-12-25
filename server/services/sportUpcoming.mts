@@ -88,7 +88,6 @@ export interface UpcomingSources {
     registerImage(url: string): string | null;
     season(leagues: string[], from: number, to: number | null): OfficialGame[];
     roster(league: string): Parameters<typeof sportsFixtures.soundTeams>[0];
-    sides(league: string): string[];
     entryLists(): { league: string; players?: string[] | undefined }[];
     competitionLogo(league: string): string | null;
 }
@@ -337,8 +336,7 @@ function addSeason(items: Map<string, Found>, prefs: Prefs, { league, horizon, t
         wanted.add(l);
         if (!s.teams?.length) continue;
         names[l] = s.teams;
-        // by the sides of its stored games too: cricket's stored roster is only who plays in the next three days
-        if (sportGroups.isGroup(l) && sportGroups.followsNation(l, s.teams, [...sportGroups.storedRoster(l), ...src.sides(l).map(name => ({ name }))])) narrowed.add(l);
+        if (sportGroups.isGroup(l) && sportGroups.followsNation(l, s.teams)) narrowed.add(l);
     }
     if (!wanted.size) return;
     const listedBy = Object.keys(names).some(l => MOTOR.has(l)) ? sportCards.driversListed(src.entryLists()) : new Map<string, Set<string>>();
@@ -349,7 +347,7 @@ function addSeason(items: Map<string, Found>, prefs: Prefs, { league, horizon, t
         if (items.has(g.id) || (g.start < horizon && !sessions)) continue;
         if (g.competitors.length === 2 && g.competitors.every(c => officialGames.undecided(c.name))) continue; // a bracket's empty places, all alike
         const matches = sportCards.followMatchesFor(g, names, listedBy, true); // by names known before any result, as with scores hidden
-        if (narrowed.has(g.league) && !matches.length && !sportGroups.isTournament(g)) continue;
+        if (narrowed.has(g.league) && !matches.length && !sportGroups.isTournament(g) && !sportGroups.playsFor(g.league, names[g.league], g.competitors.map(c => [c.name, ...(c.aliases || [])]))) continue;
         const shared = { league: g.league, start: g.start, status: 'scheduled', followed: matches.length > 0, competitionLogo: null, channels: [], listed: false };
         const found = { game: g, names: new Set(matches.map(m => m.name)) };
         if (!kind && !MOTOR.has(g.league)) {
@@ -444,7 +442,6 @@ function defaultSources({ userId, now, events, ended }: { userId: number; now: n
         registerImage: (u) => logoCache.registerLogo(u),
         season: (leagues, from, to) => seasonStore.coming(leagues, from, to),
         roster: (league) => { try { return sportsFixtures.teamsOf(league); } catch { return []; } },
-        sides: (league) => officialGames.sidesOf(league),
         entryLists: () => sportsDashboard.store().catalog(),
         competitionLogo: (league) => (logos ??= sportFront.leagueLogos(sportsDashboard.store()))(league) ?? null
     };

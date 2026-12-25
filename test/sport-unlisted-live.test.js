@@ -47,6 +47,29 @@ test('a final ESPN does not list: off the viewer\'s list until it starts, then o
     assert.deepEqual(await served(AIRS + 60e3), [[SHOWN, 'event']], 'on now, says the guide');
 });
 
+test('#505: a competition\'s page leaves it out until it starts too, also one beside a listing of the broadcast alone', async () => {
+    const page = async now => titles(await events.leagueEvents({ league: 'AFL', from: NOW, to: NOW + 48 * H, now }));
+    assert.deepEqual(await page(NOW), []);
+    assert.deepEqual(await page(AIRS + 60e3), [[SHOWN, 'event']]);
+    const d = sqlite.getDb(), id = 'also';
+    d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, tvg_id, is_hidden, stream_url)
+        VALUES (?, ?, 'pos_2', 'live', 'Also', 'Sport', 2, ?, ?, 0, 'http://provider.invalid/2.ts')`).run(`${source.id}:pos_2`, source.id, id, id);
+    d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags) VALUES (?, ?, ?, ?, 'AFL Premiership Football', '["Sport","AFL"]', ?)`)
+        .run(id, source.id, AIRS, AIRS + 3 * H, FLAGS.LIVE);
+    events.reset();
+    try {
+        assert.deepEqual(await page(NOW), []);
+        assert.deepEqual(titles((await events.eventsFor({ hours: 12, now: NOW })).events), []);
+        assert.deepEqual(await page(AIRS + 60e3), [[SHOWN, 'event']]);
+        const at = events.liveAirings().get(`${source.id}:also`);
+        assert.deepEqual(at?.map(([start]) => start), [AIRS], 'the Guide still marks that channel');
+    } finally {
+        d.prepare("DELETE FROM playlist_items WHERE item_id = 'pos_2'").run();
+        d.prepare("DELETE FROM epg_programs WHERE channel_id = 'also'").run();
+        events.reset();
+    }
+});
+
 test('one the guide does not flag live is an ordinary repeat, and stays on the list', async () => {
     const list = JSON.parse((await events.eventsResponse({ hours: 48, now: NOW })).body).events;
     assert.deepEqual(list.map(e => [e.kind, e.start]), [['replay', AIRS + 24 * H]]);
