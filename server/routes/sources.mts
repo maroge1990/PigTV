@@ -325,6 +325,7 @@ router.put('/:id', async (req, res) => {
             password: password !== undefined ? password : existing.password,
             ...checked.fields
         }));
+        if (updated && !providerAccounts.sameLogin(existing, updated)) providerAccounts.loginChanged(existing.id); // #632
         // Trigger Sync (if critical fields changed? safely just trigger it). 0172: except when the
         // request only touched the failover order; that changes nothing a sync reads, and a
         // backup's sync is a big one.
