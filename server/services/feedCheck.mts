@@ -7,8 +7,8 @@
  * an unchanged feed is a 304 and no download at all), and a SHA-256 of the bytes always. The caller parses the file,
  * and only after its write succeeded calls `commit()`, so a failed, held or empty sync never becomes "the last good".
  *
- * The fingerprint is stored in `meta` under `feed:<sourceId>:<kind>`, with a hash of the address: change it and the
- * next sync is a full one.
+ * The fingerprint is stored in `meta` under `feed:<sourceId>:<kind>`, with a hash of the address (and of READ_AS):
+ * change it and the next sync is a full one.
  */
 import crypto from 'crypto';
 import fs from 'fs';
@@ -24,6 +24,8 @@ const { pipeline } = streamPromises;
 const { getDb } = sqlite;
 
 const sha = (s: unknown) => crypto.createHash('sha256').update(String(s)).digest('hex');
+/** #631: raised when a feed is read another way than before, so one that has not changed is read once more. ('' as before there were any.) */
+const READ_AS = { playlist: '2', guide: '' };
 const metaKey = (sourceId: number | string, kind: string) => `feed:${sourceId}:${kind}`;
 
 function stored(sourceId: number | string, kind: string) {
@@ -62,7 +64,7 @@ function remember(sourceId: number | string, kind: string, hash: string) {
  * Resolves to { unchanged: true, how } or { unchanged: false, file, contentType, commit(), discard() }.
  */
 async function fetchFeed({ sourceId, kind, url, compare = false, hasRows = true }: { sourceId: number | string; kind: 'playlist' | 'guide'; url: string; compare?: boolean; hasRows?: boolean }) {
-    const scopeHash = sha(`${url}\n`);
+    const scopeHash = sha(`${url}\n${READ_AS[kind]}`);
     const last = compare && hasRows ? stored(sourceId, kind) : null;
     const usable = last && last.scope === scopeHash ? last : null;
     const headers: Record<string, string> = {};
