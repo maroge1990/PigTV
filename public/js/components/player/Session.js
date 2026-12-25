@@ -210,7 +210,8 @@ Object.assign(VideoPlayer.prototype, {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ scheduleId: prompt.scheduleId })
                 });
-                if (sent.ok) unsent = null;
+                // 200 with success:false means nothing was recorded (no stream of this viewer's just then)
+                if (sent.ok && (await sent.json()).success === true) unsent = null;
             }
         } catch (err) {
             // A coordination failure must never interrupt playback.

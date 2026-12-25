@@ -245,3 +245,16 @@ test('#508: after stopping, playing again is asked again', async () => {
     h.player.abandonPrompt();
     await again;
 });
+
+test('#508: an answer the server did not record lets the question come back', async () => {
+    const h = harness({ responses: [DUE, { status: 200, body: { success: false } }, DUE] });
+    const done = h.player.checkConflict();
+    await tick();
+    h.banner().querySelector('.btn-secondary').click();
+    await done;
+    const again = h.player.checkConflict();
+    await tick();
+    assert.ok(h.banner(), 'asked again');
+    h.player.abandonPrompt();
+    await again;
+});
