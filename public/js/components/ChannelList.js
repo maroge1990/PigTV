@@ -40,10 +40,20 @@ class ChannelList {
         return `${channel.sourceId}:${channel.stableId || channel.id}`;
     }
 
-    findChannel(sourceId, channelId) {
-        return this.channels.find(c =>
-            String(c.id) === String(channelId) &&
+    /**
+     * The channel chosen somewhere else (the guide, search, a saved one): by its `stableId` where it has one. An M3U id is a
+     * line in the provider's list, so after an update it can be another channel's here or there (#657).
+     */
+    findChannel(sourceId, channelId, stableId = null) {
+        const same = this.channels.filter(c => (stableId ? String(c.stableId) === String(stableId) : String(c.id) === String(channelId)) &&
             (sourceId === undefined || sourceId === null || sourceId === '' || String(c.sourceId) === String(sourceId)));
+        return same.find(c => String(c.id) === String(channelId)) || same[0];
+    }
+
+    /** For App.openPlayer: the channels, read again when that one is not among those read before (#657). */
+    async loadFor(sourceId, channelId, stableId = null) {
+        if (!this.channels.length) await this.loadChannels();
+        else if (!this.findChannel(sourceId, channelId, stableId)) await this.reload();
     }
 
     init() {
@@ -357,7 +367,7 @@ class ChannelList {
 
     /** Play a channel (`game`: as the feed of that live game, which keeps the games list). */
     async selectChannel(dataset, { game = null, channel: given = null } = {}) {
-        const channel = this.findChannel(dataset.sourceId, dataset.channelId) || given;
+        const channel = this.findChannel(dataset.sourceId, dataset.channelId, dataset.stableId) || given;
         if (!channel) return;
         this.currentChannel = channel;
         // #334: a channel chosen anywhere but the games list (the guide, search, the last channel) ends games mode

@@ -7,15 +7,15 @@ train up to 1.7.0 is in [`ROADMAP-2026-12-14.md`](docs/archive/ROADMAP-2026-12-1
 
 ## Current state
 
-*Overwritten whenever the plan changes. App lines: 24 Dec 2026, morning Sydney; server lines: 23 Dec.*
+*Overwritten whenever the plan changes. App lines: 25 Dec 2026, midday Sydney; server lines: 23 Dec.*
 
 - **The platform is being restructured, and new features are frozen until it is done** (Mark, 21 Dec). The plan and its decisions:
   [`docs/specs/restructure-plan.md`](docs/specs/restructure-plan.md). A move keeps behaviour the same; a fix or an
   improvement is its own later commit.
 - **Server:** main is 4.3.7 (build 1183), converted to TypeScript. It has been live since 23 Dec, installed by its exact
   image ID; `:latest` comes back when the restructure ends (plan, decision 9).
-- **App:** main is 1.26.0 (build 826). The move, the split into areas, the quicker tests, the page data split and the shared look
-  are done.
+- **App:** main is 1.30.0 (build 856). The move, the split into areas, the quicker tests, the page data split and the look fixes
+  for every area are done.
 - **The Mac is one lane:** one job on it at a time, in the order below.
 
 ## Order of work
@@ -26,12 +26,14 @@ protection, bugs found by the rewrite, web fixes, deleting a provider safely.
 
 **App,** each its own build:
 
-1. **What people see, one area per build:** 1.27.0 Recordings · 1.28.0 Player · 1.29.0 TV Guide and Search · 1.30.0 Settings
-   and setup · then the new iPhone Sport home and the other new iPhone screens.
+1. **What people see, up to three areas per build, each area its own commit (Mark, 25 Dec):** 1.31.0 the new iPhone Sport home ·
+   1.32.0 the new iPhone Recordings, TV Guide and Search · the new iPhone Settings and Player · app alerts · the audits' fixes in
+   two builds. The internal work left goes in small steps, in front of a build that changes the same code.
 2. **Tests:** one full run per TestFlight. Once the short level is proven, a fixes-only version (0.0.1) runs the changed area plus
    a smoke check (for shared code, every area that uses it), with a full run each night; features keep the full run.
+   Each build is tested on GitHub's Macs one step ahead; the MacBook's full run decides and uploads (Mark, 25 Dec).
 
-**After the restructure:** the iPhone and web designs Mark picked on 22 Dec, then app notifications.
+**After the restructure:** the web design Mark picked on 22 Dec.
 
 Every TestFlight bumps the app version and every server release bumps `package.json` (patch = fixes only, minor = features or design,
 major = a rework that needs a new server). Each build gets its own thread with its scope frozen when it starts; new

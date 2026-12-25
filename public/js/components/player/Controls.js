@@ -35,14 +35,6 @@ Object.assign(VideoPlayer.prototype, {
             window.addEventListener('resize', updateIosUiBottom);
         }
 
-        // iOS: use custom --vh unit to avoid 100vh issues with dynamic toolbar
-        const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent);
-        if (isIOS && this.container) {
-            const vh = window.innerHeight * 0.01;
-            document.documentElement.style.setProperty('--vh', `${vh}px`);
-            this.container.style.height = 'calc(var(--vh) * 100)';
-        }
-
         const btnPlay = document.getElementById('btn-play');
         const btnMute = document.getElementById('btn-mute');
         const btnFullscreen = document.getElementById('btn-fullscreen');
@@ -141,12 +133,7 @@ Object.assign(VideoPlayer.prototype, {
 
         btnMute?.addEventListener('click', (e) => {
             e.stopPropagation();
-            if (this.video.muted) {
-                this.video.muted = false;
-                this.video.volume = (parseInt(volumeSlider?.value || 80) / 100) || 0.8;
-            } else {
-                this.video.muted = true;
-            }
+            this.toggleMute();
             updateVolumeUI();
         });
 
@@ -252,6 +239,12 @@ Object.assign(VideoPlayer.prototype, {
         // Initial state
         updatePlayUI();
         updateVolumeUI();
+    },
+
+    /** Sound off, or back at the volume it had (80% when that was turned right down). */
+    toggleMute() {
+        this.video.muted = !this.video.muted;
+        if (!this.video.muted && this.video.volume === 0) this.video.volume = 0.8;
     },
 
     /**
@@ -389,7 +382,9 @@ Object.assign(VideoPlayer.prototype, {
         // #320: the keys belong to the player. On the Guide, Recordings, Settings or Sport the player is hidden, and
         // its volume and play state are not changed from there.
         if (window.app && window.app.currentPage !== 'live') return;
-        if (document.activeElement.tagName === 'INPUT') return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return; // the browser's own (Ctrl+F, Alt+←)
+        const field = document.activeElement;
+        if (field.tagName === 'INPUT' && (field.type !== 'range' || VideoPlayer.SLIDER_KEYS.includes(e.key))) return;
         if (e.key !== 'Escape' && e.key !== 'i') this.showControls?.(); // the way back to them without a mouse
         // Space on a focused control is that control's (F4), not play/pause.
         if (e.key === ' ' && e.target?.closest?.('button, [data-key-activate], select, textarea')) return;
@@ -406,7 +401,7 @@ Object.assign(VideoPlayer.prototype, {
                 break;
             case 'm':
                 e.preventDefault();
-                this.video.muted = !this.video.muted;
+                this.toggleMute();
                 break;
             // ↑ and ↓ change the channel: LivePage's.
             case 'Escape':
@@ -436,8 +431,8 @@ Object.assign(VideoPlayer.prototype, {
                 break;
             case 'l':
             case 'Backspace':
-                // #321: Last channel (only on the player, as every key here); Ctrl/Cmd/Alt+L stay the browser's (address bar)
-                if (e.ctrlKey || e.metaKey || e.altKey || !this.previousChannel()) break;
+                // #321: Last channel (only on the player, as every key here)
+                if (!this.previousChannel()) break;
                 e.preventDefault();
                 this.lastChannel();
                 break;
@@ -460,6 +455,8 @@ Object.assign(VideoPlayer.prototype, {
 });
 
 Object.assign(VideoPlayer, {
+    /** The keys that move the volume slider while it has the focus; every other key is still the player's (#660). */
+    SLIDER_KEYS: ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'],
     /** Up to this many seconds behind where the stream normally plays is still live: more than a 4 s segment, less than one press of Back 10. */
     LIVE_WITHIN_S: 8,
     /**

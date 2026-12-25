@@ -39,16 +39,19 @@ Object.assign(VideoPlayer.prototype, {
 
     /**
      * Now/next for the current channel: the guide's loaded window (0121:
-     * /api/library/guide), else the channel row's own now/next.
+     * /api/library/guide), else the channel row's own now/next. Said again when that ends or the next begins (#659).
      */
     async fetchEpgData(channel) {
+        clearTimeout(this._programmeTimer);
         if (!channel) return;
         try {
             const now = Date.now();
             const programmes = window.app?.epgGuide?.getProgrammesFor?.(channel) || [];
             const current = programmes.find(p => p.startMs <= now && p.stopMs > now)
-                || (channel.now && channel.now.startTime <= now && channel.now.endTime > now
-                    ? { title: channel.now.title, start: channel.now.startTime, stop: channel.now.endTime, description: '' } : null);
+                || [channel.now, channel.next].filter(p => p && p.startTime <= now && p.endTime > now)
+                    .map(p => ({ title: p.title, start: p.startTime, stop: p.endTime, description: '' }))[0];
+            const times = current ? [current.stopMs ?? current.stop] : [...programmes.map(p => p.startMs), channel.next?.startTime];
+            this.sayAgainAt(channel, Math.min(...times.filter(t => t > now)));
             if (!current) {
                 this.updateNowPlaying(channel, null);
                 return;
@@ -64,6 +67,15 @@ Object.assign(VideoPlayer.prototype, {
         } catch (err) {
             console.log('EPG data not available:', err.message);
         }
+    },
+
+    /** The next programme begins at `at` (ms; Infinity: not known): what is on is read again then, while this channel plays. */
+    sayAgainAt(channel, at) {
+        if (!Number.isFinite(at)) return;
+        // a moment later, so that it has begun; a day at most, as a timer cannot wait for ever
+        this._programmeTimer = setTimeout(() => {
+            if (this._playing && this.currentChannel === channel) this.fetchEpgData(channel);
+        }, Math.min(at - Date.now() + 500, 24 * 3600 * 1000));
     },
 
     /**
@@ -89,7 +101,7 @@ Object.assign(VideoPlayer.prototype, {
         const key = this.lastChannelKey();
         if (!key || !channel) return;
         try {
-            localStorage.setItem(key, JSON.stringify({ sourceId: channel.sourceId, id: channel.id }));
+            localStorage.setItem(key, JSON.stringify({ sourceId: channel.sourceId, id: channel.id, stableId: channel.stableId }));
         } catch (err) { /* storage may be blocked: the channel is simply not remembered */ }
     },
 
@@ -110,7 +122,7 @@ Object.assign(VideoPlayer.prototype, {
         const key = this.lastChannelKey();
         if (!key || !channel) return;
         try {
-            sessionStorage.setItem('pigtv_was_watching', JSON.stringify({ key, sourceId: channel.sourceId, id: channel.id, name: channel.name || channel.tvgName || '' }));
+            sessionStorage.setItem('pigtv_was_watching', JSON.stringify({ key, sourceId: channel.sourceId, id: channel.id, stableId: channel.stableId, name: channel.name || channel.tvgName || '' }));
         } catch (err) { /* storage may be blocked: nothing is offered */ }
     },
 
@@ -125,9 +137,9 @@ Object.assign(VideoPlayer.prototype, {
     },
 
     async watchAgain(saved) {
-        const app = window.app;
-        try { if (!(await app.openPlayer())) return undefined; } catch (err) { return UI.toast('The channels could not be loaded. Try again.', { kind: 'error' }); }
-        if (app.channelList.findChannel(saved.sourceId, saved.id)) return app.channelList.selectChannel({ sourceId: saved.sourceId, channelId: saved.id });
+        const app = window.app, list = app.channelList;
+        try { if (!(await app.openPlayer(() => list.loadFor(saved.sourceId, saved.id, saved.stableId)))) return undefined; } catch (err) { return UI.toast('The channels could not be loaded. Try again.', { kind: 'error' }); }
+        if (list.findChannel(saved.sourceId, saved.id, saved.stableId)) return list.selectChannel({ sourceId: saved.sourceId, channelId: saved.id, stableId: saved.stableId });
         UI.toast('That channel isn’t in your channel list any more.', { kind: 'error' });
         return app.leavePlayer();
     },
@@ -136,7 +148,7 @@ Object.assign(VideoPlayer.prototype, {
     savedChannel() {
         const saved = this.recallChannel();
         const list = window.app && window.app.channelList;
-        return (saved && list && list.findChannel(saved.sourceId, saved.id)) || null;
+        return (saved && list && list.findChannel(saved.sourceId, saved.id, saved.stableId)) || null;
     },
 
     offerResumeFor(channel) {
@@ -172,7 +184,7 @@ Object.assign(VideoPlayer.prototype, {
         this._resumeChannel = null;
         if (!channel) return;
         const list = window.app && window.app.channelList;
-        if (list) list.selectChannel({ channelId: channel.id, sourceId: channel.sourceId });
+        if (list) list.selectChannel({ channelId: channel.id, sourceId: channel.sourceId, stableId: channel.stableId });
         else this.play(channel, null);
     },
 

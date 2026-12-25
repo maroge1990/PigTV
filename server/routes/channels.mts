@@ -6,6 +6,7 @@ import * as libraryRev from '../services/libraryRev.mts';
 import syncService from '../services/syncService.mts';
 import { refreshChannelNumbers } from '../services/channelNumbers.mts';
 import * as hiddenChannels from '../services/hiddenChannels.mts';
+import { LIST_CHANGED } from '../services/listedChannel.mts';
 import type { Db } from '../db/types.mts';
 
 const router = express.Router();
@@ -13,7 +14,24 @@ const { getDb } = sqlite;
 const { bumpLibraryRev } = libraryRev;
 
 /** One thing to hide or show, as the web sends it (unchecked: a list may hold anything). */
-interface Item { sourceId: number | string; itemType: string; itemId: string }
+interface Item { sourceId: number | string; itemType: string; itemId: string; categoryId?: string | null; key?: string; name?: string; lines?: number; copies?: number }
+
+/**
+ * #656: the items as the list has them now. A channel sent with its group, `key` and name (GET /api/sources/:id/catalogue) is
+ * found by those, wherever it sits; its item id is a list position that may hold another channel since the page was
+ * read. Null when one is not listed there any more: nothing may be written then.
+ */
+function asListedNow(db: Db, items: Item[]): Item[] | null {
+    const find = hiddenChannels.finder(db);
+    const now: Item[] = [];
+    for (const i of items) {
+        if (i?.itemType !== 'channel' || typeof i.key !== 'string') { now.push(i); continue; }
+        const itemId = find(Number(i.sourceId), i.categoryId, i.key, i);
+        if (itemId === null) return null;
+        now.push({ ...i, itemId });
+    }
+    return now;
+}
 
 /**
  * #167: a sync rewrites a playlist's rows in batches and moves their hidden flags back onto the right channels only at
@@ -138,11 +156,13 @@ function dismissGroups(db: Db, items: Item[]): void {
 // Bulk Hide
 router.post('/hide/bulk', requireAdmin, async (req, res) => {
     try {
-        const { items } = req.body as { items: Item[] };
-        if (!Array.isArray(items)) return res.status(400).json({ error: 'items array required' });
-        if (refuseWhileSyncing(res, items.map(i => i && i.sourceId))) return;
+        const { items: sent } = req.body as { items: Item[] };
+        if (!Array.isArray(sent)) return res.status(400).json({ error: 'items array required' });
+        if (refuseWhileSyncing(res, sent.map(i => i && i.sourceId))) return;
 
         const db: Db = getDb();
+        const items = asListedNow(db, sent);
+        if (!items) return res.status(409).json(LIST_CHANGED);
 
         // Prepare statements once
         const hideCat = db.prepare('UPDATE categories SET is_hidden = 1 WHERE source_id = ? AND type = ? AND category_id = ?');
@@ -186,11 +206,13 @@ router.post('/hide/bulk', requireAdmin, async (req, res) => {
 // Bulk Show
 router.post('/show/bulk', requireAdmin, async (req, res) => {
     try {
-        const { items } = req.body as { items: Item[] };
-        if (!Array.isArray(items)) return res.status(400).json({ error: 'items array required' });
-        if (refuseWhileSyncing(res, items.map(i => i && i.sourceId))) return;
+        const { items: sent } = req.body as { items: Item[] };
+        if (!Array.isArray(sent)) return res.status(400).json({ error: 'items array required' });
+        if (refuseWhileSyncing(res, sent.map(i => i && i.sourceId))) return;
 
         const db: Db = getDb();
+        const items = asListedNow(db, sent);
+        if (!items) return res.status(409).json(LIST_CHANGED);
 
         // Prepare statements once
         const showCat = db.prepare('UPDATE categories SET is_hidden = 0 WHERE source_id = ? AND type = ? AND category_id = ?');

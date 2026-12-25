@@ -397,7 +397,7 @@ class SearchPage {
         if (title) UI.toast(`${title} isn’t on now.`);
         this.render();
     }
-    watch(channel) { return this.app.epgGuide.playChannel(channel.name, channel.id, channel.sourceId); }
+    watch(channel) { return this.app.epgGuide.playChannel(channel.name, channel.id, channel.sourceId, channel.stableId); }
 
     /** A row's ⋯ menu; `of`: its id, or the row. Empty for a team. */
     menuItems(of) {

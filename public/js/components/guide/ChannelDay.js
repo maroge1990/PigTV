@@ -16,7 +16,7 @@ Object.assign(EpgGuide.prototype, {
     showChannelMenu(channel, tile) {
         if (!channel || !tile) return;
         UI.menu.open(tile, [
-            { label: 'Watch', run: () => this.playChannel(channel.name, channel.id, channel.sourceId) },
+            { label: 'Watch', run: () => this.playChannel(channel.name, channel.id, channel.sourceId, channel.stableId) },
             { label: 'Programmes', run: () => this.showChannelDay(channel) },
             { label: this.favouriteText(channel), run: () => this.switchFavourite(channel) }
         ], { label: channel.name });
@@ -28,7 +28,7 @@ Object.assign(EpgGuide.prototype, {
         const origin = this.focusIdentity();
         let next = false; // something else opens in this pop-up's place
         const now = Date.now(), list = (channel.programmes || []).filter(p => p.stopMs > now);
-        const watch = () => { next = true; return this.playChannel(channel.name, channel.id, channel.sourceId); };
+        const watch = () => { next = true; return this.playChannel(channel.name, channel.id, channel.sourceId, channel.stableId); };
         const spec = () => {
             let day = UI.date(now);
             const rows = [{ label: 'Favourite', on: this.isFavourite(channel), stay: true, run: async () => { await this.switchFavourite(channel); if (popUp.el.open) popUp.update(spec()); } }];

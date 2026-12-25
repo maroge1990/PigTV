@@ -288,7 +288,7 @@ onwards are not verified yet.
 - **Labels only**: `library/guide` and `/channels` keep the provider's order, which groups channels under its
   placeholder channels (Mark, 24 Sept; 0139).
 - Admin (web only): `GET /api/lineup` → `[{sourceId, id, stableId, name, number, category}]`; `PUT /api/lineup/numbers`
-  `{numbers: [{sourceId, id, number}]}` → `{success}`; a duplicate is a 400.
+  `{numbers: [{sourceId, id, stableId, name, number}]}` → `{success}`; a duplicate is a 400, a channel no longer listed a 409.
 - Apple: small muted text after the name, never over a logo, not in the Top Shelf title; channel up/down follows guide
   order; no number entry on tvOS; iOS has "Go to number".
 

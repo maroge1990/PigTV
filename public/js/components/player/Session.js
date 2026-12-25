@@ -148,9 +148,8 @@ Object.assign(VideoPlayer.prototype, {
 
     /** PB5: give back a session started for a play that was stopped or replaced meanwhile. */
     releaseSession(sessionId) {
-        try {
-            API.authFetch(`/api/transcode/${sessionId}`, { method: 'DELETE' });
-        } catch (err) { /* best effort, as stopTranscodeSession */ }
+        API.authFetch(`/api/transcode/${sessionId}`, { method: 'DELETE' })
+            .catch(() => { /* best effort, as stopTranscodeSession */ });
     },
 
     /**
@@ -262,16 +261,12 @@ Object.assign(VideoPlayer.prototype, {
     async stopTranscodeSession({ keepalive = false } = {}) {
         if (this.currentSessionId) {
             console.log('[Player] Stopping transcode session:', this.currentSessionId);
-            try {
-                // Fire and forget cleanup
-                API.authFetch(`/api/transcode/${this.currentSessionId}`, {
-                    method: 'DELETE',
-                    // The page is going (#320): keepalive lets the browser finish this request after it has gone.
-                    ...(keepalive ? { keepalive: true } : {})
-                });
-            } catch (err) {
-                console.error('Failed to stop session:', err);
-            }
+            // Fire and forget cleanup
+            API.authFetch(`/api/transcode/${this.currentSessionId}`, {
+                method: 'DELETE',
+                // The page is going (#320): keepalive lets the browser finish this request after it has gone.
+                ...(keepalive ? { keepalive: true } : {})
+            }).catch(err => console.error('Failed to stop session:', err));
             this.currentSessionId = null;
         }
     }

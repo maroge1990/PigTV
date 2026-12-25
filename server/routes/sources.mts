@@ -15,6 +15,7 @@ import * as providerAccounts from '../services/providerAccounts.mts';
 import * as redactApi from '../redact.mts';
 import * as sourceTest from '../services/sourceTest.mts';
 import * as backupChannels from '../services/backupChannels.mts';
+import * as hiddenChannels from '../services/hiddenChannels.mts';
 import * as providerPromotion from '../services/providerPromotion.mts';
 import * as providerRemoval from '../services/providerRemoval.mts';
 import { createRequire } from 'node:module';
@@ -122,8 +123,9 @@ router.use(requireAdmin);
  * Everything the Sources screen's category/channel picker needs, straight from
  * SQLite, hidden items included (the picker is where they are unhidden):
  *   { categories: [{id, name, hidden, channelCount, sport}],
- *     channels:   [{id, name, categoryId, hidden, number}] }
- * both in the provider's order. `hidden` is the item's own flag; `channelCount`
+ *     channels:   [{id, key, name, categoryId, hidden, number}],
+ *     syncing: a sync is rewriting them now, so the hidden flags are not all back in place (#661) }
+ * both in the provider's order. `key` with the group names the channel wherever the list moves it (#656). `hidden` is the item's own flag; `channelCount`
  * counts every channel in the category, hidden or not; `number` is the channel
  * number (0117), null when it has none. Replaces the picker's use of the
  * Xtream-emulation routes (roadmap W2.1); the web moves onto it separately.
@@ -157,20 +159,22 @@ router.get('/:id/catalogue', async (req, res) => {
             channelCount: c.channel_count,
             sport: sportCategories.isSport(sourceId, c.category_id) // 0146 (C-H)
         }));
+        const keys = hiddenChannels.keysByRow(db, sourceId); // #656
         const channels = db.prepare(`
-            SELECT p.item_id, p.name, p.category_id, p.is_hidden, n.number
+            SELECT p.id, p.item_id, p.name, p.category_id, p.is_hidden, n.number
             FROM playlist_items p
             ${NUMBER_JOIN}
             WHERE p.source_id = ? AND p.type = 'live'
             ORDER BY CASE WHEN p.sort_order IS NULL THEN 1 ELSE 0 END, p.sort_order ASC, p.name ASC
         `).all(sourceId).map((ch: any) => ({
             id: ch.item_id,
+            key: keys.get(ch.id),
             name: ch.name,
             categoryId: ch.category_id,
             hidden: ch.is_hidden === 1,
             number: ch.number ?? null
         }));
-        res.json({ categories, channels });
+        res.json({ categories, channels, syncing: syncService.isSyncing(sourceId) });
     } catch (err) {
         console.error('Error getting source catalogue:', err);
         res.status(500).json({ error: 'Failed to get source catalogue' });

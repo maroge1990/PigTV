@@ -5,7 +5,7 @@
       "method": "POST",
       "path": "/api/auth/login",
       "sites": [
-        "public/login.html:297"
+        "public/login.html:286"
       ],
       "why": "fetch(endpoint, { method: 'POST' }): the path is a variable (login or first-run setup)"
     },
@@ -13,7 +13,7 @@
       "method": "POST",
       "path": "/api/auth/setup",
       "sites": [
-        "public/login.html:297"
+        "public/login.html:286"
       ],
       "why": "as above, in setup mode"
     },

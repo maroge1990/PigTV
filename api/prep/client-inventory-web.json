@@ -21,7 +21,7 @@
         "literal"
       ],
       "sites": [
-        "public/login.html:297"
+        "public/login.html:286"
       ]
     },
     {
@@ -32,7 +32,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/app.js:280"
+        "public/js/app.js:275"
       ]
     },
     {
@@ -43,7 +43,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/app.js:242"
+        "public/js/app.js:237"
       ]
     },
     {
@@ -54,7 +54,7 @@
         "fetch"
       ],
       "sites": [
-        "public/login.html:264"
+        "public/login.html:253"
       ]
     },
     {
@@ -65,7 +65,7 @@
         "literal"
       ],
       "sites": [
-        "public/login.html:297"
+        "public/login.html:286"
       ]
     },
     {
@@ -557,7 +557,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/player/Session.js:205"
+        "public/js/components/player/Session.js:204"
       ]
     },
     {
@@ -568,7 +568,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/player/Session.js:178"
+        "public/js/components/player/Session.js:177"
       ]
     },
     {
@@ -1316,8 +1316,8 @@
       ],
       "sites": [
         "public/js/api.js:277",
-        "public/js/components/player/Session.js:152",
-        "public/js/components/player/Session.js:267"
+        "public/js/components/player/Session.js:151",
+        "public/js/components/player/Session.js:265"
       ]
     },
     {
@@ -1339,7 +1339,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/app.js:577"
+        "public/js/app.js:572"
       ]
     }
   ]

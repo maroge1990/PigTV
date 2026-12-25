@@ -285,10 +285,10 @@ textarea {
   flex-direction: column;
   height: 100vh;
   /* fallback */
-  height: 100dvh;
-  /* dynamic viewport height for modern browsers */
   height: -webkit-fill-available;
-  /* iOS Safari fallback */
+  /* iOS Safari before 15.4 */
+  height: 100dvh;
+  /* what is on the screen now, turned or not (#658) */
 }
 
 /* Typography */

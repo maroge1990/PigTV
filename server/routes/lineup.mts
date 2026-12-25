@@ -6,7 +6,9 @@
  *                                one row per visible channel (a cross-listed
  *                                channel once, at its first guide position),
  *                                ordered by number
- *   PUT /api/lineup/numbers   body {numbers: [{sourceId, id, number}]} -> {success}
+ *   PUT /api/lineup/numbers   body {numbers: [{sourceId, id, stableId, name, number}]} -> {success}
+ *                                stableId and name say which channel is meant when the list has moved
+ *                                since the page was read (#656); 409 when it is gone
  *
  * Renumbering validates everything before writing anything: each number a
  * positive integer, no number used twice in the request, and no number held by
@@ -19,6 +21,7 @@ import { requireAuth, requireAdmin } from '../auth.mts';
 import * as sqlite from '../db/sqlite.mts';
 import * as libraryRev from '../services/libraryRev.mts';
 import { CHANNEL_KEY_SQL, NUMBERED_SQL, NUMBER_JOIN, VISIBLE_SQL, ensureChannelNumbers } from '../services/channelNumbers.mts';
+import { LIST_CHANGED, listedNow } from '../services/listedChannel.mts';
 import type { Db } from '../db/types.mts';
 
 const router = express.Router();
@@ -91,7 +94,8 @@ router.put('/numbers', (req, res) => {
         }
         const sourceId = Number(entry.sourceId);
         const channel = Number.isInteger(sourceId) && typeof entry.id === 'string'
-            ? findChannel.get(sourceId, entry.id) : null;
+            ? findChannel.get(sourceId, listedNow(db, { sourceId, id: entry.id, stableId: entry.stableId, name: entry.name }) ?? '') : null;
+        if (!channel && (entry?.stableId || entry?.name)) return res.status(409).json(LIST_CHANGED);
         if (!channel) return res.status(400).json({ error: `Unknown channel ${entry?.sourceId}:${entry?.id}` });
 
         const identity = `${channel.source_id}\u0000${channel.channel_key}`;

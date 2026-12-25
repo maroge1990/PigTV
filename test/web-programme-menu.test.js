@@ -51,14 +51,14 @@ const button = (document, id) => dialogEl(document).querySelector(`#${id}`);
 
 test('a programme on air offers Watch now as the one rose button, and plays it on Live TV', async () => {
     const { document, guide, played } = browser();
-    await guide.showProgramDetails(programme());
+    await guide.showProgramDetails(programme({ stableId: 's4' }));
     const watch = button(document, 'modal-watch');
     assert.ok(watch, 'Watch now');
     assert.ok(watch.classList.contains('btn-primary'));
     assert.equal(dialogEl(document).querySelectorAll('.btn-primary').length, 1, 'only one rose button');
     assert.ok(button(document, 'modal-record'), 'Record is a row');
     watch.onclick({});
-    assert.deepEqual(played, [['ABC', 'pos_4', '1']]);
+    assert.deepEqual(played, [['ABC', 'pos_4', '1', 's4']]);
     assert.equal(dialogEl(document), undefined, 'the menu closes');
 });
 

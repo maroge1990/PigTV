@@ -84,14 +84,13 @@ Object.assign(EpgGuide.prototype, {
         if (onAir) {
             actions['modal-watch'] = () => {
                 close();
-                return this.playChannel(data.channelName, data.channelId, data.sourceId);
+                return this.playChannel(data.channelName, data.channelId, data.sourceId, data.stableId);
             };
         }
         if (scheduled) {
             // #417: cancels and stops go to the cancel-only route, never the DELETE (which would remove one that failed or
             // was missed meanwhile with its failed recordings and files); nothing left to cancel (409 `ended`, 410) is said
             // plainly and the Guide shows what the server holds.
-            const ended = (err) => !!err && (err.status === 410 || (err.status === 409 && err.code === 'ended'));
             const endedText = `${data.title} had already ended, so there was nothing to cancel.`;
             // (a second press while the first is being checked would cancel it twice, and lose its Undo: alone)
             actions['modal-cancel-recording'] = alone(async () => {
@@ -103,7 +102,7 @@ Object.assign(EpgGuide.prototype, {
                         await API.recordings.cancelScheduled(scheduled.id);
                         UI.toast(`Recording stopped: ${data.title}`);
                     } catch (err) {
-                        if (ended(err)) UI.toast(endedText);
+                        if (API.recordings.nothingToCancel(err)) UI.toast(endedText);
                         else UI.toast(UI.errorText(err, 'Could not stop the recording.'), { kind: 'error' });
                     }
                     await this.loadSchedules();
@@ -160,7 +159,7 @@ Object.assign(EpgGuide.prototype, {
                         try { await sent; }
                         catch (err) {
                             const kept = API.recordings.notCancelled(err, data.title);
-                            if (!kept && !ended(err)) throw err;
+                            if (!kept && !API.recordings.nothingToCancel(err)) throw err;
                             UI.toast(kept || endedText);
                         }
                         finally { if (!leaving()) { await this.loadSchedules(); this.syncRecordingMarks?.(); } }

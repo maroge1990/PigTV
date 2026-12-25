@@ -14,6 +14,8 @@ class SourceManager {
         this.searchQuery = ''; // Search filter for content browser
         this.undoSnapshot = null; // #16: { sourceId, hidden } before the last save, for one-step Undo (#174: per provider)
         this.saving = false; // #175: one save at a time
+        this.recheck = null; // #661: { sourceId, hidden } when a save did not end well (readSavedAgain); `hidden`: the state before it
+        this.unplaced = null; // ticks waiting for a list that could not be read
 
         this.init();
     }
@@ -24,6 +26,115 @@ class SourceManager {
         if (this.hiddenSet.size !== this.originalHiddenSet.size) return true;
         for (const key of this.hiddenSet) if (!this.originalHiddenSet.has(key)) return true;
         return false;
+    }
+
+    /**
+     * Whether each group and channel of the list read is hidden in `set`, by its key in the sets (and `alias`, channelIds).
+     * What a list read later has besides these is not in the answer: lay() leaves it as it is.
+     */
+    stateIn(set) {
+        const state = new Map();
+        for (const g of this.treeData.groups) {
+            if (g.categoryId) state.set(`${this.groupItemType()}:${g.categoryId}`, set.has(`${this.groupItemType()}:${g.categoryId}`));
+            for (const i of g.items) {
+                const hidden = set.has(`${i.type}:${i.id}`), { keys, any } = this.stateKeys(i);
+                for (const key of keys) state.set(key, hidden);
+                if (any) state.set(any, state.has(any) && state.get(any) !== hidden ? null : hidden);
+            }
+        }
+        return state;
+    }
+
+    /**
+     * A channel's keys in such a state. One of several copies has its own only while there are as many, since which one went
+     * is not known; `any` is for all of that name at its address, null in the state when they differ.
+     */
+    stateKeys(i) {
+        const copies = i.seen?.copies > 1 ? `\n(${i.seen.copies})` : '';
+        return { keys: [i.id, i.alias].filter(Boolean).map(id => `${i.type}:${id}${copies}`),
+            any: i.alias ? `${i.type}:${i.alias.replace(/\n\d+$/, '\n*')}` : null };
+    }
+
+    /** Every tick as it is on the screen, changed or not. */
+    allTicks() {
+        return this.stateIn(this.hiddenSet);
+    }
+
+    /** The unsaved ones only. */
+    unsavedTicks() {
+        const saved = this.stateIn(this.originalHiddenSet);
+        return new Map([...this.allTicks()].filter(([key, hidden]) => saved.get(key) !== hidden));
+    }
+
+    /** `base` with `state` (stateIn) laid over it, for what is in the list read now. */
+    lay(base, state) {
+        const set = new Set(base);
+        const put = (key, hidden) => { if (hidden === true) set.add(key); else if (hidden === false) set.delete(key); };
+        for (const g of this.treeData.groups) {
+            if (g.categoryId) put(`${this.groupItemType()}:${g.categoryId}`, state.get(`${this.groupItemType()}:${g.categoryId}`));
+            for (const i of g.items) {
+                const { keys: [own, alias], any } = this.stateKeys(i);
+                put(`${i.type}:${i.id}`, state.get(own) ?? state.get(alias) ?? state.get(any));
+            }
+        }
+        return set;
+    }
+
+    /**
+     * What each channel read is known by here. Lines of one group that share an address (headings) have keys that only their
+     * order tells apart, so those go by their name, and by order only among lines of the same name.
+     * That name is the `alias` of the others: a line can come to share its address, or stop, between two readings.
+     */
+    static channelIds(channels) {
+        const shared = new Map(), lines = new Map(), seen = new Map(), ids = new Map(), aliases = new Map();
+        const address = (ch) => `${ch.categoryId ?? ''}\n${ch.key.replace(/#\d+$/, '')}`;
+        for (const ch of channels) {
+            if (!ch.key) continue;
+            const at = address(ch);
+            lines.set(at, (lines.get(at) || 0) + 1);
+            shared.set(at, (shared.get(at) || new Set()).add(ch.name));
+        }
+        for (const ch of channels) {
+            if (!ch.key) { ids.set(ch, String(ch.id)); continue; }
+            const at = address(ch), named = `${at}\n${ch.name}`, n = seen.get(named) || 0;
+            seen.set(named, n + 1);
+            aliases.set(ch, `${named}\n${n}`);
+            ids.set(ch, shared.get(at).size === 1 ? `${ch.categoryId ?? ''}\n${ch.key}` : `${named}\n${n}`);
+        }
+        const count = (ch) => ch.key && lines.get(address(ch)) > 1 ? { lines: lines.get(address(ch)), copies: seen.get(`${address(ch)}\n${ch.name}`) } : {};
+        return { idOf: (ch) => ids.get(ch), aliasOf: (ch) => aliases.get(ch), count };
+    }
+
+    /**
+     * #661: the save before this one ended half way, or its answer never came, so what is saved is not known. It is read
+     * again under the ticks on the screen; not during a sync, which has the flags part-way through moving. False: not read.
+     */
+    async readSavedAgain() {
+        const sourceId = this.treeData.sourceId;
+        this.saving = true;
+        try {
+            const read = await API.sources.catalogue(sourceId);
+            if (this.treeData.sourceId !== sourceId) return false;
+            if (read.syncing) {
+                UI.toast('Channels are being updated from the provider. Press Save again when the sync finishes.', { kind: 'error' });
+                return false;
+            }
+            await this.loadContentTree(sourceId, this.unplaced || this.allTicks(), read);
+            return true;
+        } catch (err) {
+            UI.toast(UI.errorText(err, 'Could not save the changes.'), { kind: 'error' });
+            return false;
+        } finally {
+            this.saving = false;
+        }
+    }
+
+    /**
+     * What the hide and show requests name an item by: a channel also by its group, key and name (#656), and how many
+     * lines, and of that name, share its address in the group when it is not the only one (hiddenChannels.mts, finder).
+     */
+    itemRequest(sourceId, item) {
+        return { sourceId, itemType: item.type, itemId: item.itemId, ...(item.key ? { categoryId: item.categoryId, key: item.key, name: item.name, ...item.seen } : {}) };
     }
 
     /** #16: the counts a save would apply: channels newly shown and newly hidden, and the total shown after. */
@@ -244,8 +355,11 @@ class SourceManager {
      * 0121 (W2.1): one request, GET /api/sources/:id/catalogue?type=live (0120) -
      * every category and channel of the source, hidden ones included, with their
      * hidden flags - instead of the Xtream-emulation routes plus /channels/hidden.
+     *
+     * #656: a channel is known here by its group and `key`, which last; its `itemId` is a line in the provider's list.
+     * `ticks` (unsavedTicks) are put back on the list just read; `read` is that list when the caller has it.
      */
-    async loadContentTree(sourceId) {
+    async loadContentTree(sourceId, ticks = null, read = null) {
         // #176: the previous provider's new-group list goes at once (its buttons would act on the wrong provider).
         this.clearNewGroups();
         // #174: an Undo belongs to the provider it was saved on.
@@ -255,18 +369,22 @@ class SourceManager {
         }
         UI.setState(this.contentTree, 'loading', 'Loading the groups and channels…');
         this.treeData = { type: 'channels', sourceId, groups: [] };
-        this.expandedGroups.clear();
+        if (!ticks) {
+            this.expandedGroups.clear();
+            this.recheck = null;
+        }
+        this.unplaced = ticks; // until they are on the list read
 
         try {
-            const { categories = [], channels = [] } = await API.sources.catalogue(sourceId);
+            const { categories = [], channels = [] } = read || await API.sources.catalogue(sourceId);
+            const { idOf, aliasOf, count } = SourceManager.channelIds(channels);
 
             // The saved state, keyed as the save and bulk routes expect it
             this.hiddenSet = new Set([
                 ...categories.filter(c => c.hidden).map(c => `group:${c.id}`),
-                ...channels.filter(ch => ch.hidden).map(ch => `channel:${ch.id}`)
+                ...channels.filter(ch => ch.hidden).map(ch => `channel:${idOf(ch)}`)
             ]);
             this.originalHiddenSet = new Set(this.hiddenSet); // Track original state for diffing
-
             // Groups in the provider's category order; a channel whose category is
             // not listed gets a group of its own, after them. Empty categories are
             // left out, as before.
@@ -279,16 +397,19 @@ class SourceManager {
                 if (!groupMap.has(key)) {
                     groupMap.set(key, { id: key, name: key, categoryId: ch.categoryId ?? null, type: 'group', items: [] });
                 }
-                groupMap.get(key).items.push({ id: String(ch.id), name: ch.name || 'Unknown', number: ch.number ?? null, type: 'channel' });
+                groupMap.get(key).items.push({ id: idOf(ch), alias: aliasOf(ch), itemId: String(ch.id), categoryId: ch.categoryId ?? null, key: ch.key, seen: count(ch), name: ch.name || 'Unknown', number: ch.number ?? null, type: 'channel' });
             }
             this.treeData.groups = [...groupMap.values()].filter(g => g.items.length > 0);
+            if (ticks) this.hiddenSet = this.lay(this.originalHiddenSet, ticks);
+            this.unplaced = null;
 
             this.renderTree();
+            this.updateSaveLabel();
             this.loadNewGroups(sourceId);
 
         } catch (err) {
             console.error('Error loading content tree:', err);
-            UI.setState(this.contentTree, 'error', 'The groups and channels could not be loaded.', { run: () => this.loadContentTree(sourceId) });
+            UI.setState(this.contentTree, 'error', 'The groups and channels could not be loaded.', { run: () => this.loadContentTree(sourceId, ticks) });
         }
     }
 
@@ -597,12 +718,13 @@ class SourceManager {
     /** #16: put back exactly what was hidden before the last save. */
     async undoLastSave() {
         if (!this.undoSnapshot || !this.treeData || this.saving) return;
+        if (this.unplaced) return; // the list could not be read (it says so, with Try again): there is nothing to undo on yet
         if (String(this.undoSnapshot.sourceId) !== String(this.treeData.sourceId)) { // #174
             this.undoSnapshot = null;
             this.showUndo(false);
             return;
         }
-        this.hiddenSet = new Set(this.undoSnapshot.hidden);
+        this.hiddenSet = this.lay(this.originalHiddenSet, this.undoSnapshot.hidden);
         this.undoSnapshot = null;
         await this.saveContentChanges({ confirmed: true, undo: true });
     }
@@ -621,6 +743,8 @@ class SourceManager {
             return;
         }
         if (this.saving) return; // #175: one save at a time
+        const again = this.recheck?.sourceId === this.treeData.sourceId ? this.recheck : null;
+        if (again && !await this.readSavedAgain()) return;
         // #16: a large change says what it will do before it does it.
         const counts = this.pendingCounts();
         if (!confirmed && counts.show + counts.hide > 50) {
@@ -631,12 +755,13 @@ class SourceManager {
             const ok = window.confirm(`${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}? Each shown channel gets a number and appears in the guide on every device. You now show ${counts.before.toLocaleString()} channels; this makes ${counts.after.toLocaleString()}.`);
             if (!ok) return;
         }
-        const before = new Set(this.originalHiddenSet);
+        const before = again ? again.hidden : this.stateIn(this.originalHiddenSet); // finishing a save: Undo goes to before it began
         // #175: the save sends, and afterwards records as saved, exactly the selection it started with; ticks made
         // while it runs stay unsaved for the next Save.
         const target = new Set(this.hiddenSet);
         const savedSource = this.treeData.sourceId;
         this.saving = true;
+        let sent = 0; // requests answered: a save that fails after one is half done
 
         const saveBtn = document.getElementById('content-save');
         if (saveBtn) {
@@ -694,10 +819,10 @@ class SourceManager {
                         }
 
                         if (isNowHidden) {
-                            itemsToHide.push({ sourceId, itemType: item.type, itemId: String(item.id) });
+                            itemsToHide.push(this.itemRequest(sourceId, item));
                             hideKeys.add(key);
                         } else {
-                            itemsToShow.push({ sourceId, itemType: item.type, itemId: String(item.id) });
+                            itemsToShow.push(this.itemRequest(sourceId, item));
                         }
                     }
                 });
@@ -710,14 +835,14 @@ class SourceManager {
                 group.items.forEach(item => {
                     const key = `${item.type}:${item.id}`;
                     if (target.has(key) && !hideKeys.has(key)) {
-                        itemsToHide.push({ sourceId, itemType: item.type, itemId: String(item.id) });
+                        itemsToHide.push(this.itemRequest(sourceId, item));
                         hideKeys.add(key);
                     }
                 });
             });
 
-            // Check if there are any changes
-            if (itemsToShow.length === 0 && itemsToHide.length === 0) {
+            // Check if there are any changes (none after a save whose answer was lost: that one did it all)
+            if (!again && itemsToShow.length === 0 && itemsToHide.length === 0) {
                 if (saveBtn) {
                     saveBtn.textContent = 'No changes';
                     setTimeout(() => {
@@ -728,25 +853,14 @@ class SourceManager {
                 return;
             }
 
-            console.log(`[SourceManager] Saving changes: ${itemsToShow.length} to show, ${itemsToHide.length} to hide`);
-
-            if (itemsToHide.length > 0) {
-                console.log('[SourceManager] Items to hide:', itemsToHide.map(i => `${i.itemType}:${i.itemId}`));
-                // Check if any groups are being hidden
-                const hiddenGroups = itemsToHide.filter(i => i.itemType === 'group' || i.itemType.includes('category'));
-                if (hiddenGroups.length > 0) {
-                    console.warn('[SourceManager] WARNING: Hiding groups:', hiddenGroups);
-                }
-            }
-
             // Batch large operations to avoid timeouts (5000 items per batch)
             const BATCH_SIZE = 5000;
 
-            const processBatches = async (items, apiFn, label) => {
+            const processBatches = async (items, apiFn) => {
                 for (let i = 0; i < items.length; i += BATCH_SIZE) {
                     const batch = items.slice(i, i + BATCH_SIZE);
-                    console.log(`[SourceManager] ${label}: batch ${Math.floor(i / BATCH_SIZE) + 1}/${Math.ceil(items.length / BATCH_SIZE)} (${batch.length} items)`);
                     await apiFn(batch);
+                    sent++;
 
                     // Update button with progress
                     if (saveBtn) {
@@ -758,16 +872,15 @@ class SourceManager {
 
             // Process show and hide operations sequentially to avoid overwhelming the server
             if (itemsToShow.length > 0) {
-                await processBatches(itemsToShow, API.channels.bulkShow, 'Showing');
+                await processBatches(itemsToShow, API.channels.bulkShow);
             }
             if (itemsToHide.length > 0) {
-                await processBatches(itemsToHide, API.channels.bulkHide, 'Hiding');
+                await processBatches(itemsToHide, API.channels.bulkHide);
             }
-
-            console.log('[SourceManager] Bulk operations completed');
 
             // Update originalHiddenSet to reflect saved state
             this.originalHiddenSet = target;
+            this.recheck = null;
             // #16: one step back is offered until the next save (an Undo is not itself undone).
             this.undoSnapshot = undo ? null : { sourceId: savedSource, hidden: before };
             this.showUndo(!undo);
@@ -791,11 +904,18 @@ class SourceManager {
 
         } catch (err) {
             console.error('Error saving content changes:', err);
-            UI.toast(UI.errorText(err, 'Could not save the changes.'), { kind: 'error' });
+            UI.toast(UI.errorText(err, sent ? err.status >= 400 && err.status < 500 ? 'Only some of the changes were saved.' : 'Only some of the changes were saved. Press Save again for the rest.' : 'Could not save the changes.'), { kind: 'error' });
             if (saveBtn) {
                 saveBtn.textContent = SourceManager.SAVE_LABEL;
                 saveBtn.disabled = false;
             }
+            // #656: a channel ticked here is not in the provider's list any more: the list is read again, with the other ticks.
+            // #661: half done, or no answer to say what was: the next Save reads what is saved first (readSavedAgain). Showing a
+            // group shows all its channels, so every tick is compared with it, not only the ones that were changed.
+            const refused = err.status >= 400 && err.status < 500;
+            if (this.treeData.sourceId !== savedSource) return;
+            if (again || sent || !refused) this.recheck = { sourceId: savedSource, hidden: before };
+            if (err.code === 'channel-list-changed') await this.loadContentTree(savedSource, sent ? this.allTicks() : this.unsavedTicks());
         } finally {
             this.saving = false;
         }

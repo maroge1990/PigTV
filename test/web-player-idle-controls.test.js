@@ -8,13 +8,13 @@ const { webSource } = require('./helpers/webSource');
 // Resume button, so a click on Resume did nothing. The controls overlay stays hidden while the idle overlay shows.
 const SOURCE = webSource('js/components/VideoPlayer.js');
 
-function harness() {
+function harness({ userAgent = '' } = {}) {
     const document = createDocument();
     const byId = {};
     document.getElementById = (id) => (byId[id] ||= (() => { const e = document.createElement('div'); e.id = id; document.body.appendChild(e); return e; })());
     document.documentElement.style = { setProperty() {} };
     const context = vm.createContext({
-        document, console: { ...console, log() {}, warn() {}, error() {} }, navigator: { userAgent: '' },
+        document, console: { ...console, log() {}, warn() {}, error() {} }, navigator: { userAgent },
         localStorage: { getItem: () => null, setItem() {} }, setTimeout: () => 0, clearTimeout() {},
         addEventListener() {}, innerWidth: 1000, innerHeight: 800, app: { currentPage: 'live', channelList: {} }
     });
@@ -105,4 +105,27 @@ test('a play that failed: its Try again has no controls lying over it, also when
     assert.equal(shown(), false);
     fire('mousemove');
     assert.equal(shown(), false);
+});
+
+// #658: the height was set once from the window, so an iPhone turned with the player open kept the old one. The style
+// sheet's 100dvh follows the window by itself.
+test('on an iPhone the player keeps the height the style sheet gives it', () => {
+    const { player, container } = harness({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' });
+    player.initCustomControls();
+    assert.ok(!container.style.height);
+});
+
+// #660: the slider shows 0 while muted and the button read the volume back from it: 20%, mute, unmute gave 80%.
+test('the mute button takes the sound off and back to the volume it had', () => {
+    const { player, document } = harness();
+    Object.assign(player.video, { muted: false, volume: 0.2 });
+    player.initCustomControls();
+    const press = () => document.getElementById('btn-mute').click(), slider = document.getElementById('player-volume');
+    press();
+    assert.deepEqual([player.video.muted, player.video.volume, Number(slider.value)], [true, 0.2, 0]);
+    press();
+    assert.deepEqual([player.video.muted, player.video.volume, Number(slider.value)], [false, 0.2, 20]);
+    Object.assign(player.video, { muted: true, volume: 0 });
+    press();
+    assert.deepEqual([player.video.muted, player.video.volume], [false, 0.8], 'turned right down before: heard again');
 });
