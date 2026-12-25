@@ -804,7 +804,7 @@ function resolveLive<A extends Airing>(airings: A[], fixturesByLeague?: Fixtures
         } else {
             if (!sessionsOf.has(a.league)) sessionsOf.set(a.league, []);
             const list = sessionsOf.get(a.league)!;
-            g = list.find(c => c.session!.id === p.session!.id && locationMatch(c.location, p.location));
+            g = list.find(c => c.session!.id === p.session!.id && locationMatch(c.location, p.location) && !c.list.some(b => otherVenue(a.league, b.parsed.location, p.location)));
             if (!g) {
                 g = { league: a.league, teams: [], session: p.session, location: p.location, list: [] };
                 groups.push(g);
@@ -937,6 +937,16 @@ const F1_PAGE_PLACES = [...F1_PLACES, ['miami'], ['spain', 'spanish grand prix',
     ['barcelona', 'catalunya', 'catalonia'], ['emilia romagna', 'imola'], ['portugal', 'portuguese', 'portimao']];
 // the groups that are a country with a second race ("united states" is also Austin's own name)
 const F1_SHARED = ['united states', 'italy', 'spain'].map(name => F1_PAGE_PLACES.findIndex(g => g.includes(name)));
+/** #483: two F1 locations that share words but are two races' ("United States" is Austin, "United States Miami" Miami): the venue decides over its country. */
+function otherVenue(league: string, a: string[], b: string[]): boolean {
+    if (league !== 'F1') return false;
+    const [ours, theirs] = [a, b].map(words => {
+        const groups = placeGroups([...f1PlaceWords(words), 'gp'], F1_PAGE_PLACES);
+        if (groups.size > 1) for (const i of F1_SHARED) groups.delete(i);
+        return groups;
+    }) as [Set<number>, Set<number>];
+    return ours.size > 0 && theirs.size > 0 && ![...ours].some(i => theirs.has(i));
+}
 /**
  * The F1 page: `title` names a Grand Prix place that is not the weekend's (`grandPrix`): a known place, or another race
  * of the season's calendar (`season`, its titles). One naming no place is not another's.
@@ -1236,7 +1246,8 @@ function mergeAirings<A extends Airing>(airings: A[], normalise: (a: A) => strin
         const k = `${a.kind}\u0001${a.league}`;
         if (!sessions.has(k)) sessions.set(k, []);
         const list = sessions.get(k)!;
-        item = list.find(c => c.end > a.start && c.squad === squad && c.session!.id === a.parsed.session!.id && locationMatch(c.location!, a.parsed.location));
+        item = list.find(c => c.end > a.start && c.squad === squad && c.session!.id === a.parsed.session!.id && locationMatch(c.location!, a.parsed.location)
+            && !c.airings.some(b => otherVenue(a.league, b.parsed.location, a.parsed.location)));
         if (item) {
             join(item, a);
             if (a.parsed.location.length && (!item.location!.length || a.parsed.location.length < item.location!.length)) item.location = a.parsed.location;
