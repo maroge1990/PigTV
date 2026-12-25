@@ -18,6 +18,7 @@ before(async () => {
     server = http.createServer(async (req, res) => {
         asked.push(req.url);
         if (gate) await gate.open;
+        if (req.url.startsWith('/none')) return res.end('#EXTM3U\n');
         res.end(req.url.startsWith('/a.m3u') ? list() : list().replace(header, ''));
     }).listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -72,6 +73,19 @@ for (const role of ['primary', 'backup']) test(`the login the old playlist names
         first.end();
         await Promise.all([first.run, again]);
         assert.equal(saved(), null);
+    } finally { header = ''; }
+});
+
+for (const role of ['primary', 'backup']) test(`a new address that lists nothing leaves the login with the channels it came with (${role})`, async () => {
+    header = `#EXT-X-CREDENTIALS:[{"dns":"http://127.0.0.1:1","username":"old","password":"p"}]`;
+    try {
+        await db.sources.update(source.id, { role });
+        await sync.syncSource(source.id);
+        const { username } = accounts.deriveLogin(source);
+        await db.sources.update(source.id, { url: `${address}/none.m3u` });
+        accounts.loginChanged(source.id);
+        await sync.syncSource(source.id).catch(() => {});
+        assert.equal(accounts.deriveLogin(await db.sources.getById(source.id))?.username, username);
     } finally { header = ''; }
 });
 

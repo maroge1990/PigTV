@@ -140,6 +140,12 @@ export function deriveLogin(source: Source | null | undefined): Login | null {
     return loginFromPlaylistUrl(source.url);
 }
 
+/** The login that goes with a playlist just read, not saved yet: its header line's, else the known one unless that is of the address before. */
+export function loginOf(source: Source, line: unknown): Login | null {
+    const saved = getDb().prepare<[number], { former: number | null }>("SELECT json_extract(m3u_login, '$.former') AS former FROM provider_accounts WHERE source_id = ?").get(source.id);
+    return parseCredentialsHeader(line) ?? (saved?.former ? loginFromPlaylistUrl(source.url) : deriveLogin(source));
+}
+
 /**
  * Remember the login a synced M3U's header named (called by the M3U sync). #632: an end date read with another login goes, and so
  * does the login of the address before this one when the new playlist names none.
