@@ -114,6 +114,11 @@ class SyncService {
         return feedCheck.fingerprint({ v: this.resultFingerprintVersion, ...value });
     }
 
+    /** #635: the same for whole lists of channels: 56,000 in one piece hold the server for 0.1 s and more. Another hash than resultFingerprint's. */
+    async resultFingerprintInSlices(lists: Record<string, unknown[] | null>) {
+        return feedCheck.fingerprintInSlices({ v: [this.resultFingerprintVersion], ...lists });
+    }
+
     /**
      * Start the server-side sync timer based on settings
      * Should be called once on server startup after initial sync
@@ -734,7 +739,7 @@ class SyncService {
     /**
      * 0170 (multi-provider P2): sync a backup provider. List only: the live categories and
      * streams (Xtream) or the live entries (M3U), no VOD, series or guide. Writes
-     * backup_channels alone, replaced in one transaction after everything has been fetched,
+     * backup_channels alone, brought up to date after everything has been fetched,
      * so a failed fetch leaves the previous rows. Then the optional id overlay, then the linker.
      */
     async syncBackup(source: Source, options: SyncOptions = {}) {
@@ -807,7 +812,7 @@ class SyncService {
         // unchanged playlist must not hide channels the provider's own list newly adds. On a scheduled run, the same
         // result as the last good write is not written, refetched or relinked.
         const db: Db = getDb();
-        const hash = this.resultFingerprint({ rows, overlay: overlay ? [...overlay.entries()].sort() : null, rawList });
+        const hash = await this.resultFingerprintInSlices({ rows, overlay: overlay ? [...overlay.entries()].sort() : null, rawList });
         if (options.ifChanged && backupChannels.count(source.id) > 0 && feedCheck.matches(source.id, 'backup', hash)) {
             console.log(`[Sync] Backup ${source.name} unchanged (the same ${rows.length} channels as the last good sync): nothing rewritten`);
             leaveLibrary();
@@ -816,7 +821,7 @@ class SyncService {
         checkBackupSize(db, source.id, rows.length, options); // held: the last good rows stay, nothing is relinked
         feedCheck.forget(source.id, 'backup'); // a write that dies part-way is never the last good one
         oweRelink(source.id); // I-7: owed until this backup's relink runs to the end (a restart before it included)
-        try { backupChannels.replaceAll(source.id, rows, overlay); }
+        try { await backupChannels.replaceAll(source.id, rows, overlay); }
         finally { oweRelink(source.id); } // again after the write, thrown or not: a relink that started during it does not pay for it
         leaveLibrary();
         rememberBackupSize(db, source.id, rows.length);
@@ -827,7 +832,7 @@ class SyncService {
         // providers get theirs now if this is the first backup (they were not fetched before).
         let rawOk = false;
         try {
-            if (rawList) rawChannels.replaceAll(source.id, rawList);
+            if (rawList) await rawChannels.replaceAll(source.id, rawList);
             else await rawChannels.fetchFor(source);
             await rawChannels.fetchMissing(await sources.getAll(), source.id);
             rawOk = true;

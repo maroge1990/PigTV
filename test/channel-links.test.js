@@ -273,8 +273,8 @@ test('with no backup configured nothing is linked and nothing changes', async ()
 test('a relink links the visible channels to each backup, fills region/quality/is_event, and finds siblings', async () => {
     trex = await db.sources.create({ type: 'xtream', name: 'Trex', url: 'http://trex.invalid', username: 'u', password: 'p', role: 'backup', priority: 1 });
     dream = await db.sources.create({ type: 'm3u', name: 'Dream4K', url: 'http://dream.invalid/list.m3u', role: 'backup', priority: 2 });
-    backupChannels.replaceAll(trex.id, trexRows(), TREX_OVERLAY);
-    backupChannels.replaceAll(dream.id, dreamRows(), null);
+    await backupChannels.replaceAll(trex.id, trexRows(), TREX_OVERLAY);
+    await backupChannels.replaceAll(dream.id, dreamRows(), null);
     const result = await quiet(() => links.relinkAll());
     assert.ok(result.channels > 1000);
     assert.ok(result.backups[trex.id].auto > 100 && result.backups[dream.id].auto > 100);
@@ -409,13 +409,13 @@ test('decisions are kept across relinks; a vanished stream breaks a kept link an
     await quiet(() => links.relinkAll());
     assert.equal(rowsFor('s441310', trex.id)[0].status, 'manual');
 
-    backupChannels.replaceAll(trex.id, trexRows(new Set(['646974'])), TREX_OVERLAY);
+    await backupChannels.replaceAll(trex.id, trexRows(new Set(['646974'])), TREX_OVERLAY);
     await quiet(() => links.relinkSource(trex.id));
     const broken = rowsFor('s441310', trex.id).find(x => x.backup_stream_id === '646974');
     assert.equal(broken.status, 'broken');
     assert.ok(!links.usableLinks(primary.id, 's441310').some(l => l.streamId === '646974'), 'a broken link is not used');
 
-    backupChannels.replaceAll(trex.id, trexRows(), TREX_OVERLAY);
+    await backupChannels.replaceAll(trex.id, trexRows(), TREX_OVERLAY);
     await quiet(() => links.relinkSource(trex.id));
     const back = rowsFor('s441310', trex.id)[0];
     assert.equal(back.backup_stream_id, '646974');
