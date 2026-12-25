@@ -64,7 +64,7 @@
 
 /* The pop-up of rows. */
 .popup { width: min(560px, calc(100vw - 32px)); border-color: rgba(255, 255, 255, .08); background: var(--media-sheet); color: var(--media-text); }
-.popup .ui-dialog-header { display: block; position: relative; flex: none; min-height: 88px; max-height: 45dvh; overflow-y: auto; padding: var(--space-lg); border: 0; background: linear-gradient(160deg, var(--media-sheet-tint), var(--media-sheet)); }
+.popup .ui-dialog-header { display: block; position: relative; flex: none; min-height: 88px; max-height: 60dvh; overflow-y: auto; padding: var(--space-lg); border: 0; background: linear-gradient(160deg, var(--media-sheet-tint), var(--media-sheet)); }
 .popup .ui-dialog-title { max-width: calc(100% - 96px); font-size: var(--text-xl); font-weight: 700; line-height: 1.2; overflow-wrap: break-word; }
 .popup-meta { color: var(--media-text-soft); }
 .popup-meta:has(.popup-badges) { max-width: calc(100% - 96px); }

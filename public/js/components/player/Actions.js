@@ -83,6 +83,12 @@ Object.assign(VideoPlayer.prototype, {
         this._noticeTimer = setTimeout(() => { this._noticeTimer = null; el.classList.add('hidden'); }, kind === 'error' ? 8000 : 4000);
     },
 
+    hidePlayerNotice() {
+        if (this._noticeTimer) clearTimeout(this._noticeTimer);
+        this._noticeTimer = null;
+        this._noticeEl?.classList.add('hidden');
+    },
+
     /** Favourite / Unfavourite the channel playing, through the channel list (its star, the Favourites group and the guide follow). */
     async toggleFavourite() {
         const channel = this.currentChannel;
@@ -138,6 +144,7 @@ Object.assign(VideoPlayer.prototype, {
         const programme = this.currentProgramme();
         if (!programme) { this.playerNotice('No programme information to record.'); return; }
         this._recordBusy = true;
+        this.hidePlayerNotice(); // #682: a success says nothing, so an earlier failure's line must not stay over it
         try {
             // A cancel of it still waiting for its Undo (made in the Guide or Recordings a moment ago) is undone.
             await UI.keepBooking({ sourceId: channel.sourceId, channelItemId: channel.id, stableId: channel.stableId, programStart: programme.start });
@@ -154,9 +161,8 @@ Object.assign(VideoPlayer.prototype, {
                 programEnd: programme.stop
             });
             const clashes = Array.isArray(made && made.conflictsWith) ? made.conflictsWith.length : 0;
-            this.playerNotice(clashes
-                ? `Recording scheduled: ${programme.title}. It clashes with ${clashes} other recording${clashes === 1 ? '' : 's'} (see Recordings): one will wait or be missed.`
-                : `Recording scheduled: ${programme.title}`);
+            // #682: a plain success says nothing.
+            if (clashes) this.playerNotice(`Recording scheduled: ${programme.title}. It clashes with ${clashes} other recording${clashes === 1 ? '' : 's'} (see Recordings): one will wait or be missed.`);
         } catch (err) {
             const words = typeof UI !== 'undefined' && UI.errorText ? UI.errorText(err, 'Could not schedule the recording.') : 'Could not schedule the recording.';
             this.playerNotice(words, { kind: 'error' });

@@ -55,6 +55,15 @@ test('the web app is still served for any non-API path, and an unknown API path 
     assert.deepEqual(await api.json(), { error: 'No such API endpoint', endpoint: 'GET /api/no/such/thing' });
 });
 
+test('#511: a missing script or stylesheet is a 404, not the web app', async () => {
+    for (const p of ['/js/no-such-file.js', '/css/no-such-file.css']) {
+        const r = await fetch(`${base}${p}`);
+        assert.equal(r.status, 404, p);
+        assert.doesNotMatch(r.headers.get('content-type'), /text\/html/, p);
+    }
+    assert.equal((await fetch(`${base}/js/app.js`)).status, 200);
+});
+
 test('a POST without a JSON body still reaches the route\'s own validation (not a 500)', async () => {
     const setup = await fetch(`${base}/api/auth/setup`, { method: 'POST' });
     assert.equal(setup.status, 400);

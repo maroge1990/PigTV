@@ -128,3 +128,44 @@ test('#573 a cursor the server refuses is not sent for ever: the list is read ag
     assert.deepEqual(h.asked.map(q => q.cursor), [undefined, 'c1', undefined]);
     assert.deepEqual(h.rows(), ['far1', 'far2']);
 });
+
+const byScope = (following, all) => (q) => ({ items: q.scope === 'all' ? all : following, nextCursor: null, complete: true });
+
+test('#584: nothing under Following and games under All events: Upcoming opens on All events', async () => {
+    const h = await lists({ pages: byScope([], [far(1)]) });
+    h.p.openUpcoming();
+    await settle();
+    assert.equal(h.p.list.scope, 'all');
+    assert.deepEqual(h.rows(), ['far1']);
+});
+
+test('#584: a choice of Following stays Following, empty or not', async () => {
+    const h = await lists({ pages: byScope([], [far(1)]) });
+    h.p.openUpcoming();
+    await settle();
+    h.choose('scope', 'following');
+    await settle();
+    assert.equal(h.p.list.scope, 'following');
+    assert.match(h.body(), /Nothing coming up/);
+});
+
+test('#584: with games under Following it stays there', async () => {
+    const h = await lists({ pages: byScope([far(1)], [far(2)]) });
+    h.p.openUpcoming();
+    await settle();
+    assert.equal(h.p.list.scope, 'following');
+});
+
+test('#573: a list redrawn while its menu is open waits, and is drawn when the menu closes', async () => {
+    const h = await lists({ pages: { '': { items: [far(1)], nextCursor: null } } });
+    h.p.openUpcoming();
+    await settle();
+    let open = true;
+    h.b.context.UI.menu.isOpen = () => open;
+    h.p.list.items = [far(1), far(2)];
+    h.p.list.draw();
+    assert.deepEqual(h.rows(), ['far1'], 'not under the menu');
+    open = false;
+    h.p.drawWaiting();
+    assert.deepEqual(h.rows(), ['far1', 'far2']);
+});

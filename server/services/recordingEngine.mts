@@ -840,12 +840,6 @@ async function stopRecording(scheduledId: number, reasonStatus = 'completed'): P
     }
 }
 
-/** Whether appdata has the room a recording needs to start. */
-function hasRoom(): boolean {
-    const minFreeGB = folderHealth.minFreeGBOf(db.settings.getSync());
-    return minFreeGB <= 0 || hasFreeSpace(segments.workRoot(), minFreeGB).ok;
-}
-
 /**
  * Stop in-progress recordings if the volume is running out of room. Uses half
  * the configured minimum as the floor, so a recording that started legitimately
@@ -1211,7 +1205,7 @@ async function stopAllActive(timeoutMs = 6000, { forRestart = false }: { forRest
 const checkFolderHealthNow = () => folderHealth.check(getSettings);
 export {
     init, followGuide, followEvent, followEvents, shutdown, stopAllActive, listActive, withChannelLogo, withImage,
-    stopForViewer, hasRoom, listRecordings, resolveStreamUrl, tick, checkFolderHealthNow, getRecordingsRoot,
+    stopForViewer, listRecordings, resolveStreamUrl, tick, checkFolderHealthNow, getRecordingsRoot,
     processAdDetectionQueue, // after a recording (recordingPost.mts)
     segments
 };

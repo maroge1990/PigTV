@@ -9,7 +9,8 @@ import { MOTOR, RESUMES, RESUMED_HOURS } from './gameJoin.mts';
 import { homeOfGame, pictureRank, playHours, showsGame } from './homeBroadcast.mts';
 import * as sportsClassify from './sportsClassify.mts';
 import * as eventList from './sportsEvents.mts';
-import * as recordingEngine from './recordingEngine.mts';
+import * as folderHealth from './recordingFolderHealth.mts';
+import { settings } from '../db.mts';
 import * as textFold from './textFold.mts';
 import { scheduled as scheduledDb, NO_ROOM } from '../db/recordingsDb.mts';
 import type { Competitor, Game } from './recordingGuideEnd.mts';
@@ -59,7 +60,7 @@ export async function sportCandidates(rule: Rule, now: number, pass: Pass): Prom
     const words = follow.list.some(k => !k.league);
     const wanted = catalogue.filter(g => joined.get(g.id)?.length && (follows(g.title || '', (g.competitors || []).flatMap(c => [c?.name, ...(c?.aliases || [])]), g.league)
         || (words && joined.get(g.id)!.some(followsListing))));
-    out.push(...gameAirings(wanted.filter(g => oneMatch(g) && stillOpen(g, now)), listings, now, g => noteOnAir(pass, rule, g)));
+    out.push(...gameAirings(wanted.filter(g => oneMatch(g) && stillOpen(g, now)), listings, now, g => noteOnAir(pass, rule, g), g => noteListed(pass, g)));
     events.filter(ev => loose.has(ev) && followsListing(ev)).forEach(ev => byListing(ev));
     for (const g of wanted) {
         if (oneMatch(g) || gameClosed(g.id)) continue;
@@ -100,7 +101,15 @@ export interface Pass { guide?: Promise<Guide>; ahead?: officialGames.OfficialGa
     /** #594: airings a game's name is on that are another game's: a booking made on one is not of its game (recordingRules.cancelMoved). */
     others?: { game: string; airing: Airing }[];
     /** Each join of games to listings it made. */
-    joins?: Joined[] }
+    joins?: Joined[];
+    /** By rule: the games it wants that start soon, listed or not (recordingRules.unlistedGames). */ soon?: Map<number, string[]>;
+    /** The games a channel lists, bookable now or not: a block already on air is joined only near the game. */ listed?: Set<string> }
+const SOON_MS = 32 * 3600e3; // past the earliest alertNoChannel tells one: 6 pm the day before a game late at night
+/** Of a team's and a one-game rule: a whole competition has games no channel shows every week. */
+const note = (pass: Pass, rule: Rule, games: officialGames.OfficialGame[], now: number): void => {
+    (pass.soon ??= new Map()).set(rule.id, games.filter(g => g.start > now && g.start < now + SOON_MS && g.startKnown && !officialGames.isOff(g.state)).map(g => g.id));
+};
+const noteListed = (pass: Pass, g: officialGames.OfficialGame): void => { (pass.listed ??= new Set()).add(g.id); };
 const noteOnAir = (pass: Pass, rule: Rule, g: officialGames.OfficialGame): void => { const on = (pass.onAir ??= new Map()); on.set(rule.id, [...(on.get(rule.id) ?? []), g.id]); };
 type Joined = fixtureListings.Listings<SportEvent> & { events: SportEvent[];
     /** #594: those of a game's airings that are its own: one of another competition's game of the same sides is left out (and noted in the pass), as is a doubtful one beside one that is not. */
@@ -219,7 +228,7 @@ function held(g: officialGames.OfficialGame, { start, end }: Airing, all: Airing
     const its = db().prepare<unknown[], { title: string; linked: number; no_room: number }>(`SELECT s.title, ${LINKED} AS linked, ${NO_ROOM} AS no_room FROM scheduled_recordings s
         WHERE (${SAME_TIME} AND (${LINKED} OR ${UNLINKED}) AND (s.status <> 'cancelled' OR ${VIEWER_NO})) OR (@match = 1 AND s.status IN ('scheduled', 'waiting', 'recording') AND ${LINKED})`)
         .all({ gameId: g.id, start, end, match: Number(oneMatch(g)) }).filter(s => s.linked || titles.has(fold(s.title)));
-    return its.some(s => !s.no_room) || (its.length > 0 && !recordingEngine.hasRoom());
+    return its.some(s => !s.no_room) || (its.length > 0 && !folderHealth.hasRoom(settings.getSync()));
 }
 
 /** Whether a viewer cancelled a join of what `c` is (#611: one still closing too), whichever rule made it, and this one has yet to note that (recordingRules.shareJoins). A rule made, or its game asked for again, since is a new ask. Of a game over several days, only what the rules' hits say is the same one. */
@@ -256,6 +265,7 @@ export async function gameCandidates(rule: Rule, now: number, { games = null, ev
     const all = games || (pass.ahead ??= gamesAhead(now));
     const game = all.find(g => g.id === rule.game_id);
     if (!game || !stillOpen(game, now)) return [];
+    note(pass, rule, [game], now);
     // Codex round 1 on 1.4.3 (medium): a game the collector now says is postponed, cancelled or over is never scheduled,
     // whatever listing the guide still carries for its old time (over: once a second answer says so, sportsFixtures.seenOver)
     if (calledOff(game.id) || (game.state === 'finished' && sportsFixtures.seenOver(game.id))) return [];
@@ -265,7 +275,7 @@ export async function gameCandidates(rule: Rule, now: number, { games = null, ev
     const read = async (): Promise<Joined> => joinOf(own, events || (await sportsEvents.dvrEvents({ reach: true, now, leagues: [...gameRuleLeagues(), game.league] })).events, pass, all);
     const kept = pass.games ??= new Map();
     if (!kept.has(game.league)) kept.set(game.league, read());
-    return gameAirings([game], await kept.get(game.league)!, now, g => noteOnAir(pass, rule, g));
+    return gameAirings([game], await kept.get(game.league)!, now, g => noteOnAir(pass, rule, g), g => noteListed(pass, g));
 }
 
 /**
@@ -316,9 +326,10 @@ export async function teamCandidates(rule: Rule, now: number, { games = null, ev
     const isTeam = teamMatcher(rule);
     const given = games || events ? null : await (pass.guide ??= guideOf(now, pass)), catalogue = games || given?.catalogue || (pass.ahead ??= gamesAhead(now));
     const mine = catalogue.filter(g => leagues.includes(g.league) && stillOpen(g, now) && (g.competitors || []).some(c => isTeam(c, g)));
+    note(pass, rule, mine, now);
     if (!mine.length) return [];
     // Codex review of #296 (high): the join sees the whole catalogue's teams, not only this team's games
-    return gameAirings(mine, given?.listings || await joinOf(catalogue, events || [], pass), now, g => noteOnAir(pass, rule, g));
+    return gameAirings(mine, given?.listings || await joinOf(catalogue, events || [], pass), now, g => noteOnAir(pass, rule, g), g => noteListed(pass, g));
 }
 
 /**
@@ -333,7 +344,7 @@ const goesOn = (g: officialGames.OfficialGame, now: number): boolean => now >= l
  * team's or one game's rule never takes a `loose` listing: several games fit it, so it may be another team's, or a
  * round-up of them all. `onAirOnly` is told of each with none still to come.
  */
-function gameAirings(games: officialGames.OfficialGame[], { joined, events, own }: Joined, now: number, onAirOnly: (g: officialGames.OfficialGame) => void): AiringCandidate[] {
+function gameAirings(games: officialGames.OfficialGame[], { joined, events, own }: Joined, now: number, onAirOnly: (g: officialGames.OfficialGame) => void, onListed: (g: officialGames.OfficialGame) => void): AiringCandidate[] {
     const out: AiringCandidate[] = [], joins = scheduledDb.joins(), booked = scheduledDb.listUpcoming().filter(b => b.rule_id !== null && b.status !== 'recording' && !joins.has(b.id)).map(row => ({ row, game: scheduledDb.gameOf(row) }));
     for (const g of games) {
         // 1.6.1 (A6, Codex fix check on 1045): a game the collector says is cancelled or postponed is never scheduled
@@ -344,6 +355,7 @@ function gameAirings(games: officialGames.OfficialGame[], { joined, events, own 
         // event, its bounds the widest): the best channel whose own airing is still to start, on that airing's times.
         const over = g.state === 'finished' && oneMatch(g) && sportsFixtures.seenOver(g.id); // a repeat then, by its own start (joinOf: the event's)
         const airings = own(g, (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => !notOf(g, a.start, a.end) && (!a.e.resumed || goesOn(g, now)) && !(over && isLate(g, a.start))));
+        if (airings.some(a => a.end > Math.max(now, g.start))) onListed(g);
         const ahead = airings.filter(a => a.start > now).sort((a, b) => Math.abs(a.start - g.start) - Math.abs(b.start - g.start));
         const home = g.startKnown ? homeOfGame(g) : null, homes = ahead.filter(a => showsHome(g, home, a));
         // a booking on a home channel is still that one's, whatever its health, picture or clashes now: it keeps its place, and follows its listing

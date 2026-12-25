@@ -100,7 +100,6 @@ Object.assign(EpgGuide.prototype, {
                     if (!await PopUp.askStop(data.title)) return;
                     try {
                         await API.recordings.cancelScheduled(scheduled.id);
-                        UI.toast(`Recording stopped: ${data.title}`);
                     } catch (err) {
                         if (API.recordings.nothingToCancel(err)) UI.toast(endedText);
                         else UI.toast(UI.errorText(err, 'Could not stop the recording.'), { kind: 'error' });

@@ -126,20 +126,34 @@ function tokenFor(deviceId: string): string | null {
     );
 }
 
+/** #655: codes whose sign-in was collected lately, and by whom: the answer can be lost on the way. In memory: not after a restart. */
+const collected = new Map<string, { from: string; at: number }>();
+const AGAIN_MS = 2 * 60 * 1000;
+
+/** #655: may `from` be handed this code's sign-in again? Only the one that collected it, at once, while the device has never used it. */
+function lost(code: string, deviceId: string, from: string | null): boolean {
+    const held = collected.get(code);
+    if (!held || !from || held.from !== from || Date.now() - held.at >= AGAIN_MS || touches.has(deviceId)) return false;
+    return !!getDb().prepare('SELECT 1 FROM devices WHERE id = ? AND last_seen_at = created_at').get(deviceId);
+}
+
 /**
- * Polled by the device. The token is handed over exactly once and then cleared,
- * so a code that is observed later cannot be replayed for the same token.
+ * Polled by the device. The token is handed over once and then cleared, so a code that is observed later cannot be
+ * replayed for the same token. #655: but `from` (who asks: the address and the app's own name, null when it sends none)
+ * that asks again straight away, having never used it, is handed it again: its answer was lost.
  */
-export function pollPairing(code: unknown): { status: string; token?: string; deviceId?: string | null } {
+export function pollPairing(code: unknown, from: string | null = null): { status: string; token?: string; deviceId?: string | null } {
     const db: Db = getDb();
     pruneExpired();
 
     const row = db.prepare<[string], PairingRow>('SELECT * FROM pairing_codes WHERE code = ?').get(String(code || '').toUpperCase());
     if (!row) return { status: 'expired' };
     if (!row.approved_at) return { status: 'pending' };
-    if (!row.token) return { status: 'claimed' };
+    if (!row.token && !lost(row.code, row.device_id!, from)) return { status: 'claimed' };
 
     db.prepare('UPDATE pairing_codes SET token = NULL WHERE code = ?').run(row.code);
+    for (const [c, held] of collected) if (Date.now() - held.at >= AGAIN_MS) collected.delete(c);
+    if (row.token && from) collected.set(row.code, { from, at: Date.now() });
     const token = tokenFor(row.device_id!);
     return token ? { status: 'approved', token, deviceId: row.device_id } : { status: 'expired' };
 }

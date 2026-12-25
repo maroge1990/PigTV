@@ -357,7 +357,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The device polls its code until someone approves it; the token is handed over once */
+        /** The device polls its code until someone approves it; the token is handed over once, and again to the same asker if that answer was lost */
         get: operations["getDevicesPairPoll"];
         put?: never;
         post?: never;
@@ -572,6 +572,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description One page of the visible channels. `revision` changes when a provider update or an administrator's change alters what is listed or its order (not an account's own hidden categories): a client reading every page starts again when a page's differs from the first's. */
         get: operations["getLibraryChannels"];
         put?: never;
         post?: never;

@@ -84,6 +84,20 @@ function loadMap(sourceId: number) {
     return map;
 }
 
+/** #610: loadMap, loadMapInSlices, a page at a time, `pace` asked between them. */
+async function loadMapInSlices(sourceId: number, pace: () => Promise<void> | undefined) {
+    const map = new Map();
+    const page = getDb().prepare<[number, string], { stream_id: string; name: string; epg_channel_id: string | null; category_name: string | null }>(
+        'SELECT stream_id, name, epg_channel_id, category_name FROM provider_raw_channels WHERE source_id = ? AND stream_id > ? ORDER BY stream_id LIMIT 2000');
+    for (let after = ''; ;) {
+        await pace();
+        const rows = page.all(sourceId, after);
+        for (const r of rows) map.set(String(r.stream_id), { name: r.name, epg: r.epg_channel_id, category: r.category_name });
+        if (rows.length < 2000) return map;
+        after = rows.at(-1)!.stream_id;
+    }
+}
+
 /** One stream's raw row ({ name, epg, category }), or null when it is not known (one read by primary key). */
 function rowOf(sourceId: number | string, streamId: string) {
     const r = getDb().prepare<unknown[], { name: string; epg_channel_id: string | null; category_name: string | null }>('SELECT name, epg_channel_id, category_name FROM provider_raw_channels WHERE source_id = ? AND stream_id = ?')
@@ -150,4 +164,4 @@ function storedFeed(sourceId: number | string, streamId: string | null): string 
 /** The provider's stream id in a stable id (`s1562537` -> `1562537`), else null. */
 const streamIdOf = (stableId: unknown): string | null => { const m = /^s(\d+)$/.exec(String(stableId || '')); return m ? m[1]! : null; };
 
-export { toRows, replaceAll, removeFor, count, loadMap, rowOf, fetchFor, fetchMissing, archiveSummary, archiveDaysOf, stats, storedFeed, streamIdOf };
+export { toRows, replaceAll, removeFor, count, loadMap, loadMapInSlices, rowOf, fetchFor, fetchMissing, archiveSummary, archiveDaysOf, stats, storedFeed, streamIdOf };

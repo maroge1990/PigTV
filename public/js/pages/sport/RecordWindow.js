@@ -84,7 +84,7 @@ Object.assign(SportsPage.prototype, {
         const p = this.recordPad(st), next = ExtraTime.step(p, field, delta);
         if (next === null) return false;
         st[field] = next;
-        SportsPage.dropUsual(st, p.usual);
+        SportsPage.dropUsual(st, p.usual, field);
         return true;
     },
 
@@ -353,6 +353,10 @@ Object.assign(SportsPage.prototype, {
         if (st.refused !== refused || !Array.isArray(rows)) return;
         if (rows.some(r => r && r.id === refused.scheduleId && r.status === 'cancelling')) return;
         st.refused = null;
+        // #400: nor does a card read while it was cancelling say so still (the next good refresh replaces the cards)
+        for (const g of [st.g, this.game(st.g.id)]) {
+            if (g?.recordingCancelling) g.recordingCancelling = g.recordingCancelling.filter(x => x.scheduleId !== refused.scheduleId);
+        }
         if (st.error === SportsPage.CANCELLING) st.error = null;
         if (this.window === w) w.redraw();
     },
@@ -444,7 +448,6 @@ Object.assign(SportsPage.prototype, {
         if (!await PopUp.askStop(g.title)) return;
         try {
             await API.recordings.cancelScheduled(rec.id);
-            UI.toast(`Recording of ${g.title} stopped.`);
         } catch (err) {
             if (API.recordings.nothingToCancel(err)) UI.toast(`${g.title} had already ended, so there was nothing to stop.`);
             else UI.toast(UI.errorText(err, 'The recording could not be stopped.'), { kind: 'error' });
@@ -462,13 +465,12 @@ Object.assign(SportsPage.prototype, {
         st.busy = true; st.error = null; w?.redraw();
         const was = (st.airings[st.index] && st.airings[st.index].c.name) || from.channel_name || 'the other channel';
         const c = to.c;
-        let moved;
         try {
             // #329 (Codex round 1): one request, one transaction on the server: the schedule itself moves (its game, padding
             // and id kept), or nothing changes (already recording, finished, or the channel refused)
             // 1080 (#329, Codex round 2): with the channel's stable id, so a lineup sync since the page loaded moves it to
             // that channel wherever it is now listed, or refuses (409), never to whatever took its old position
-            moved = await API.recordings.moveScheduled(from.id, { sourceId: Number(c.sourceId), channelItemId: c.id,
+            await API.recordings.moveScheduled(from.id, { sourceId: Number(c.sourceId), channelItemId: c.id,
                 ...(c.stableId ? { stableId: String(c.stableId) } : {}), channelName: c.name, programStart: to.start, programEnd: to.end });
         } catch (err) {
             st.busy = false;
@@ -477,10 +479,8 @@ Object.assign(SportsPage.prototype, {
             if (this.window === w) w.redraw(); else UI.toast(st.error, { kind: 'error' });
             return;
         }
-        const text = `Now recording on ${(moved && moved.channel_name) || c.name} instead of ${was}.`;
         st.busy = false;
-        if (this.window === w) this.closeWindow();
-        UI.toast(text);
+        if (this.window === w) this.closeWindow(); // #682: a move that works says nothing
         this.refresh();
     },
 
@@ -501,16 +501,16 @@ Object.assign(SportsPage.prototype, {
             else st.error = err && err.plain ? err.message : UI.errorText(err, (err && err.failText) || 'The recording could not be scheduled.');
         }
         st.busy = false;
-        if (toast) {
+        if (toast != null) {
             if (this.window === w) this.closeWindow();
-            UI.toast(toast);
+            if (toast) UI.toast(toast);
             this.refresh();
         } else if (this.window === w) w.redraw();
         // Opus review of #327: the window was closed while it saved: its failure is still told
         else if (st.error) UI.toast(st.error, { kind: 'error' });
     },
 
-    /** What the primary button does; answers the notice to show, or null (the page says why); throws a failure. */
+    /** What the primary button does; answers the notice to show ('' for none: it worked), or null (the page says why); throws a failure. */
     async recordNow(st) {
         await this.settleCancels(st.g);
         const g = st.g, pad = { ...(st.pre != null ? { preBufferMin: st.pre } : {}), ...(st.post != null ? { postBufferMin: st.post } : {}) };
@@ -533,7 +533,7 @@ Object.assign(SportsPage.prototype, {
             if (wanted && wanted.preBufferMin != null && row.status === 'recording') throw plain('It has started recording, so only Finish late can change now. Nothing was changed.');
             if (!body) return null;
             await failing('The recording could not be changed.', () => API.recordings.updateScheduled(st.rec.id, body));
-            return 'Recording changed.';
+            return ''; // #682: a plain success says nothing
         }
         // #347 (Codex sign-off, high): the chosen airing first; only a schedule of THAT airing is this recording
         const a = st.airings[st.index];
@@ -558,7 +558,7 @@ Object.assign(SportsPage.prototype, {
         const already = SportsPage.already(made);
         if (already) return already;
         const clash = Array.isArray(made?.conflictsWith) && made.conflictsWith.length;
-        return clash ? `Set to record on ${c.name}. It clashes with ${made.conflictsWith.map(x => x.title || x).join(', ')}.` : `Set to record on ${c.name}: ${g.title}.`;
+        return clash ? `Set to record on ${c.name}. ${SportsPage.clashes(clash)}` : '';
     }
 });
 
@@ -574,9 +574,9 @@ Object.assign(SportsPage, {
      * Codex #358 (medium): a new recording keeps no change that equals the usual (back to it with + then −): it is
      * left unsent, so the server applies its own usual, never a copy of it.
      */
-    dropUsual(st, usual) {
+    dropUsual(st, usual, field) {
         if (st.rec) return;
-        for (const field of ['pre', 'post']) if (st[field] != null && st[field] === usual[field]) st[field] = null;
+        if (st[field] != null && st[field] === usual[field]) st[field] = null;
     },
 
     /** What Save changes sends (RecordPlan.change): only what changed, Start early not once it records; null when nothing has. */
