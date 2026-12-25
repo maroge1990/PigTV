@@ -126,7 +126,9 @@ export function deriveLogin(source: Source | null | undefined): Login | null {
     if (saved) {
         try {
             const l = JSON.parse(saved);
-            if (l?.url && l.username && l.password) return l;
+            const login: Login = { url: l?.url, username: l?.username, password: l?.password };
+            // `former` (loginChanged): the new address is not read yet; what it says itself goes first.
+            if (login.url && login.username && login.password) return (l.former && loginFromPlaylistUrl(source.url)) || login;
         } catch { /* fall through to the stream URLs */ }
     }
     const rows = db.prepare<[number], { stream_url: string }>(`SELECT stream_url FROM playlist_items WHERE source_id = ? AND type = 'live'
@@ -138,22 +140,32 @@ export function deriveLogin(source: Source | null | undefined): Login | null {
     return loginFromPlaylistUrl(source.url);
 }
 
-/** Remember the login a synced M3U's header named (called by the M3U sync). */
+/**
+ * Remember the login a synced M3U's header named (called by the M3U sync). #632: an end date read with another login goes, and so
+ * does the login of the address before this one when the new playlist names none.
+ */
 export function noteM3uHeader(sourceId: number, line: unknown): boolean {
     const login = parseCredentialsHeader(line);
-    if (!login) return false;
-    getDb().prepare(`INSERT INTO provider_accounts (source_id, m3u_login) VALUES (?, ?)
-                     ON CONFLICT(source_id) DO UPDATE SET m3u_login = excluded.m3u_login`).run(sourceId, JSON.stringify(login));
+    if (!login) {
+        getDb().prepare("UPDATE provider_accounts SET m3u_login = NULL, exp_date = NULL, answered_at = NULL WHERE source_id = ? AND json_extract(m3u_login, '$.former')").run(sourceId);
+        return false;
+    }
+    getDb().prepare(`INSERT INTO provider_accounts (source_id, m3u_login) VALUES (@id, @login)
+                     ON CONFLICT(source_id) DO UPDATE SET m3u_login = excluded.m3u_login,
+                         exp_date = CASE WHEN json_remove(m3u_login, '$.former') = excluded.m3u_login THEN exp_date END,
+                         answered_at = CASE WHEN json_remove(m3u_login, '$.former') = excluded.m3u_login THEN answered_at END`)
+        .run({ id: sourceId, login: JSON.stringify(login) });
     rereadValues();
     return true;
 }
 
 /**
  * #632: the provider's address or login was changed: what is stored of the old account is not the new one's. Its connection limit
- * stays until the new one is read.
+ * stays until the new one is read, and so does the login its playlist named: its channels are still the ones on screen, and which
+ * providers are one account (accountKey.mts) goes by it.
  */
 export function loginChanged(sourceId: number): void {
-    getDb().prepare('UPDATE provider_accounts SET m3u_login = NULL, exp_date = NULL, answered_at = NULL WHERE source_id = ?').run(sourceId);
+    getDb().prepare("UPDATE provider_accounts SET m3u_login = json_set(m3u_login, '$.former', 1), exp_date = NULL, answered_at = NULL WHERE source_id = ?").run(sourceId);
 }
 const loginFields = (s: Source): string => JSON.stringify([s.url, s.username, s.password]);
 export const sameLogin = (a: Source, b: Source): boolean => loginFields(a) === loginFields(b);
@@ -215,7 +227,7 @@ export function refresh(sourceId: number | string): Promise<AccountRow | null> {
     return job;
 }
 
-/** One read of refresh(). 'changed': the address or login was changed meanwhile, so what came back is the old account's. */
+/** One read of refresh(). 'changed': the login was changed meanwhile, so what came back is the old account's. */
 async function readOnce(id: number): Promise<AccountRow | null | 'changed'> {
     const db: Db = getDb();
     const source = await sources.getById(id);
@@ -227,7 +239,7 @@ async function readOnce(id: number): Promise<AccountRow | null | 'changed'> {
         const a = await fetchAccount(login, getUserAgent(await settings.get()));
         const after = await sources.getById(id);
         if (!after) return null; // deleted meanwhile
-        if (!sameLogin(source, after)) return 'changed';
+        if (JSON.stringify(deriveLogin(after)) !== JSON.stringify(login)) return 'changed';
         db.prepare(`INSERT INTO provider_accounts (source_id, status, exp_date, max_connections, active_cons, is_trial, checked_at, ok, error, answered_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, 1, NULL, ?)
                     ON CONFLICT(source_id) DO UPDATE SET status = excluded.status, exp_date = excluded.exp_date,
@@ -238,7 +250,7 @@ async function readOnce(id: number): Promise<AccountRow | null | 'changed'> {
     } catch (err) {
         const after = await sources.getById(id);
         if (!after) return null;
-        if (!sameLogin(source, after)) return 'changed';
+        if (JSON.stringify(deriveLogin(after)) !== JSON.stringify(login)) return 'changed';
         const message = String(redact((err as Error).message)).slice(0, 200);
         db.prepare(`INSERT INTO provider_accounts (source_id, checked_at, ok, error, answered_at) VALUES (?, ?, 0, ?, ?)
                     ON CONFLICT(source_id) DO UPDATE SET checked_at = excluded.checked_at, ok = 0, error = excluded.error,

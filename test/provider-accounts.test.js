@@ -236,6 +236,37 @@ test('#632: a changed address or login leaves the old account behind', async () 
     assert.equal(accounts.effectiveLimit(s, accounts.getAccount(s.id)), 5);
 });
 
+test('#632: the login its playlist named holds until the playlist at the new address is read', async () => {
+    reset();
+    const { accountKeyFor } = load('services/accountKey.mts');
+    const header = username => `#EXT-X-CREDENTIALS:[{"dns":"${fakeUrl}","username":"${username}","password":"p"}]`;
+    const s = await db.sources.create({ type: 'm3u', name: 'Moves', url: `${fakeUrl}/one.m3u` });
+    const row = () => accounts.getAccount(s.id);
+    accounts.noteM3uHeader(s.id, header('old'));
+    reply = { body: userInfo() };
+    await accounts.refresh(s.id);
+    const key = accountKeyFor(s);
+    assert.ok(key && row().exp_date);
+
+    const moved = await db.sources.update(s.id, { url: `${fakeUrl}/two.m3u` });
+    accounts.loginChanged(s.id);
+    assert.equal(accountKeyFor(moved), key, 'still one account with the providers it shares it with');
+    assert.equal(row().exp_date, null);
+    await accounts.refresh(s.id);
+    assert.ok(row().exp_date);
+    accounts.noteM3uHeader(s.id, header('old'));
+    assert.ok(row().exp_date, 'the same account after all');
+    accounts.noteM3uHeader(s.id, header('new'));
+    assert.equal(accounts.deriveLogin(moved).username, 'new');
+    assert.equal(row().exp_date, null, 'the old account\'s');
+
+    accounts.noteM3uHeader(s.id, null);
+    assert.equal(accounts.deriveLogin(moved).username, 'new', 'one playlist without the line changes nothing');
+    accounts.loginChanged(s.id);
+    accounts.noteM3uHeader(s.id, null);
+    assert.equal(accounts.deriveLogin(moved), null, 'the playlist of the new address names none');
+});
+
 test('a provider with no derivable login is a plain error, and unlimited (exp_date null) reads as no expiry', async () => {
     reset();
     const m = await db.sources.create({ type: 'm3u', name: 'Lonely', url: 'http://lonely.invalid/list.m3u' });
