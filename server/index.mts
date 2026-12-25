@@ -288,6 +288,7 @@ app.listen(PORT, async (err) => {
         process.exit(1);
     }
     console.log(`PigTV server running on http://localhost:${PORT}`);
+    try { deviceAuth.pruneExpired(); } catch (err) { console.warn('Old pairing codes not cleared:', (err as Error).message); }
     crashLog.noteStartup(); // #44: one line when this start follows a crash
 
     // Nothing in transcode-cache can belong to this process yet - sweep
