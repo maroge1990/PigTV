@@ -106,6 +106,14 @@ test('a season list answering 500 does not stop the scores being asked', async (
     assert.equal(policy.blocked(Date.now() + 60000), true, 'ESPN asked to be left alone');
 });
 
+test('a season list failing at the second address while the first rests does not stop the scores', async () => {
+    const fetchFeed = load('services/sportFetch.mts').fetchFeed;
+    global.fetch = async () => new Response('{}', { status: 500 });
+    policy.observe(503, null, Date.now(), FIRST);
+    await fetchFeed(`https://${FIRST}/apis/site/v2/sports/australian-football/afl/scoreboard?dates=2027`, { own5xx: true });
+    assert.equal(policy.blocked(Date.now(), SECOND), false);
+});
+
 // #538: requests sent together all fail together: one failure, not one for each.
 test('several 5xx at once rest an address a minute, not a quarter of an hour', () => {
     for (let i = 0; i < 5; i++) policy.observe(503, null, NOW, FIRST);

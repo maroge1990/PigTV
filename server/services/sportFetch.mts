@@ -156,7 +156,8 @@ async function fetchFeed(url: unknown, options: FetchOptions = {}): Promise<Fetc
             if (host === requestPolicy.SECOND && result.ok && last.failed && requestPolicy.passOver()) console.warn(`[Sports] ESPN's first address failed (${last.error}); using its second address.`);
             return result;
         }
-        if (shared && host === requestPolicy.SECOND) requestPolicy.secondFailed();
+        const listsOwn = options.own5xx && result.status! >= 500 && !result.retryAfter; // #538: as in ask
+        if (shared && host === requestPolicy.SECOND && !listsOwn) requestPolicy.secondFailed();
         if (!last.failed) last = { ...result, failed }; // the failure to tell of when neither answers
     }
     if (missing && last.failed) return missing;
