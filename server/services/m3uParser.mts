@@ -32,7 +32,7 @@ function generateStableId(name: string | null, group: string | null) {
 }
 
 /** What cannot follow the comma before a name: another attribute, or the end of a quoted value that held quotes or that comma itself. */
-const STILL_ATTRIBUTES = (text: string): boolean => /(?:^|[\s,])[\w-]+=["']/.test(text) || text.includes('",') || (text.match(/"/g) ?? []).length % 2 === 1;
+const STILL_ATTRIBUTES = (text: string): boolean => /(?:^|[\s,])(?:[\w-]+=["']|tvg-[\w-]+=|group-title=)|^\s*,/.test(text) || text.includes('",') || (text.match(/"/g) ?? []).length % 2 === 1;
 
 /**
  * #631: the channel's name in an EXTINF line: what follows the first comma after the attributes, commas of its own included
@@ -49,7 +49,7 @@ function nameIn(rest: string): string | null {
         else if (c === ',') {
             const text = rest.slice(i + 1);
             // An address without quotes can hold a comma: tvg-logo=http://x/w_200,h_100/a.png,Name
-            const inAddress = /=https?:\/\/\S*$/i.test(rest.slice(0, i)) && /^[^\s,]*\/[^\s,]*,/.test(text);
+            const inAddress = /=https?:\/\/\S*$/i.test(rest.slice(0, i)) && /^\S*\/\S*,/.test(text);
             if (!inAddress && !STILL_ATTRIBUTES(text)) return text.trim();
         }
     }
