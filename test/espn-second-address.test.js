@@ -118,3 +118,17 @@ test('several 5xx at once rest an address a minute, not a quarter of an hour', (
     policy.observe(503, '600', NOW + 1, FIRST); // a longer wait asked for is still taken
     assert.equal(policy.blocked(NOW + 599e3, FIRST), true);
 });
+
+// #538: one path failing at the first address among working ones: each success cleared the count, so it was passed over
+// for a minute over and over, with the same two log lines each time.
+test('a first address that partly fails is left longer each time, and says so once, until it has been quiet', () => {
+    const pass = at => policy.passOver(at), back = at => policy.firstAnswered(at);
+    assert.equal(pass(NOW), true);
+    assert.equal(back(NOW + 61e3), false, 'not yet known to be well');
+    assert.deepEqual(policy.hostsFor(FIRST, NOW + 62e3), [FIRST, SECOND], 'but asked first again at once');
+    assert.equal(pass(NOW + 90e3), false, 'said already');
+    assert.deepEqual(policy.hostsFor(FIRST, NOW + 90e3 + 119e3), [SECOND, FIRST], 'two minutes this time');
+    assert.equal(back(NOW + 40 * 60e3), true, 'half an hour without a failure');
+    assert.equal(pass(NOW + 41 * 60e3), true);
+    assert.deepEqual(policy.hostsFor(FIRST, NOW + 43 * 60e3), [FIRST, SECOND], 'back to a minute');
+});
