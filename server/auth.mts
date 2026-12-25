@@ -70,20 +70,38 @@ export function configureJwtStrategy(getUserById: ById): void {
 }
 
 /**
- * Username/password sign-in, as passport-local did it: the credentials come
- * from the JSON body; either missing is "Missing credentials", an unknown user
- * or a wrong password "Invalid credentials". Resolves { user } or
- * { user: false, message }; a lookup or bcrypt failure rejects (a 500).
+ * Passwords are checked one at a time: each takes tens of milliseconds of the thread that also serves every stream. With
+ * this many waiting, another is not taken on.
  */
-export async function authenticateCredentials(body: { username?: string; password?: string } | null | undefined): Promise<{ user: User; message?: undefined } | { user: false; message: string }> {
+const MAX_WAITING = 20;
+let waiting = 0;
+let last: Promise<unknown> = Promise.resolve();
+function inTurn<T>(check: () => Promise<T>): Promise<T> {
+    waiting++;
+    const mine = last.then(check).finally(() => { waiting--; });
+    last = mine.catch(() => {});
+    return mine;
+}
+/** Nobody's: what a password is compared with when there is no such user, so that every sign-in goes the same way. */
+const NO_HASH = '$2b$10$fG6IyQKU/MTd44gWeKKHsen6tsarzdCiD1eOZkYom8W2g5ZN55unq';
+
+/**
+ * Username/password sign-in, as passport-local did it: the credentials come
+ * from the JSON body; either missing (or not text) is "Missing credentials", an unknown user
+ * or a wrong password "Invalid credentials". Resolves { user } or
+ * { user: false, message }, with `busy` when it was not looked at; a lookup or bcrypt failure rejects (a 500).
+ */
+export async function authenticateCredentials(body: { username?: unknown; password?: unknown } | null | undefined): Promise<{ user: User; message?: undefined; busy?: undefined } | { user: false; message: string; busy?: boolean }> {
     const username = body?.username;
     const password = body?.password;
-    if (!username || !password) return { user: false, message: 'Missing credentials' };
-    const user = await lookupByUsername(username);
-    if (!user) return { user: false, message: 'Invalid credentials' };
-    const isValid = await checkPassword(password, user.passwordHash!);
-    if (!isValid) return { user: false, message: 'Invalid credentials' };
-    return { user };
+    if (!username || !password || typeof username !== 'string' || typeof password !== 'string') return { user: false, message: 'Missing credentials' };
+    if (waiting >= MAX_WAITING) return { user: false, message: 'Too many sign-ins at once. Try again in a moment.', busy: true };
+    return inTurn(async () => {
+        const user = await lookupByUsername(username);
+        const isValid = await checkPassword(password, user?.passwordHash || NO_HASH);
+        if (!user?.passwordHash || !isValid) return { user: false, message: 'Invalid credentials' };
+        return { user };
+    });
 }
 
 /** The token from `Authorization: Bearer <token>` (scheme case-insensitive), else null. */
