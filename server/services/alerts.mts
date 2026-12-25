@@ -156,7 +156,9 @@ function fault(outcome: Outcome): void {
     said = text;
 }
 
-/** Send what is due, one at a time. */
+/** #561: how many devices are sent to at once, so that a slow answer from Apple does not keep the others waiting. */
+const AT_ONCE = 4;
+/** Send what is due: to each device in order, a few devices at once. */
 async function drain(clock: () => number): Promise<void> {
     const { key } = pushKey.read(), store = sqlite.getDb();
     // another key or setting than what Apple refused, or a start: what was put off is asked again now
@@ -166,35 +168,51 @@ async function drain(clock: () => number): Promise<void> {
     const due = store.prepare<[number], SendRow>("SELECT alert_id, install_id, attempts FROM alert_sends WHERE state = 'pending' AND next_at <= ? ORDER BY next_at, alert_id").all(clock());
     if (!due.length) return;
     const line: Connection = pushSend.connect(key);
-    try {
-        for (const row of due) {
-            const now = clock(), alert = store.prepare<[number], AlertRow>('SELECT * FROM alerts WHERE id = ?').get(row.alert_id);
-            // only while it is the alert that was read: one that something joined meanwhile is still to be sent
-            const settle = (state: string, nextAt = now): void => {
-                store.prepare('UPDATE alert_sends SET state = ?, attempts = attempts + 1, next_at = ? WHERE alert_id = ? AND install_id = ? AND ? IS (SELECT rev FROM alerts WHERE id = alert_id)')
-                    .run(state, nextAt, row.alert_id, row.install_id, alert?.rev ?? null);
-            };
-            // each time, not only the first: quiet hours may have begun, or been changed, since it was written down
-            const hold = alert && !kindOf.get(alert.kind)?.asked ? alertDevices.afterQuiet(prefsFor(alert).quietHours, now) : now;
-            if (alert && hold > now && hold < alert.expires_at) {
-                store.prepare("UPDATE alert_sends SET next_at = ? WHERE alert_id = ? AND install_id = ?").run(hold, row.alert_id, row.install_id);
-                store.prepare('UPDATE alerts SET not_before = ? WHERE id = ?').run(hold, alert.id);
-                continue;
-            }
-            if (hold > now) { settle('dropped'); continue; }
-            let push: pushSend.Push | null = null;
-            try { push = alert ? await pushFor(alert, row.install_id, clock) : null; } catch (err) { console.warn('[Alerts] An alert could not be made:', (err as Error).message); }
-            if (!push) { settle('dropped'); continue; }
-            // #561: its words can take a while, and quiet hours may have begun meanwhile: the next look holds it
-            if (!kindOf.get(alert!.kind)?.asked && alertDevices.afterQuiet(prefsFor(alert!).quietHours, clock()) > clock()) continue;
-            const outcome = await line.send(push, now);
-            fault(outcome);
-            if (outcome.result === 'gone') alertDevices.removeToken(row.install_id, push.deviceToken);
-            if (outcome.result !== 'later') { settle(outcome.result === 'sent' ? 'sent' : 'refused'); continue; }
-            const wait = Math.min(outcome.waitMs * 2 ** Math.min(row.attempts, 4), Math.max(outcome.waitMs, 15 * MIN));
-            settle(row.attempts + 1 >= MAX_ATTEMPTS ? 'dropped' : 'pending', now + wait);
-            if (outcome.stop) { paused = { mark: key.mark, until: now + wait }; return; }
+    const queues = new Map<string, SendRow[]>();
+    for (const row of due) queues.set(row.install_id, [...(queues.get(row.install_id) ?? []), row]);
+    const waiting = [...queues.values()];
+    let reached = false, stopped = false;
+    const one = async (row: SendRow): Promise<void> => {
+        const now = clock(), alert = store.prepare<[number], AlertRow>('SELECT * FROM alerts WHERE id = ?').get(row.alert_id);
+        // only while it is the alert that was read: one that something joined meanwhile is still to be sent
+        const settle = (state: string, nextAt = now): void => {
+            store.prepare('UPDATE alert_sends SET state = ?, attempts = attempts + 1, next_at = ? WHERE alert_id = ? AND install_id = ? AND ? IS (SELECT rev FROM alerts WHERE id = alert_id)')
+                .run(state, nextAt, row.alert_id, row.install_id, alert?.rev ?? null);
+        };
+        // each time, not only the first: quiet hours may have begun, or been changed, since it was written down
+        const hold = alert && !kindOf.get(alert.kind)?.asked ? alertDevices.afterQuiet(prefsFor(alert).quietHours, now) : now;
+        if (alert && hold > now && hold < alert.expires_at) {
+            store.prepare("UPDATE alert_sends SET next_at = ? WHERE alert_id = ? AND install_id = ?").run(hold, row.alert_id, row.install_id);
+            store.prepare('UPDATE alerts SET not_before = ? WHERE id = ?').run(hold, alert.id);
+            return;
         }
+        if (hold > now) { settle('dropped'); return; }
+        let push: pushSend.Push | null = null;
+        try { push = alert ? await pushFor(alert, row.install_id, clock) : null; } catch (err) { console.warn('[Alerts] An alert could not be made:', (err as Error).message); }
+        if (!push) { settle('dropped'); return; }
+        // #561: its words can take a while, and quiet hours may have begun meanwhile: the next look holds it
+        if (!kindOf.get(alert!.kind)?.asked && alertDevices.afterQuiet(prefsFor(alert!).quietHours, clock()) > clock()) return;
+        const outcome = await line.send(push, now);
+        reached = true;
+        fault(outcome);
+        if (outcome.result === 'gone') alertDevices.removeToken(row.install_id, push.deviceToken);
+        if (outcome.result !== 'later') { settle(outcome.result === 'sent' ? 'sent' : 'refused'); return; }
+        const wait = Math.min(outcome.waitMs * 2 ** Math.min(row.attempts, 4), Math.max(outcome.waitMs, 15 * MIN));
+        settle(row.attempts + 1 >= MAX_ATTEMPTS ? 'dropped' : 'pending', now + wait);
+        if (outcome.stop) { paused = { mark: key.mark, until: now + wait }; stopped = true; }
+    };
+    const work = async (queue: SendRow[] | undefined): Promise<void> => {
+        for (; queue && !stopped; queue = waiting.shift()) while (queue.length && !stopped) await one(queue.shift()!);
+    };
+    try {
+        // by itself until Apple has answered once: a connection that fails, or a refused key, is then tried only once
+        while (waiting.length && !reached && !stopped) {
+            await one(waiting[0]!.shift()!);
+            if (!waiting[0]!.length) waiting.shift();
+        }
+        const done = await Promise.allSettled(Array.from({ length: AT_ONCE }, () => work(waiting.shift())));
+        const failed = done.find(r => r.status === 'rejected');
+        if (failed) throw failed.reason;
     } finally { line.close(); }
 }
 

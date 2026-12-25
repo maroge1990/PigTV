@@ -797,6 +797,31 @@ test('a first look that fails notes nothing, and the next does not tell what was
 });
 
 // ---------------------------------------------------------------- what Apple answers
+test('#561: an answer Apple is slow with does not keep the other devices waiting', async () => {
+    for (const n of [1, 2, 3, 4]) await join(mark, n);
+    await pass();
+    finished({ title: 'One' }); finished({ title: 'Two', by: anna }); await join(anna, 5);
+    // a stand-in of its own: the first answers at once, the next is held until every other device has asked
+    const held = [], got = [];
+    const slow = http2.createServer();
+    slow.on('stream', (stream, headers) => {
+        stream.resume(); stream.on('error', () => {});
+        stream.on('end', () => {
+            const reply = () => { stream.respond({ ':status': 200 }); stream.end(); };
+            got.push(headers[':path'].replace('/3/device/', ''));
+            if (got.length !== 2) reply(); else held.push(reply);
+            if (got.length === 5) held.splice(0).forEach(r => r());
+        });
+    });
+    await new Promise(r => slow.listen(0, '127.0.0.1', r));
+    const real = pushSend.tuning.origin;
+    pushSend.tuning.origin = `http://127.0.0.1:${slow.address().port}`;
+    pushSend.tuning.timeoutMs = 2000;
+    try { await pass(NOW + MIN); } finally { pushSend.tuning.origin = real; slow.close(); }
+    assert.equal(got.length, 5);
+    assert.deepEqual(sqlite.getDb().prepare('SELECT DISTINCT state, attempts FROM alert_sends').all(), [{ state: 'sent', attempts: 1 }]);
+});
+
 test('a wrong app name keeps every device and asks again in an hour', async () => {
     await listen(mark, 1); await join(mark, 2);
     finished();
