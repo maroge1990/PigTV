@@ -56,11 +56,11 @@ before(async () => {
         stream.setEncoding('utf8');
         stream.on('error', () => {});
         stream.on('data', d => { text += d; });
-        stream.on('end', () => {
+        stream.on('end', async () => {
             const one = { headers, body: JSON.parse(text), token: headers[':path'].replace('/3/device/', '') };
             asked.push(one);
-            const said = answer(one);
-            if (!said) return; // never answers
+            const said = await answer(one); // a promise: answered when it settles
+            if (!said || stream.destroyed) return; // never answers
             stream.respond({ ':status': said.status });
             stream.end(said.reason ? JSON.stringify({ reason: said.reason }) : undefined);
         });
@@ -820,6 +820,26 @@ test('#561: an answer Apple is slow with does not keep the other devices waiting
     try { await pass(NOW + MIN); } finally { pushSend.tuning.origin = real; slow.close(); }
     assert.equal(got.length, 5);
     assert.deepEqual(sqlite.getDb().prepare('SELECT DISTINCT state, attempts FROM alert_sends').all(), [{ state: 'sent', attempts: 1 }]);
+});
+
+test('one send that times out leaves the others on the connection to be answered', async () => {
+    pushSend.tuning.timeoutMs = 2000;
+    let release, sessions = 0;
+    const held = new Promise(r => { release = r; }), count = () => sessions++;
+    apple.on('session', count);
+    answer = one => one.token === 'dead' ? null : one.token === 'slow' ? held : { status: 200 };
+    const line = pushSend.connect(pushKey.read().key);
+    const send = token => line.send({ deviceToken: token, collapseId: token, expiresAt: Date.now() + HOUR, payload: {} });
+    try {
+        const dead = send('dead');
+        await new Promise(r => setTimeout(r, 1000));
+        const slow = send('slow');
+        assert.equal((await dead).reason, 'timeout');
+        release({ status: 200 });
+        assert.equal((await slow).result, 'sent', 'Apple accepted it: it must not be sent again');
+        assert.equal((await send('next')).result, 'sent');
+        assert.equal(sessions, 2, 'the connection that stopped answering was then dropped');
+    } finally { line.close(); apple.off('session', count); }
 });
 
 test('a wrong app name keeps every device and asks again in an hour', async () => {
