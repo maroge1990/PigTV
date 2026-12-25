@@ -28,6 +28,27 @@ const Theme = {
 
     apply() {
         document.documentElement.setAttribute('data-theme', this.resolved());
+        for (const img of document.querySelectorAll('img[data-page-logo]')) {
+            const src = this.pageLogo(img.getAttribute('data-page-logo'));
+            if (img.getAttribute('src') !== src) img.setAttribute('src', src);
+        }
+    },
+
+    /**
+     * #673: the server's team logos are drawn for a dark page; on a light one their white parts are lost. A badge on the page's
+     * own background (never on a card, a pop-up or the player: those are dark in both themes) carries its plain path in
+     * `data-page-logo` and shows this: the version drawn for a light page, or the plain one.
+     */
+    pageLogo(path) {
+        return document.documentElement.getAttribute('data-theme') === 'light' ? `${path}?on=light` : path;
+    },
+
+    /** The light version could not be had: the plain logo, before the page's own handler makes it letters. */
+    plainLogo(event) {
+        const img = event.target, plain = img?.getAttribute?.('data-page-logo');
+        if (!plain || img.getAttribute('src') === plain) return;
+        event.stopImmediatePropagation();
+        img.setAttribute('src', plain);
     },
 
     set(choice) {
@@ -50,5 +71,6 @@ const Theme = {
 
 // Run immediately: waiting for DOMContentLoaded would flash the wrong theme.
 Theme.apply();
+document.addEventListener('error', (e) => Theme.plainLogo(e), true);
 
 window.Theme = Theme;

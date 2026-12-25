@@ -236,6 +236,11 @@ const SportView = (() => {
             ? `<img class="badge" src="${e(src)}" alt="" width="${size}" height="${size}" loading="lazy" data-mono="${e(mono)}" data-tone="${e(cls)}" style="${box}">`
             : `<span class="disc ${cls}" aria-hidden="true" style="${box};font-size:${Math.round(size * 0.38)}px">${e(mono)}</span>`;
     }
+    /** #673: a badge on the page's own background, light in the light theme (`badge` is for what is always dark: a card, a pop-up, the player). */
+    function pageBadge(name, path, size, league) {
+        const src = logo(path), html = badge(name, path, size, league);
+        return src ? html.replace(`src="${e(src)}"`, `src="${e(Theme.pageLogo(src))}" data-page-logo="${e(src)}"`) : html;
+    }
     /** A league's square badge ("F1", "NAS") in the league's colour, for a session row or a league list. */
     function leagueBadge(league) {
         const text = league.length <= 3 ? league.toUpperCase() : league.replace(/\s+/g, '').slice(0, 3).toUpperCase();
@@ -248,7 +253,7 @@ const SportView = (() => {
 
     return {
         e, hidden, family, terminal, isOnAir, showsLive, isNextRound, twoSided, logo, statusWord, capitalized, scores, splitScore,
-        sameDay, weekday, cardClock, event, action, followedSides, followedSide, label, sportOf, game, badge, leagueBadge, star,
+        sameDay, weekday, cardClock, event, action, followedSides, followedSide, label, sportOf, game, badge, pageBadge, leagueBadge, star,
         lowClock, fastRefresh, givesAway
     };
 })();
