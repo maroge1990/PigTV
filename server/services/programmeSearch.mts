@@ -29,7 +29,7 @@ const IDS_KEY = 'epg_search_ids';
 /** Part of the signature: raised when what is written to the index changes, so an index from before is built again. */
 const WRITTEN_AS = 'v2';
 /** Guide channels added in one write. */
-const ADD_CHANNELS = 100;
+const ADD_CHANNELS = 25;
 const AHEAD_MS = 8 * 24 * 3600 * 1000; // the LIKE fallback looks this far ahead
 let building: Promise<void> | null = null; // the running build's promise
 const stats = { builds: 0, added: 0, lastBuildMs: 0, lastRows: 0, queries: 0 };
