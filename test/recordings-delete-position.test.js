@@ -94,10 +94,15 @@ test('#572: a delete that says unlessRecording is refused while the recording is
     assert.deepEqual(refused.data, { error: 'That recording is being recorded now.', code: 'recording' });
     assert.ok(recordings.getById(live.id), 'kept');
     assert.ok(fs.existsSync(live.file), 'with its file');
+    for (const said of ['unlessRecording=1', 'unlessRecording=True', 'unlessRecording=yes', 'unlessRecording', 'unlessRecording=true&unlessRecording=true']) {
+        assert.equal((await request('DELETE', `/api/recordings/${live.id}?${said}`, tokenA)).status, 409, said);
+    }
     assert.equal((await request('DELETE', `/api/recordings/${done.id}?unlessRecording=true`, tokenA)).status, 200);
     assert.equal(recordings.getById(done.id), null, 'a finished one goes');
     assert.equal((await request('DELETE', `/api/recordings/${live.id}`, tokenA)).status, 200);
     assert.equal(recordings.getById(live.id), null, 'asked for plainly, it goes');
+    const other = makeRecording({ status: 'recording' });
+    assert.equal((await request('DELETE', `/api/recordings/${other.id}?unlessRecording=false`, tokenA)).status, 200, '"false" is as without it');
 });
 
 // #572: one request is refused while another, sent at the same time, asks for it plainly: that one still goes ahead.

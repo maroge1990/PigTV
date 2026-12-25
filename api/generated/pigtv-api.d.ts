@@ -5500,8 +5500,8 @@ export interface operations {
     deleteRecordings: {
         parameters: {
             query?: {
-                /** @description "true": refuse (409, code "recording") while the recording is in progress, leaving it as it is. Without it, a recording in progress is stopped and deleted. */
-                unlessRecording?: "true";
+                /** @description "true": refuse (409, code "recording") while the recording is in progress, leaving it as it is. Without it, a recording in progress is stopped and deleted. Send "true"; any other value but "false" counts as "true". */
+                unlessRecording?: string;
             };
             header?: never;
             path: {

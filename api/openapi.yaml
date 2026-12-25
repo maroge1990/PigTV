@@ -2127,11 +2127,9 @@ paths:
           required: false
           description: >-
             "true": refuse (409, code "recording") while the recording is in progress, leaving it as it is. Without it, a
-            recording in progress is stopped and deleted.
+            recording in progress is stopped and deleted. Send "true"; any other value but "false" counts as "true".
           schema:
             type: string
-            enum:
-              - "true"
       responses:
         "200":
           description: OK

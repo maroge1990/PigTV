@@ -706,8 +706,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   under a new `recording_id`: read it from the schedule or the list again. To stop it, cancel the schedule.
 - **Delete unless it is recording (additive, #572).** `DELETE /api/recordings/:id?unlessRecording=true` on a recording that
   is in progress answers **409** `{error, code: "recording"}` and changes nothing. A client whose list may be out of date
-  sends it for a delete nobody confirmed as "stop and delete", and shows the recording again on the 409. Without the
-  parameter a delete stops and removes as before. An older server ignores the parameter, so a client keeps its own checks.
+  sends it for a delete nobody confirmed as "stop and delete", and shows the recording again on the 409. Any value but
+  `false` counts as `true`. With `false`, or without the parameter, a delete stops and removes as before. An older server ignores the parameter, so a client keeps its own checks.
 - The Apple client (124) treats a `DELETE` of `recordings/:id`, `recordings/scheduled/:id` or `recordings/rules/:id`
   that answers 404, or 500 with `error` exactly "Recording not found" / "Scheduled recording not found", as already
   done (it replays removals committed before the app was stopped). Keep those texts. Since 0453 (#220) a `DELETE` of

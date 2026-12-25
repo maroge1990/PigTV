@@ -712,10 +712,10 @@ router.delete('/rules/:ruleId', (req, res) => {
 });
 
 // Delete a recording (stops it first if still in progress) and its file. `unlessRecording=true` (#572, C-M): one that is
-// in progress is left as it is and the answer is 409 `{ error, code: "recording" }`.
+// in progress is left as it is and the answer is 409 `{ error, code: "recording" }`. Any value but "false" says so: a misspelt one deletes nothing.
 router.delete('/:id', async (req, res) => {
     try {
-        await recordingEngine.deleteRecording(parseInt(req.params.id), { unlessRecording: req.query.unlessRecording === 'true' });
+        await recordingEngine.deleteRecording(parseInt(req.params.id), { unlessRecording: ![undefined, 'false'].includes(req.query.unlessRecording as string | undefined) });
         res.json({ success: true });
     } catch (err) {
         const { status, code } = err as RouteError;
