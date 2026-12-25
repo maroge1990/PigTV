@@ -115,17 +115,18 @@ test('a provider tripping its breaker sends "provider down"; recordings and lice
     assert.match(accounts.slice(accounts.indexOf('async function refreshAll')), /notify\.mts'\)\.licencesExpiring\(reminders\(/);
 });
 
-test('#655: a message that did not arrive is tried again at the next one, and does not count as sent', async () => {
+test('#655: a message that did not arrive is held for a few minutes, not for the hour of one that did', async () => {
     await call('PUT', '/api/settings', adminToken, { notifyWebhookUrl: hookUrl, notifyWebhookFormat: 'json' });
     const now = Date.now(), ask = (at) => notify.send('provider-down', { key: 'p', title: 't', message: 'm', now: at });
     hookStatus = 500;
     assert.equal((await ask(now)).sent, false);
     hookStatus = 200;
-    assert.equal((await ask(now + 1000)).sent, true);
-    assert.equal((await ask(now + 2000)).skipped, 'duplicate');
+    assert.equal((await ask(now + 60e3)).skipped, 'duplicate', 'an address that is down is not tried at every event');
+    assert.equal((await ask(now + 6 * 60e3)).sent, true);
+    assert.equal((await ask(now + 20 * 60e3)).skipped, 'duplicate');
     const lost = await notify.send('provider-down', { key: 'q', title: 't', message: 'm', now, fetchImpl: async () => { throw new Error('no route'); } });
     assert.equal(lost.error, 'network');
-    assert.equal((await notify.send('provider-down', { key: 'q', title: 't', message: 'm', now: now + 1 })).sent, true);
+    assert.equal((await notify.send('provider-down', { key: 'q', title: 't', message: 'm', now: now + 6 * 60e3 })).sent, true);
 });
 
 test('#655: a subscription\'s end is told once a day count, and once when it has ended, not at every look', async () => {

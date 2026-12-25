@@ -24,7 +24,7 @@ const CHECK_EVERY_MS = 10 * 60e3;
 
 interface Row { league: string; read_at: number; warned_at: number | null; answered: number }
 interface Sent { sent: boolean; skipped?: string }
-type Send = (event: string, notice: { title: string; message: string; key: string; now: number }) => Promise<Sent>;
+type Send = (event: string, notice: { title: string; message: string; key: string; now: number; retryMs?: number }) => Promise<Sent>;
 
 const triedSince = new Map<string, number>(); // league -> since when this run has asked for it
 let checkedAt = -Infinity;
@@ -67,7 +67,7 @@ async function check(now: number, send: Send = lazyRequire('./notify.mts').send)
     const all = rows(), mark = sqlite.getDb().prepare('UPDATE sport_fixture_reads SET warned_at = ? WHERE league = ?');
     const back = all.filter(r => r.warned_at !== null && r.read_at > r.warned_at).map(r => r.league);
     if (back.length) {
-        const res = await send('fixtures-back', { key: 'fixtures-back', now, title: 'PigTV: sport fixtures are back',
+        const res = await send('fixtures-back', { key: 'fixtures-back', now, retryMs: HOUR, title: 'PigTV: sport fixtures are back',
             message: `PigTV can read the official fixtures for ${names(back)} again. Recording rules have the current times.` });
         // no address any more: nobody to tell. Anything else that was not sent is tried again.
         if (res.sent || res.skipped === 'no webhook') for (const league of back) mark.run(null, league);
@@ -85,7 +85,7 @@ async function check(now: number, send: Send = lazyRequire('./notify.mts').send)
     const leagues = late.map(r => r.league);
     let second: string[] = [];
     try { second = fixtureBackup.covered(leagues, now); } catch { /* only a sentence of the notice */ }
-    const res = await send('fixtures-stale', { key: critical ? 'fixtures-critical' : 'fixtures-stale', now, title: `${critical ? 'CRITICAL: ' : ''}PigTV: sport fixtures can't be read`,
+    const res = await send('fixtures-stale', { key: critical ? 'fixtures-critical' : 'fixtures-stale', now, retryMs: HOUR, title: `${critical ? 'CRITICAL: ' : ''}PigTV: sport fixtures can't be read`,
         message: `${critical ? 'Critical: ' : ''}PigTV has not been able to read the official fixtures for ${names(leagues)} for ${hours} hours. `
             + (late.every(r => !r.answered) ? 'They have never been read, so recording rules record none of their games until they are.'
                 : 'Recording rules go by the fixtures as last stored: a game moved or added since then will be missed.')

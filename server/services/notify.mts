@@ -17,10 +17,11 @@ import * as db from '../db.mts';
 import type { Settings } from '../db.mts';
 import type { Reminder } from './providerAccounts.mts';
 
-interface Notice { title?: string; message?: string; key?: string; force?: boolean; everyMs?: number; now?: number; fetchImpl?: typeof fetch }
+interface Notice { title?: string; message?: string; key?: string; force?: boolean; everyMs?: number; retryMs?: number; now?: number; fetchImpl?: typeof fetch }
 interface Sent { sent: boolean; status?: number; error?: string; skipped?: string }
 
 const DEDUPE_MS = 60 * 60 * 1000;
+const RETRY_MS = 5 * 60 * 1000;
 const TIMEOUT_MS = 10000;
 const EVENTS = ['provider-down', 'recording-failed', 'licence-expiring', 'guide-stale', 'disk-low', 'fixtures-stale', 'fixtures-back', 'test']; // #11: guide-stale
 const lastSent: Map<string, number> = new Map(); // key -> ms
@@ -43,17 +44,16 @@ async function currentSettings(): Promise<Partial<Settings>> {
 
 /**
  * Send `event` unless it was sent under the same `key` within `everyMs` (`force` skips that,
- * for the Settings test). #655: one that did not arrive does not count as sent. Resolves { sent, status?, error?, skipped? }; never rejects.
+ * for the Settings test). #655: one that did not arrive is held for `retryMs` only. Resolves { sent, status?, error?, skipped? }; never rejects.
  */
-async function send(event: string, { title, message, key = event, force = false, everyMs = DEDUPE_MS, now = Date.now(), fetchImpl = fetch }: Notice = {}): Promise<Sent> {
+async function send(event: string, { title, message, key = event, force = false, everyMs = DEDUPE_MS, retryMs = RETRY_MS, now = Date.now(), fetchImpl = fetch }: Notice = {}): Promise<Sent> {
     if (!EVENTS.includes(event)) return { sent: false, skipped: 'unknown event' };
     const settings = await currentSettings();
     const url = cleanUrl(settings.notifyWebhookUrl);
     if (!url) return { sent: false, skipped: 'no webhook' };
     if (!force && lastSent.has(key) && now - lastSent.get(key)! < everyMs) return { sent: false, skipped: 'duplicate' };
-    const before = lastSent.get(key);
     lastSent.set(key, now); // before it goes, so two at once are one
-    const notSent = (): void => { if (lastSent.get(key) !== now) return; if (before === undefined) lastSent.delete(key); else lastSent.set(key, before); };
+    const notSent = (): void => { if (lastSent.get(key) === now) lastSent.set(key, now - Math.max(0, everyMs - retryMs)); };
     const safeTitle = redact(String(title || 'PigTV'));
     const safeMessage = redact(String(message || ''));
     const text = settings.notifyWebhookFormat === 'text';
