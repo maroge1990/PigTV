@@ -10,7 +10,8 @@ class LivePage {
     }
 
     handleKeydown(e) {
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.defaultPrevented) return;
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.defaultPrevented
+            || e.ctrlKey || e.metaKey || e.altKey) return;
         const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
         if (!step) return;
         const { player } = this.app;

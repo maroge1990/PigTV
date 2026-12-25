@@ -49,6 +49,7 @@ function makeManager({ groups, confirmAnswer = true, newGroups = [] } = {}) {
         contentTree: { querySelector: () => null },
         renderTree() { this.rendered = (this.rendered || 0) + 1; }
     });
+    for (const g of manager.treeData.groups) for (const i of g.items) i.itemId = i.id; // as loadContentTree lists them
     return { manager, calls, confirms, box };
 }
 const plain = (v) => JSON.parse(JSON.stringify(v));

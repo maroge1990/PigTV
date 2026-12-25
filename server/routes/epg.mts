@@ -9,16 +9,19 @@
  *   GET /api/epg/channels?search=
  *       -> [{tvgId, name, score, hasProgrammes}] the EPG's channel list, searched
  *   GET /api/epg/mappings
- *       -> [{sourceId, id, name, tvgId, updatedAt}] the stored overrides
- *   PUT /api/epg/mapping  {sourceId, channelId, tvgId}
- *       -> {success, tvgId} stores the override (tvgId null or "" removes it)
+ *       -> [{sourceId, id, stableId, name, tvgId, updatedAt}] the stored overrides
+ *   PUT /api/epg/mapping  {sourceId, channelId, stableId, name, tvgId}
+ *       -> {success, tvgId} stores the override (tvgId null or "" removes it); stableId and
+ *       name say which channel is meant when the list has moved since (#656), 409 when it is gone
  *
  * See services/epgMapping.mts for why the override is applied at query time.
  */
 import express from 'express';
 const router = express.Router();
 import * as auth from '../auth.mts';
+import { getDb } from '../db/sqlite.mts';
 import * as epgMapping from '../services/epgMapping.mts';
+import { LIST_CHANGED, listedNow } from '../services/listedChannel.mts';
 
 const { requireAuth, requireAdmin } = auth;
 
@@ -98,7 +101,7 @@ router.delete('/auto-map/:batch', (req, res) => {
 });
 
 router.put('/mapping', (req, res) => {
-    const { sourceId, channelId, tvgId } = req.body || {};
+    const { sourceId, channelId, stableId, name, tvgId } = req.body || {};
     const source = parseInt(sourceId, 10);
     if (!Number.isFinite(source) || channelId === undefined || channelId === null || channelId === '') {
         return res.status(400).json({ error: 'sourceId and channelId are required' });
@@ -110,7 +113,9 @@ router.put('/mapping', (req, res) => {
         return res.status(400).json({ error: `tvgId must be at most ${epgMapping.MAX_TVG_ID} characters` });
     }
     try {
-        const result = epgMapping.setMapping(source, channelId, tvgId);
+        const named = stableId || name ? listedNow(getDb(), { sourceId: source, id: String(channelId), stableId, name }) : channelId;
+        if (named === null) return res.status(409).json(LIST_CHANGED);
+        const result = epgMapping.setMapping(source, named, tvgId);
         if (!result) return res.status(404).json({ error: 'No such channel in the playlist' });
         res.json({ success: true, tvgId: result.tvgId });
     } catch (err) {

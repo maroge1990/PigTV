@@ -197,7 +197,7 @@ test('the player closed while the channels were still loading: the channel asked
     const app = vm.runInContext('Object.create(App.prototype)', c);
     let loading = deferred();
     const played = [], list = { channels: [], loadChannels: () => loading.promise.then(() => { list.channels = [{ id: 'a', sourceId: 1 }, { id: 'b', sourceId: 1 }]; }),
-        findChannel: (s, id) => list.channels.find(x => x.id === id), selectChannel: async ({ channelId }) => { played.push(channelId); } };
+        loadFor: () => list.loadChannels(), findChannel: (s, id) => list.channels.find(x => x.id === id), selectChannel: async ({ channelId }) => { played.push(channelId); } };
     Object.assign(app, { currentPage: 'guide', currentUser: {}, pages: { live: {}, guide: {}, sports: {} }, channelList: list });
     c.window.app = app;
     const guide = Object.create(c.window.EpgGuide.prototype);

@@ -336,7 +336,7 @@ function searchEpgChannels(query: unknown, { now = Date.now(), limit = 20 } = {}
 /** Every mapping, and every inherited one with none over it, with the channel's current name. */
 function listMappings() {
     return getDb().prepare(`
-        SELECT m.source_id, m.channel_key, m.tvg_id, m.updated_at, p.name, p.item_id
+        SELECT m.source_id, m.channel_key, m.tvg_id, m.updated_at, p.name, p.item_id, p.stable_id
         FROM (SELECT source_id, channel_key, tvg_id, updated_at FROM epg_own
               UNION ALL SELECT source_id, channel_key, tvg_id, updated_at FROM epg_inherited i
                 WHERE i.place = (SELECT MIN(f.place) FROM epg_inherited f WHERE f.source_id = i.source_id AND f.channel_key = i.channel_key)
@@ -344,7 +344,7 @@ function listMappings() {
         LEFT JOIN playlist_items p ON p.rowid = ${rowOf('m')}
         ORDER BY p.name
     `).all().map((r: any) => ({
-        sourceId: r.source_id, id: r.item_id || null, name: r.name || null, tvgId: r.tvg_id, updatedAt: r.updated_at
+        sourceId: r.source_id, id: r.item_id || null, stableId: r.stable_id || null, name: r.name || null, tvgId: r.tvg_id, updatedAt: r.updated_at
     }));
 }
 

@@ -60,7 +60,7 @@ test('the Channel numbers panel lists GET /api/lineup with numbers, names and ca
     assert.deepEqual(plain(requests.map(r => `${r.method} ${r.url}`)), ['GET /api/lineup', 'GET /api/library/categories?all=1']);
     const html = elements['lineup-list'].innerHTML;
     assert.equal((html.match(/<tr class="lineup-row/g) || []).length, 3);
-    assert.match(html, /data-key="1:pos_9" value="505"/);
+    assert.match(html, /data-key="1:s9" value="505"/);
     assert.ok(html.includes('Sky &lt;News&gt;'), 'names are escaped');
     assert.ok(html.includes('<td>Sport</td>'), 'the category name from /api/library/categories');
     assert.ok(html.includes('<td>UK</td>'), 'else the category id');
@@ -84,21 +84,21 @@ test('save sends only the edited rows, and shows the server\'s validation error 
     ]);
     await settings.lineup.loadLineup();
 
-    settings.lineup.editLineupNumber('1:pos_9', ' 3 ');
-    settings.lineup.editLineupNumber('1:pos_1', '1'); // unchanged: not sent
+    settings.lineup.editLineupNumber('1:s9', ' 3 ');
+    settings.lineup.editLineupNumber('1:s1', '1'); // unchanged: not sent
     settings.lineup.updateLineupSaveState();
     assert.equal(elements['lineup-save'].disabled, false);
 
     await settings.lineup.saveLineup();
     const put = requests.filter(r => r.method === 'PUT');
-    assert.deepEqual(plain(put), [{ url: '/api/lineup/numbers', method: 'PUT', body: { numbers: [{ sourceId: 1, id: 'pos_9', number: 3 }] } }]);
+    assert.deepEqual(plain(put), [{ url: '/api/lineup/numbers', method: 'PUT', body: { numbers: [{ sourceId: 1, id: 'pos_9', stableId: 's9', name: 'Fox Sports 505', number: 3 }] } }]);
     assert.equal(elements['lineup-status'].textContent, 'The channel numbers were not saved. Duplicate number 3.', "what failed, then the server's words");
     assert.equal(elements['lineup-status'].classList.error, true);
     assert.equal(settings.lineup.lineupEdits.size, 1, 'the edit is kept so it can be corrected');
 
-    settings.lineup.editLineupNumber('1:pos_9', '7');
+    settings.lineup.editLineupNumber('1:s9', '7');
     await settings.lineup.saveLineup();
-    assert.deepEqual(plain(requests.filter(r => r.method === 'PUT')[1].body), { numbers: [{ sourceId: 1, id: 'pos_9', number: 7 }] });
+    assert.deepEqual(plain(requests.filter(r => r.method === 'PUT')[1].body), { numbers: [{ sourceId: 1, id: 'pos_9', stableId: 's9', name: 'Fox Sports 505', number: 7 }] });
     assert.equal(elements['lineup-status'].textContent, 'Saved 1 channel number');
     assert.equal(settings.lineup.lineupEdits.size, 0, 'the list is reloaded from the server');
 });
@@ -106,8 +106,8 @@ test('save sends only the edited rows, and shows the server\'s validation error 
 test('something that is not a whole number goes to the server as typed, for it to refuse', async () => {
     const { settings, requests, elements } = page([{ status: 400, body: { error: 'Channel numbers must be whole numbers from 1 to 999999' } }]);
     await settings.lineup.loadLineup();
-    settings.lineup.editLineupNumber('1:pos_2', '2.5');
+    settings.lineup.editLineupNumber('1:s2', '2.5');
     await settings.lineup.saveLineup();
-    assert.deepEqual(plain(requests.filter(r => r.method === 'PUT')[0].body.numbers), [{ sourceId: 1, id: 'pos_2', number: '2.5' }]);
+    assert.deepEqual(plain(requests.filter(r => r.method === 'PUT')[0].body.numbers), [{ sourceId: 1, id: 'pos_2', stableId: 's2', name: 'Sky <News>', number: '2.5' }]);
     assert.match(elements['lineup-status'].textContent, /whole numbers/);
 });

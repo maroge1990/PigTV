@@ -7,8 +7,7 @@
 Object.assign(RecordingsPage.prototype, {
     /** Every card of the Library, before the filter. */
     allEntries() {
-        const known = (list) => this.failed.scheduled ? [] : list;
-        return this.entries(this.visible(this.data.recordings, 'recording'), known(this.visible(this.data.recent, 'schedule')));
+        return this.entries(this.visible(this.data.recordings, 'recording'), this.visible(this.data.recent, 'schedule'));
     },
     entryOf(key) { return this.allEntries().find(x => x.key === key) || null; },
 
@@ -18,7 +17,7 @@ Object.assign(RecordingsPage.prototype, {
         const inLibrary = this.view.section === 'recorded';
         const top = (html) => { if (this.actions && inLibrary) this.actions.innerHTML = html; };
         if (this.actions && !inLibrary) this.actions.innerHTML = '';
-        if (this.failed.recordings) {
+        if (this.unavailable('recordings')) {
             top('');
             UI.setState(el, 'error', { title: 'The recorded programmes could not be loaded.', detail: 'Anything scheduled still records.' },
                 { run: () => this.loadRecordings() });

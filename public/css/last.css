@@ -159,34 +159,6 @@ label.settings-line { cursor: pointer; }
 .field-error[hidden] { display: none; }
 input[aria-invalid] { border-color: var(--color-error); }
 
-/* #241: one page header on every page: the title (an h2) on the left, the page's controls on the right, no bar.
-   Pages in a centred container (Settings, Status) take its edges; full-width pages (Guide, Recordings) the page's. */
-.page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-md);
-  flex-wrap: wrap;
-  padding: var(--space-md) var(--space-lg);
-}
-
-.page-header h2 {
-  margin: 0;
-  font-size: var(--text-xl);
-  font-weight: 700;
-}
-
-@media (max-width: 480px) {
-  .page-header {
-    padding: var(--space-sm) var(--space-md);
-  }
-
-  .page-header h2 {
-    font-size: var(--text-lg);
-    letter-spacing: normal;
-  }
-}
-
 /* =====================================================
    #276 (C1, C6): pressed feedback, and menus that open and close the same way.
    ===================================================== */
@@ -243,8 +215,7 @@ input[aria-invalid] { border-color: var(--color-error); }
    #276 (B11): the accessibility settings, in one place each.
    ===================================================== */
 
-/* Reduce Motion: nothing repeats or slides; transitions are opacity at most; no hover or press scaling. The JS smooth
-   scrolls ask UI.scrollBehavior(). */
+/* Reduce Motion: nothing repeats or slides; transitions are opacity at most; no hover or press scaling. */
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

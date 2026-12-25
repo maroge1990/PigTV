@@ -225,7 +225,7 @@ test('a press: what is on now plays, what is later opens its window, a recording
     const [on, later] = b.rows().filter((id) => id.startsWith('programme'));
     await b.page.press(on);
     await b.page.press(b.rows().find((id) => id.startsWith('channel')));
-    assert.deepEqual(b.played, [['BBC <One>', '11', 1], ['BBC <One>', '11', 1]]);
+    assert.deepEqual(b.played, [['BBC <One>', '11', 1, 's11'], ['BBC <One>', '11', 1, 's11']]);
     await b.page.press(later);
     const [m] = b.menus;
     assert.deepEqual([m.title, m.start, m.stop, m.recordable], ['Who Do You Think', new Date(NOW + 2 * H).toISOString(), new Date(NOW + 3 * H).toISOString(), 'true']);

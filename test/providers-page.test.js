@@ -663,3 +663,63 @@ test('Providers: disabling the main provider asks first, with the recordings sti
     assert.match(text('A', 0), /No recordings are booked/);
     assert.match(text('A', null), /Recordings already booked on its channels will still record/);
 });
+
+// #661: Add, Cancel and Edit draw every card again, and what was typed in an open form went with the old one.
+test('#661: what is typed in one provider’s form stays when another card is opened or closed', () => {
+    // The list as the browser makes it of the markup: each card with its form's fields.
+    const list = { cards: [], querySelectorAll: () => list.cards, set innerHTML(html) {
+        list.cards = html.split(/(?=<div class="provider-card)/).slice(1).map((card) => {
+            const fields = Object.fromEntries([...card.matchAll(/<(?:input|select)[^>]*data-field="(\w+)"(?:[^>]*?value="([^"]*)")?/g)].map(m => [m[1], { value: m[2] ?? '' }]));
+            return { dataset: { id: card.match(/data-id="(\w+)"/)[1] }, fields, querySelectorAll: () => [],
+                querySelector: (q) => (q === '.provider-form' ? (card.includes('class="provider-form"') ? {} : null) : fields[q.match(/data-field="(\w+)"/)?.[1]] || null) };
+        });
+    } };
+    const context = vm.createContext({ console, document: { getElementById: (id) => (id === 'providers-list' ? list : null) } });
+    context.window = context;
+    loadUi(context);
+    vm.runInContext(js('pages/ProvidersSettings.js'), context);
+    const page = new (vm.runInContext('ProvidersSettings', context))();
+    page.providers = [1, 2].map(id => ({ id, name: `P${id}`, type: 'm3u', role: id === 1 ? 'primary' : 'backup', enabled: true }));
+    page.open.set(1, { id: 1, type: 'm3u', name: 'P1', url: 'http://a.invalid', enabled: true });
+    page.render();
+    const field = (id, name) => list.cards.find(c => c.dataset.id === String(id))?.fields[name];
+    assert.equal(field(1, 'name').value, 'P1');
+    field(1, 'name').value = 'Typed';
+    page.act('add', 'new');
+    assert.equal(field(1, 'name').value, 'Typed');
+    field('new', 'url').value = 'http://b.invalid';
+    page.act('cancel', '1');
+    assert.equal(field(1, 'name'), undefined);
+    assert.equal(field('new', 'url').value, 'http://b.invalid');
+    page.providers = [];
+    page.act('cancel', 'new'); // with no provider yet the card stays, empty
+    assert.equal(field('new', 'url').value, '');
+});
+
+test('#661: a provider being tested is added once, though another card draws its form again meanwhile', async () => {
+    const list = { innerHTML: '', querySelectorAll: () => [] };
+    const context = vm.createContext({ console, setTimeout, clearTimeout, document: { getElementById: (id) => (id === 'providers-list' ? list : null) } });
+    context.window = context;
+    loadUi(context);
+    let answer, tests = 0, added = 0;
+    context.API = { sources: { testDetails: () => { tests++; return new Promise(r => { answer = r; }); }, create: async () => { added++; return {}; } } };
+    vm.runInContext(js('pages/ProvidersSettings.js'), context);
+    const page = new (vm.runInContext('ProvidersSettings', context))();
+    page.load = async () => page.render();
+    page.largePlaylistOk = async () => true;
+    page.refreshChannels = () => {};
+    page.readForm = () => ({ type: 'm3u', name: 'New', url: 'http://b.invalid/list.m3u', username: '', password: '', epgUrl: '', idOverlayUrl: '' });
+    const button = () => ({ disabled: false, closest: () => ({}) });
+    page.open.set('new', {});
+    const first = page.create(button());
+    page.render();
+    assert.match(list.innerHTML, /data-provider-action="save" data-id="new" disabled>/);
+    assert.match(list.innerHTML, /Testing the connection/);
+    await page.create(button());
+    answer({ success: true });
+    await first;
+    assert.deepEqual([tests, added], [1, 1]);
+    page.open.set('new', {});
+    page.render();
+    assert.doesNotMatch(list.innerHTML, /data-id="new" disabled/);
+});

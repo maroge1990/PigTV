@@ -185,21 +185,28 @@ class RecordingsPage {
         return [...(this.root?.querySelectorAll?.(`[data-action="${action}"]`) || [])].find(b => b.dataset.id === id) || null;
     }
 
+    /** A list with nothing to show for a failed load. One read before stays on the screen when a refresh fails (#661). */
+    unavailable(list) {
+        return this.failed[list] && this.data[list === 'scheduled' ? 'upcoming' : list] === null;
+    }
+
     drawLists() {
-        const allFailed = this.failed.recordings && this.failed.scheduled && this.failed.rules;
+        const allFailed = this.unavailable('recordings') && this.unavailable('scheduled') && this.unavailable('rules');
+        const old = !allFailed && ['recordings', 'scheduled', 'rules'].some(list => this.failed[list] && !this.unavailable(list));
         for (const section of RecordingsPage.SECTIONS) {
             const box = document.getElementById(`${section}-section`), tab = document.getElementById(`${section}-tab`);
             if (box) box.hidden = allFailed || this.view.section !== section;
             if (tab) tab.setAttribute?.('aria-pressed', String(this.view.section === section));
         }
-        if (this.pageState) this.pageState.hidden = !allFailed;
+        if (this.pageState) this.pageState.hidden = !allFailed && !old;
         if (allFailed) {
             if (this.actions) this.actions.innerHTML = '';
             UI.setState(this.pageState, 'error', { title: 'Recordings could not be loaded', detail: 'The server did not answer. Nothing is lost: programmes already recorded are safe, and anything scheduled will still record.' },
                 { run: () => this.refresh(), primary: true }, { className: 'rec-empty' });
             return;
         }
-        if (this.pageState) this.pageState.innerHTML = '';
+        const note = old ? '<p class="setting-hint">Could not be refreshed just now. This is what was here before; it is tried again every 30 seconds.</p>' : '';
+        if (this.pageState && this.pageState.innerHTML !== note) this.pageState.innerHTML = note;
         this.drawRecorded();
         this.drawComingUp();
         this.drawRules();
