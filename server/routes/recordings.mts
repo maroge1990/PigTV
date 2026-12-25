@@ -179,10 +179,11 @@ router.get('/:id/download', recordingSendLog, async (req, res) => {
             return await serveWithRangeSupport(req, res, rec.segment_original, 'video/mp2t', { part: { ...part, name: `${rec.title || 'recording'} (part ${Number(req.query.part)} of ${parts.length}).ts` } });
         }
         const downloadName = `${rec.title || 'recording'}${path.extname(rec.file_path)}`;
-        await serveDownload(req, res, rec.file_path, downloadName);
+        await serveDownload(req, res, rec.file_path, downloadName, { finished: rec.status === 'completed', movedAway: () => moved(rec) });
     } catch (err) {
         if (res.headersSent) return;
         if (isUnresponsive(err)) return res.status(503).json({ error: NOT_RESPONDING });
+        if (changedWhileRead(err, res)) return;
         res.status(500).json({ error: (err as Error).message });
     }
 });

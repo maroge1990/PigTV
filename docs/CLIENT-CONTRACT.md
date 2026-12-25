@@ -143,7 +143,7 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   (304) first, and serve a `Range` under `If-Range` only for that very ETag (a date or another tag gets the whole file,
   200). A file replaced, rewritten or moved between the look and the read is a 503 with nothing sent (ask again). The iPad's offline
   downloads fetch `media.mp4` in a background URLSession with the Bearer header and resume with these; the server answers `media.mp4` itself and never redirects it (a background transfer follows a redirect without asking the app, so a proxy in front must not redirect it either; the app checks with a one-byte request that refuses redirects before it starts). `media.mp4`,
-  `/stream` and `/download` answer 503 while the recordings folder is not responding, and 404 for a file it does not have; both answer 409 for a segmented recording whose MP4 is not made yet.
+  `/stream` and `/download` answer 503 while the recordings folder is not responding, and 404 for a file it does not have; both answer 409 for a segmented recording whose MP4 is not made yet. `/download` of a finished recording answers with the same kind of strong `ETag` and serves a `Range` under `If-Range` only for it, so a resumed download of a replaced file gets the whole new one (#563; its ETag was a weak one of size and time).
   Since 1183 (#514) a new recording with Dolby sound (AC-3/E-AC-3) may also hold a stereo copy of it, hidden: `media.mp4`, `/stream` and
   `/download` show every player the Dolby track alone, as before. With `?audio=1` (the web) `/playback` adds `audioCodecs`, the
   tracks at `url`, when they could be read, and `stereoUrl` (`/api/recordings/{id}/stereo.mp4`) when there is a copy: the same

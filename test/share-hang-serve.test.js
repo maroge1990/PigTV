@@ -465,14 +465,17 @@ test('#318: a share that hangs mid-stream holds no pool thread (a healthy fs cal
             const head = await get(route, {}, 'HEAD');
             assert.deepEqual([head.status, head.h['content-length']], [200, String(bytes.length)]);
         }
-        const etag = (await get(`${base}/ref/${fine.id}`)).h.etag;
+        // #563: all but the ETag, which names the very file here (strong), where res.download's is of size and time.
+        const etag = (await get(`${base}/ref/${fine.id}`)).h.etag, own = (await get(`${url}/${fine.id}/download`)).h.etag;
+        const mine = (headers) => Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, v === etag ? own : v]));
+        const butEtag = ({ etag: _, ...rest }) => rest;
         for (const headers of [{}, { Range: 'bytes=0-9' }, { Range: 'bytes=-5' }, { Range: 'bytes=990-99999999' }, { Range: 'bytes=x' },
             { Range: 'bytes=0-1,5-6' }, { Range: 'bytes=0-1,2-6' }, { 'If-None-Match': etag }, { 'If-Modified-Since': new Date(Date.now() + 3600000).toUTCString() },
             { Range: 'bytes=0-9', 'If-Range': '"nope"' }, { Range: 'bytes=0-9', 'If-Range': etag }]) {
             for (const method of ['GET', 'HEAD']) {
                 const before = await get(`${base}/ref/${fine.id}`, headers, method);
-                const now = await get(`${url}/${fine.id}/download`, headers, method);
-                assert.deepEqual(now.h, before.h, `${method} ${JSON.stringify(headers)}: the same headers as res.download`);
+                const now = await get(`${url}/${fine.id}/download`, mine(headers), method);
+                assert.deepEqual(butEtag(now.h), butEtag(before.h), `${method} ${JSON.stringify(headers)}: the same headers as res.download`);
                 assert.equal(now.status, before.status, `${method} ${JSON.stringify(headers)}`);
                 assert.ok(now.body.equals(before.body), `${method} ${JSON.stringify(headers)}: the same bytes`);
             }

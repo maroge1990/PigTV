@@ -303,18 +303,22 @@ async function serveWithRangeSupport(req: Request, res: Response, filePath: stri
 
 /**
  * #318: a download as res.download (send) answered it, with the bytes through sendBytes: Content-Disposition, Content-Type
- * by the extension, Accept-Ranges, Cache-Control, Last-Modified and a weak ETag of size and time; 304 for a conditional
- * GET that is fresh; one range (several that overlap are combined; otherwise the whole file), honouring If-Range. Its
- * stat is the bounded first check (#289). Two error answers send gave through the app's error handler (a 500) are now
+ * by the extension, Accept-Ranges, Cache-Control, Last-Modified and an ETag; 304 for a conditional
+ * GET that is fresh; one range (several that overlap are combined; otherwise the whole file), honouring If-Range. Which
+ * file it is (version) is the bounded first check (#289). Two error answers send gave through the app's error handler (a 500) are now
  * their own: 416 for a range past the end (with Content-Range, as /stream), 412 for a failed If-Match/If-Unmodified-Since.
+ * As /stream (#374): the ETag of a finished recording is strong and names that very file, a range under If-Range is served
+ * for that ETag alone, never a date (a replaced file is sent whole), and the bytes come from that file only.
  */
-async function serveDownload(req: Request, res: Response, filePath: string, downloadName: string): Promise<unknown> {
-    const stat = await segments.ioFor(filePath).stat(filePath);
-    if (!stat) return res.status(404).json({ error: 'Recording file not found' });
+async function serveDownload(req: Request, res: Response, filePath: string, downloadName: string, { finished = true, movedAway = () => false }: { finished?: boolean; movedAway?: () => boolean } = {}): Promise<unknown> {
+    if (finished) await segments.ioFor(filePath).protect(filePath).catch((err) => { if (isUnresponsive(err)) throw err; }); // D-83
+    const identity = await segments.ioFor(filePath).version(filePath);
+    if (!identity) return movedAway() ? answerMoved(res) : res.status(404).json({ error: 'Recording file not found' });
     fileFound(res);
-    const size = stat.size;
-    const mtime = new Date(Math.round(stat.mtimeMs)); // as fs.Stats makes its mtime
-    const etag = `W/"${size.toString(16)}-${mtime.getTime().toString(16)}"`;
+    const [, , bytes, mtimeNs] = identity.split(':');
+    const size = Number(bytes);
+    const mtime = new Date(Number((BigInt(mtimeNs!) + 500000n) / 1000000n)); // as fs.Stats makes its mtime
+    const etag = finished ? strongEtag(identity) : `W/${strongEtag(identity)}`;
     const lastModified = mtime.toUTCString();
     res.attachment(downloadName);
     res.set({ 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=0', 'Last-Modified': lastModified, ETag: etag });
@@ -332,7 +336,7 @@ async function serveDownload(req: Request, res: Response, filePath: string, down
     if (h.range && /^ *bytes=/.test(h.range)) {
         let ranges = req.range(size, { combine: true })!;
         const ifRange = h['if-range'];
-        if (ifRange && !(ifRange.includes('"') ? ifRange.includes(etag) : date(lastModified) <= date(ifRange as string))) ranges = -2;
+        if (ifRange !== undefined && !(finished && (ifRange as string).trim() === etag)) ranges = -2;
         if (ranges === -1) {
             res.set('Content-Range', `bytes */${size}`);
             return res.status(416).end();
@@ -343,7 +347,7 @@ async function serveDownload(req: Request, res: Response, filePath: string, down
         }
     }
     res.set('Content-Length', String(end - start + 1));
-    await sendBytes(req, res, filePath, start, end);
+    await sendBytes(req, res, filePath, start, end, finished ? identity : null);
 }
 
 export { isUnresponsive, answerMoved, serveWithRangeSupport, serveDownload, httpDate, entityTags, sendChecked, editor };
