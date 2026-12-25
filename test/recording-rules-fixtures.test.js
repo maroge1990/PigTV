@@ -121,6 +121,15 @@ test('#594: a listing that starts with the women\'s game and runs on through the
     }
 });
 
+test('#594: the women\'s game first, on a listing that starts a few minutes early on a men\'s channel, is booked for theirs', async () => {
+    const r = RULES.sport(WSL);
+    clubs(30, 29);
+    const e = named(28.9, { league: 'WSL', name: 'Premier League 1' });
+    events = [{ ...e, end: NOW + 31 * H }];
+    await rules.evaluate({ now: NOW, fresh: true });
+    assert.deepEqual(starts(r.id), [NOW + 28.9 * H]);
+});
+
 test('#594: a booking an older build made on the women\'s listing gives way to the men\'s own, or is cancelled in its last hour', async () => {
     for (const kind of ['game', 'sport']) {
         for (const t of ['scheduled_recordings', 'recording_rule_hits', 'recording_rules', 'sport_games']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
@@ -176,10 +185,11 @@ test('#502: a booking of a later showing goes in its last hour once ESPN has sai
     assert.equal(booked(r.id).length, 1, 'chosen');
     r = await start(); over(); sqlite.getDb().exec("UPDATE scheduled_recordings SET status = 'failed' WHERE title = 'Own'"); rules.checkOffGames(late - 0.5 * H);
     assert.equal(booked(r.id).length, 1, 'a delayed broadcast, with no other recording of it');
-    const run = sql => sqlite.getDb().exec(sql), OWN = "(SELECT id FROM scheduled_recordings WHERE title = 'Own')", began = ms => run(`INSERT INTO recordings (scheduled_id, title, file_path, started_at, status) VALUES (${OWN}, 'Own', '/x', ${ms}, 'completed')`);
+    const run = sql => sqlite.getDb().exec(sql), OWN = "(SELECT id FROM scheduled_recordings WHERE title = 'Own')", began = (ms, hours = 3, status = 'completed') => run(`INSERT INTO recordings (scheduled_id, title, file_path, started_at, duration_sec, status) VALUES (${OWN}, 'Own', '/x', ${ms}, ${hours * 3600}, '${status}')`);
     for (const [part, left, why] of [[() => run(`INSERT INTO schedule_joined (schedule_id) VALUES (${OWN})`), 1, 'joined under way'],
         [() => run("UPDATE scheduled_recordings SET error = 'Stopped early: free space in appdata ran low' WHERE title = 'Own'"), 1, 'out of room'],
-        [() => began(at + H), 1, 'its second half'], [() => began(at - H / 4), 0, 'all of it']]) {
+        [() => began(at + H), 1, 'its second half'], [() => began(at, 0.4), 1, 'the provider gone after 24 minutes'], [() => began(at, 3, 'failed'), 1, 'its file lost'],
+        [() => run("UPDATE scheduled_recordings SET status = 'recording' WHERE title = 'Own'"), 1, 'still under way'], [() => { began(at - H / 4, 1.5); began(at + 1.3 * H, 1.6); }, 0, 'all of it, in two parts'], [() => began(at - H / 4), 0, 'all of it']]) {
         r = await start(); part(); over(); rules.checkOffGames(late - 0.5 * H);
         assert.equal(booked(r.id).length, left, why);
         run('DELETE FROM recordings');

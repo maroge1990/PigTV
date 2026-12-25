@@ -82,7 +82,7 @@ export function whoseOf(games: Dated[]): (g: Dated, e: GuideEvent, airing: { sta
         if (ours !== theirs) return ours ? 'own' : showsGame(g, { start, end }) ? 'unsure' : 'other';
         const named = classify.leaguesNamed(name).filter(l => l === g.league || rivals.some(o => o.league === l));
         if (named.length === 1 && named[0] === g.league) return 'own';
-        const through = rivals.every(o => g.start - o.start >= APART_MS) && showsGame(g, { start, end });
+        const through = rivals.every(o => Math.abs(g.start - o.start) >= APART_MS) && showsGame(g, { start, end });
         return named.length !== 1 || through ? 'unsure' : 'other';
     };
 }

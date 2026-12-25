@@ -25,7 +25,7 @@
 import { getDb } from '../db/sqlite.mts';
 import { bareChannelId } from './channelIds.mts';
 import { disabledProviders } from './channelNumbers.mts';
-import { scheduled as scheduledDb, initSchema, JOINED, NO_ROOM } from '../db/recordingsDb.mts';
+import { scheduled as scheduledDb, initSchema, JOINED } from '../db/recordingsDb.mts';
 import { recordingWindow } from './recordingWindow.mts';
 import { gameRuleSpent } from './gameRuleLife.mts'; // #234: a game rule is spent 36 h after its game's start
 import * as engine from './recordingEngine.mts';
@@ -47,6 +47,7 @@ import { tvgIdFor } from './recordingGuideStart.mts';
 import { sportCandidates, recordingLeagues, gameCandidates, sharedIds, teamMatcher, teamLeagues, teamCandidates, seriesCandidates, joinRefused, isOfAnother, isLate } from './ruleCandidates.mts';
 import type { Pass } from './ruleCandidates.mts';
 import { priorHits, pairGames, pairSport, providerOff, notListed, pairEvents, resolveEpisodes, pairAirings, noteFixture } from './rulePairing.mts';
+import { usualHours } from './sportCatalog.mts';
 import { dashboard, sportPagePrefs, sportCatalog, KINDS, GAME_ID_RE, ESPN_ID_RE, GAME_AHEAD_MS, NEAR_MS, EVALUATE_EVERY_MS, MAX_MATCH, MAX_RULES, db, CLOSED, calledOff, notOfGame, gameIdOfAiring, gameClosed } from './ruleShared.mts';
 import type { Rule, NewRule, RuleView, RuleBody, ScheduleGame, AskOptions, AiringCandidate, Pairing, Episodes, Made } from './ruleShared.mts';
 
@@ -109,16 +110,28 @@ const pendingMade = (): MadeBooking[] => db().prepare<[], MadeBooking>(`${MADE} 
 const LAST_LOOK_MS = 60 * 60 * 1000, FROM_START_MS = 15 * 60 * 1000;
 const startsSoon = (s: MadeBooking, now: number): boolean => s.program_start - s.pre_buffer_min * 60e3 - now <= LAST_LOOK_MS;
 /**
+ * #502: is there a recording of all of the match, but for this booking's? One that is made, from about the start for as long as such a
+ * match takes: not a join, one cut short (by the provider, a viewer's stream or lack of room), nor one still under way, whose end nobody
+ * knows. One whose files a viewer has deleted was whole unless its booking says it stopped early.
+ */
+function hasWhole(game: officialGames.OfficialGame, but: number): boolean {
+    const made = db().prepare<[string, number], { began: number | null; sec: number | null; files: number; error: string | null }>(`SELECT s.error, COUNT(r.id) AS files, MIN(r.started_at) AS began,
+        SUM(CASE WHEN r.status = 'completed' THEN r.duration_sec END) AS sec FROM scheduled_recordings s LEFT JOIN recordings r ON r.scheduled_id = s.id
+        WHERE s.sport_game_id = ? AND s.id <> ? AND s.status = 'completed' AND NOT ${JOINED} GROUP BY s.id`).all(game.id, but);
+    const takes = usualHours(game.league, game.format) * 3600e3 * 0.9;
+    return made.some(m => (m.files ? (m.began ?? Infinity) <= game.start + FROM_START_MS && Math.min(m.began!, game.start) + (m.sec ?? 0) * 1000 >= game.start + takes
+        : !m.error?.startsWith('Stopped early')));
+}
+/**
  * #502: whether a booking is of a match already played: ESPN has said twice that it is over (seenOver), and the listing starts so long
  * after it that a rule would take it for a repeat (ruleCandidates.joinOf). Only by what ESPN has said: a game it leaves out, or an
  * ESPN that cannot be read, takes nothing back. Never one a viewer chose or changed, nor the only showing: with no recording of the
- * match from about its start, made or under way (a join, or one that ran out of room, has a part), a delayed broadcast is all there is.
+ * whole match (hasWhole), a delayed broadcast is all there is.
  */
 function isRepeat(s: MadeBooking): boolean {
     const game = sportsFixtures.enabled() ? officialGames.game(s.game) : null;
     return Boolean(game && game.state === 'finished' && fixtureListings.oneMatch(game) && isLate(game, s.program_start) && sportsFixtures.seenOver(game.id) && !scheduledDb.isKept(s.id)
-        && db().prepare(`SELECT 1 FROM scheduled_recordings s WHERE s.sport_game_id = ? AND s.id <> ? AND s.status IN ('completed', 'recording') AND NOT ${NO_ROOM} AND NOT ${JOINED}
-            AND COALESCE((SELECT MIN(r.started_at) FROM recordings r WHERE r.scheduled_id = s.id), 0) <= ?`).get(game.id, s.id, game.start + FROM_START_MS));
+        && hasWhole(game, s.id));
 }
 
 /** The guide as it is now, or null while a source is being synced or its guide could not be read: what it lists may be old. */

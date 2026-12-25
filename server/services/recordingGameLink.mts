@@ -63,7 +63,7 @@ const wordsOf = (...said: unknown[]): string[] => said.flatMap(t => normText(spo
 /** What a category, a subtitle or a race's title says of a repeat, a programme about the sport, or a race that is not the main one. */
 const OTHER_RE = /(?:^| )(?:r|delay(?:ed)?|as live|news|magazines?|previews?|reviews?|talk|documentar[a-z]*|tracker|companion|xfinity|trucks?|arca|nxt|indy lights|moto ?[23e]|f ?[234]|formula ?[234e]|archives?|vault|(?:pre ?)?recorded|greatest|originally|flashback|not live|catch ?up)(?= |$)/;
 /** What only a repeat's subtitle says. Not "classic", "encore" or "delayed", which a live game's may ("Winter Classic"), nor a repeat it only mentions. */
-const REPEAT_RE = /^(?:replay|repeat|re ?run|highlights)(?= |$)|(?:^| )(?:as live|archives?|vault|pre ?recorded|originally (?:aired|broadcast|shown|televised)|flashback|not live)(?= |$)|^(?:recorded|catch ?up)$/;
+const REPEAT_RE = /^(?:replay|repeat|re ?run|highlights)(?= |$)(?! (?:of|the)(?= |$))|(?:^| )(?:archives?|vault|pre ?recorded|originally (?:aired|broadcast|shown|televised)|flashback)(?= |$)|^(?:recorded|catch ?up|as live|not live)$/;
 const isOther = (said: unknown): boolean => sportsClassify.replayOrHighlights(normText(said)) || OTHER_RE.test(normText(said));
 const json = (text: string | null): unknown => { try { return JSON.parse(text || 'null'); } catch (e) { return null; } };
 const subOf = (l: Listing): string => { const { sub } = (json(l.data) ?? {}) as { sub?: unknown }; return typeof sub === 'string' ? sub : ''; };
@@ -171,12 +171,12 @@ function saysAnother(g: OfficialGame, sub: string): boolean {
 const STAGE = new Set(wordsOf('season round rd week wk game match day race qualifying grand final finals semi preliminary elimination quarter the from v vs live'));
 /**
  * Is a subtitle only an old season's name, with a round, a final or the game's own names at most? Not when it says more, as a live game's
- * may ("2023 Grand Final rematch", "World Test Championship 2024-26"), nor a year to come ("2030 World Cup Qualifying").
+ * may ("2023 Grand Final rematch", "World Test Championship 2024-26"), nor a year to come ("2030 World Cup Qualifying") or a club's own ("Como 1907").
  */
 function isOldSeason(g: OfficialGame, sub: string): boolean {
     const own = new Set(wordsOf(g.league, g.title, g.session, ...g.competitors.flatMap(c => [c.name, ...(c.aliases || [])]))), year = new Date(g.start).getUTCFullYear();
     const said = wordsOf(sub), last = Math.max(...said.flatMap((w, i) => (/^(?:19|20)\d\d$/.test(w) ? [Number(w), ...(/^\d\d$/.test(said[i + 1] ?? '') ? [Number(w.slice(0, 2) + said[i + 1])] : [])] : [])));
-    return Number.isFinite(last) && year - last > 1 && said.every(w => /^\d+$/.test(w) || STAGE.has(w) || own.has(w));
+    return Number.isFinite(last) && last >= 1950 && year - last > 1 && said.every(w => /^\d+$/.test(w) || STAGE.has(w) || own.has(w));
 }
 
 /**
