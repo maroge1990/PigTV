@@ -1,0 +1,370 @@
+From 9d4d0878246777e731c9ff556bee8097e9336b61 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 21:31:33 +0000
+Subject: [PATCH 2/2] Player: a closing player keeps the look of its Sport game
+ until it has gone
+
+Since #613 closing a player forgets its game and channels at once, so the tuning card, a playing game's controls and an open
+Quality or Channels list turned into the ordinary ones during the closing movement. The closing play now keeps them on its
+own model; the next play has its own model and still takes nothing over.
+
+Refs maroge1990/PigTV#687
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ PigKit/Sources/PigKit/ContentView.swift       |  2 +-
+ PigKit/Sources/PigState/AppModel.swift        | 19 ++++++-
+ PigKit/Sources/PigState/PlaybackModel.swift   |  3 ++
+ PigKit/Sources/PlayerUI/CustomPlayer.swift    | 14 ++---
+ PigKit/Sources/PlayerUI/PadPlayerChrome.swift | 12 ++---
+ PigKit/Sources/PlayerUI/PlayerPhone.swift     |  2 +-
+ PigKit/Sources/PlayerUI/PlayerShared.swift    |  8 ++-
+ PigTVTests/PlayerCoverTests.swift             | 53 +++++++++++++++++++
+ PigTVTests/PlayerPhoneTests.swift             | 21 +++++++-
+ 9 files changed, 114 insertions(+), 20 deletions(-)
+
+diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
+index f975d22e..334aa1ab 100644
+--- a/PigKit/Sources/PigKit/ContentView.swift
++++ b/PigKit/Sources/PigKit/ContentView.swift
+@@ -483,7 +483,7 @@ struct PlayerScreen: View {
+                         ZStack {
+                             Color.pigMediaCanvas.ignoresSafeArea()
+                             VStack(spacing: PigSpacing.l) {
+-                                TuningCard(playback: playback, browse: app.browse, sportEventID: app.sportPlay?.eventID,
++                                TuningCard(playback: playback, browse: app.browse, sportEventID: app.sportPlay(of: playback)?.eventID,
+                                            message: playback.reconnecting ? "Reconnecting…" : "Tuning…")
+                                     .tuningCardFocus($stateFocus)
+                                 // 1.12.0 (T17, TC4): Apple TV has no Close player here (Menu/Back closes the player);
+diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
+index 00a920aa..c259defb 100644
+--- a/PigKit/Sources/PigState/AppModel.swift
++++ b/PigKit/Sources/PigState/AppModel.swift
+@@ -56,6 +56,10 @@ final package class AppModel: ChangeSuppressing {
+         // the cover has finished closing, never inherits its game or its channels.
+         didSet {
+             guard oldValue, !playerPresented else { return }
++            // #687: the closing player is on screen until its cover has gone, and keeps its game and its channels.
++            if let currentPlayback {
++                currentPlayback.closedWith = PlayContext(channelID: currentPlayback.channel.id, sportPlay: sportPlay, zapList: zapList)
++            }
+             forgetPlayLists()
+             coverClosedAt = .now
+         }
+@@ -111,7 +115,8 @@ final package class AppModel: ChangeSuppressing {
+     /// through: the zap list in its order without the channels the guide now draws as section headings (a row saved
+     /// from the small first page can turn into one once the whole guide arrives), else the guide's own playable rows.
+     /// The headings are found once per change of the guide (`BrowseModel.guideHeadings`), never per press.
+-    package var playerZapList: [Channel] {
++    package var playerZapList: [Channel] { playable(zapList) }
++    private func playable(_ zapList: [Channel]) -> [Channel] {
+         let headings = browse?.guideHeadings ?? ChannelSet()
+         let saved = headings.isEmpty ? zapList : zapList.filter { !headings.contains($0) }
+         if !saved.isEmpty { return saved }
+@@ -1291,7 +1296,17 @@ final package class AppModel: ChangeSuppressing {
+     }
+ 
+     /// #334: the player's list shows the live games: a play from Sport, on a server with the Sport front page (C-R).
+-    package var playerShowsGames: Bool { sportPlay != nil && serverInfo?.features.sportFront == true }
++    package var playerShowsGames: Bool { listsGames(sportPlay) }
++    private func listsGames(_ play: SportPlay?) -> Bool { play != nil && serverInfo?.features.sportFront == true }
++
++    /// #687: what `playback`'s own player shows. A closing one keeps what it was closed with.
++    package func sportPlay(of playback: PlaybackModel) -> SportPlay? {
++        if let closed = playback.closedWith { return closed.sportPlay }
++        return sportPlay
++    }
++    package func showsGames(for playback: PlaybackModel) -> Bool { listsGames(sportPlay(of: playback)) }
++    package func zapList(of playback: PlaybackModel) -> [Channel] { playback.closedWith?.zapList ?? zapList }
++    package func playerZapList(of playback: PlaybackModel) -> [Channel] { playable(zapList(of: playback)) }
+ 
+     /// #334: a game chosen in the player's live games list plays on its preferred channel on air (#345: the first of
+     /// its channels airing it now), with no channel picker, and the list stays the live games. The row may be from a cached answer: it is checked for a current
+diff --git a/PigKit/Sources/PigState/PlaybackModel.swift b/PigKit/Sources/PigState/PlaybackModel.swift
+index addf7bb7..14fa9e99 100644
+--- a/PigKit/Sources/PigState/PlaybackModel.swift
++++ b/PigKit/Sources/PigState/PlaybackModel.swift
+@@ -15,6 +15,9 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+     package var startOverRefresh = StartOverRefresh()
+     /// #348: the C-I event of the game this play came from (sent with the resolve as `eventId`); nil for any other play.
+     package var eventID: String?
++    /// #687: the game and channels this play's player was closed with (`AppModel.sportPlay(of:)`), for its closing movement
++    /// only; nil for any other play. The next play has its own model, so it never takes them over (#613).
++    package var closedWith: PlayContext?
+     /// #348: the channel (and its guide) the server played instead (`fallback.to`); AppModel looks it up in the guide.
+     /// nil: one is built from the answer's own fields.
+     package var fallbackChannel: ((ResolveFallback.Side) -> (Channel, [GuideProgramme])?)?
+diff --git a/PigKit/Sources/PlayerUI/CustomPlayer.swift b/PigKit/Sources/PlayerUI/CustomPlayer.swift
+index f57cbf8b..885b8c16 100644
+--- a/PigKit/Sources/PlayerUI/CustomPlayer.swift
++++ b/PigKit/Sources/PlayerUI/CustomPlayer.swift
+@@ -80,9 +80,9 @@ package struct CustomPlayerView: View {
+     /// A scan holds the player paused under it; that is not a pause.
+     private var paused: Bool { playback.paused && !transport.scanning }
+     private var browse: BrowseModel? { app.browse }
+-    private var channels: [Channel] { app.playerChannels }
++    private var channels: [Channel] { app.playerChannels(of: playback) }
+     /// #334: the switcher holds the live games (a play from Sport).
+-    private var gamesMode: Bool { app.playerShowsGames && browse != nil }
++    private var gamesMode: Bool { app.showsGames(for: playback) && browse != nil }
+     /// The live games as they are now, the one playing included (read at a press; the switcher itself observes the models).
+     private var allGames: [PlayerGame] {
+         guard let browse else { return [] }
+@@ -94,12 +94,12 @@ package struct CustomPlayerView: View {
+         return PlayerGames.switcherGames(games, playing: playingGame(in: games))
+     }
+     private func playingGame(in games: [PlayerGame]) -> Int? {
+-        PlayerGames.playing(games, eventID: app.sportPlay?.eventID, channelID: playback.channel.id)
++        PlayerGames.playing(games, eventID: app.sportPlay(of: playback)?.eventID, channelID: playback.channel.id)
+     }
+     /// 1.12.0 (item 5, Q9 C): the game's feeds, the Quality list's rows (#348's channels of the game, best first; the one
+     /// playing listed first when a fallback put it outside them).
+     private var qualityFeeds: [Channel] {
+-        PlayerQualityList.feeds(app.playerGameChannels, playing: playback.channel) { $0.id }
++        PlayerQualityList.feeds(app.gameChannels(of: playback), playing: playback.channel) { $0.id }
+     }
+     /// How many rows the switcher has (Live games, or the channels).
+     private var listCount: Int { gamesMode ? gameRows.count : channels.count }
+@@ -211,7 +211,7 @@ package struct CustomPlayerView: View {
+         }
+         // #334: the live games are read again when a play from Sport begins (the Sport pages rest under the player),
+         // and kept fresh while the switcher is open.
+-        .task(id: app.sportPlay) {
++        .task(id: app.sportPlay(of: playback)) {
+             guard gamesMode, let browse else { return }
+             await browse.sportFront.refresh(preferences: browse.f1Page)
+         }
+@@ -443,7 +443,7 @@ package struct CustomPlayerView: View {
+ 
+     /// Every id the game playing is known by: the play's event id, the Sport front game's and its event's.
+     private func playingGameIDs() -> [String] {
+-        var ids = [app.sportPlay?.eventID].compactMap { $0 }
++        var ids = [app.sportPlay(of: playback)?.eventID].compactMap { $0 }
+         let games = allGames
+         if let at = playingGame(in: games) {
+             ids.append(games[at].id)
+@@ -557,7 +557,7 @@ package struct CustomPlayerView: View {
+             guard let browse, !busy else { notice = "No programme information to record"; return }
+             busy = true
+             Task {
+-                notice = await PlayerCommands.recordNow(playback: playback, browse: browse, eventID: app.sportPlay?.eventID)
++                notice = await PlayerCommands.recordNow(playback: playback, browse: browse, eventID: app.sportPlay(of: playback)?.eventID)
+                 busy = false
+                 touch()
+             }
+diff --git a/PigKit/Sources/PlayerUI/PadPlayerChrome.swift b/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
+index cdc2df46..46ab4fda 100644
+--- a/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
++++ b/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
+@@ -54,7 +54,7 @@ package struct PadLivePlayerChrome: View {
+     @AppStorage(Labs.syncMarker) var syncMarker = false
+ 
+     /// A play from Sport (P2): Live games and Quality.
+-    private var sportMode: Bool { app.playerShowsGames }
++    private var sportMode: Bool { app.showsGames(for: playback) }
+ 
+     package var body: some View {
+         // Codex 1.10.0: the safe area's top is read outside the reader that ignores it (that one reports none).
+@@ -80,7 +80,7 @@ package struct PadLivePlayerChrome: View {
+         .pigAnimation(value: state.showsTransport)
+         .task(id: playback.ready) { if playback.ready { await playback.loadTracks() } }
+         // #334: the live games are read again when a play from Sport begins, and kept fresh while Live games is open.
+-        .task(id: app.sportPlay) {
++        .task(id: app.sportPlay(of: playback)) {
+             guard sportMode else { return }
+             await browse.sportFront.refresh(preferences: browse.f1Page)
+         }
+@@ -198,7 +198,7 @@ package struct PadLivePlayerChrome: View {
+ 
+     func playingGame(_ games: [PlayerGame]) -> Int? {
+         // Codex round 2: with the Sport event known, only that event (a channel match could pick another game on it).
+-        let event = app.sportPlay?.eventID
++        let event = app.sportPlay(of: playback)?.eventID
+         return PlayerGames.playing(games, eventID: event, channelID: event == nil ? playback.channel.id : nil)
+     }
+ 
+@@ -312,7 +312,7 @@ package struct PadLivePlayerChrome: View {
+                 guard playback.canRecord() else { return }
+                 busy = true
+                 Task {
+-                    notice = await PlayerCommands.recordNow(playback: playback, browse: browse, eventID: app.sportPlay?.eventID)
++                    notice = await PlayerCommands.recordNow(playback: playback, browse: browse, eventID: app.sportPlay(of: playback)?.eventID)
+                     busy = false
+                 }
+             }
+@@ -413,7 +413,7 @@ package struct PadLivePlayerChrome: View {
+                 qualityRow(feeds, index)
+             }
+         case .channels:
+-            let channels = app.playerChannels
++            let channels = app.playerChannels(of: playback)
+             placedList(title: PlayerGames.channelsHeader, count: channels.count, screen: screen, buttonX: buttonX,
+                        scrollTo: PlayerChannels.index(of: playback.channel, in: channels), identifier: "player.pad.list.channels") { index in
+                 zapRow(channels, index, now: now)
+@@ -450,7 +450,7 @@ package struct PadLivePlayerChrome: View {
+ 
+     /// P2: this match on its feeds (the one playing included, with the ring); without a list of them, the one playing.
+     var qualityFeeds: [Channel] {
+-        let feeds = app.playerGameChannels
++        let feeds = app.gameChannels(of: playback)
+         // Codex 1.10.0: a server fallback can play a channel outside the game's list: it is listed (and ringed) first.
+         return feeds.contains { $0.isSame(as: playback.channel) } ? feeds : [playback.channel] + feeds
+     }
+diff --git a/PigKit/Sources/PlayerUI/PlayerPhone.swift b/PigKit/Sources/PlayerUI/PlayerPhone.swift
+index b445fe03..e08f8bac 100644
+--- a/PigKit/Sources/PlayerUI/PlayerPhone.swift
++++ b/PigKit/Sources/PlayerUI/PlayerPhone.swift
+@@ -561,7 +561,7 @@ extension PadLivePlayerChrome {
+                 }
+             }
+         case .channels:
+-            let channels = app.playerChannels
++            let channels = app.playerChannels(of: playback)
+             placed(card: card, safe: safe, height: PlayerPhoneLayout.listHeight(count: channels.count)) {
+                 PlayerPhoneList(scrollTo: PlayerChannels.index(of: playback.channel, in: channels), identifier: "player.pad.list.channels") {
+                     ForEach(0..<channels.count, id: \.self) { index in
+diff --git a/PigKit/Sources/PlayerUI/PlayerShared.swift b/PigKit/Sources/PlayerUI/PlayerShared.swift
+index a18f3d27..21811188 100644
+--- a/PigKit/Sources/PlayerUI/PlayerShared.swift
++++ b/PigKit/Sources/PlayerUI/PlayerShared.swift
+@@ -190,7 +190,7 @@ enum TuningMetrics {
+ package struct TuningCard: View {
+     @ObservedObject package var playback: PlaybackModel
+     package let browse: BrowseModel?
+-    /// `AppModel.sportPlay?.eventID`: the play came from Sport (TC2), nil for every other play.
++    /// `AppModel.sportPlay(of:)`'s event: the play came from Sport (TC2), nil for every other play.
+     package var sportEventID: String? = nil
+     package let message: String
+     @State private var shownAt = Date()
+@@ -620,13 +620,17 @@ enum PlayerCommands {
+ 
+ extension AppModel {
+     /// #348: the channels of the game playing, above the live games in the player's list (`PlayerGames.gameChannels`).
+-    var playerGameChannels: [Channel] { PlayerGames.gameChannels(sportPlay: sportPlay, zapList: zapList) }
++    func gameChannels(of playback: PlaybackModel) -> [Channel] {
++        PlayerGames.gameChannels(sportPlay: sportPlay(of: playback), zapList: zapList(of: playback))
++    }
+ 
+     /// The player's channel list: the guide's row order when playback began
+     /// (the zap list), else the whole guide.
+     var playerChannels: [Channel] {
+         playerZapList // #372: without the guide's section headings
+     }
++    /// #687: the list as `playback`'s own player shows it.
++    func playerChannels(of playback: PlaybackModel) -> [Channel] { playerZapList(of: playback) }
+ }
+ 
+ /// What a live play has on screen (Mark, 22 Dec 2026: every device as the iPad): once behind live the card names the
+diff --git a/PigTVTests/PlayerCoverTests.swift b/PigTVTests/PlayerCoverTests.swift
+index 839f4263..e1985aef 100644
+--- a/PigTVTests/PlayerCoverTests.swift
++++ b/PigTVTests/PlayerCoverTests.swift
+@@ -6,6 +6,8 @@ import SwiftUI
+ @testable import PigKit
+ @testable import PigState
+ @testable import PlayerUI
++@testable import SportCore
++@testable import SportUI
+ 
+ /// #301 (batch J review, lows): a recording's own full-screen cover rests the pages beneath it like the live player's,
+ /// and the Top Shelf is written as the app goes to the background.
+@@ -104,6 +106,57 @@ final class PlayerCoverTests: XCTestCase {
+         }
+     }
+ 
++    /// PigTV #687: going back from a game that is still tuning. The player is on screen while it closes, and its card stays
++    /// the game's; before, it became the ordinary card (channel and programme) as soon as the player began to close. The
++    /// player's screen without its cover, so that it stays to be read.
++    func testAClosingTuningCardKeepsItsGame() async throws {
++        let server = try FakePigTVServer(resolve: { _, _ in
++            var answer = FakePigTVServer.decision(session: "s1")
++            answer.delay = 10
++            return answer
++        })
++        defer { server.http.stop() }
++        let app = AppModel()
++        app.injectHomeFixture(sportFront: true)
++        let browse = try XCTUnwrap(app.browse)
++        app.configureClientForTesting(try server.client(), browse: browse)
++        let row = browse.guide[0]
++        let now = Date().timeIntervalSince1970 * 1000
++        let game: [String: Any] = [
++            "id": "g1", "league": "NFL", "title": "Packers at Bears", "start": now - 600_000, "status": "live",
++            "freshness": "fresh", "progress": ["clock": "5:00", "period": 2], "availability": "matched",
++            "broadcastStatus": "on-tv", "events": [], "canWatch": true, "followed": false,
++            "channels": [["sourceId": row.sourceId, "id": row.rawID, "name": row.name] as [String: Any]],
++            "competitors": [["id": "1", "name": "Green Bay Packers"], ["id": "2", "name": "Chicago Bears"]],
++        ]
++        let json: [String: Any] = ["now": now, "spoilerFree": false, "scores": "fresh", "sports": [], "follows": [],
++                                   "rails": [], "games": [game]]
++        let front = try JSONDecoder().decode(SportFront.self, from: JSONSerialization.data(withJSONObject: json))
++        browse.sportFront.setFixture(front)
++        app.playSportEvent(try XCTUnwrap(SportFrontText.event(front.games[0])))
++        XCTAssertNotNil(app.sportPlay, "control: a play from Sport")
++        let screen = try HostedScreen(PlayerHost(app: app))
++        defer { screen.close() }
++        func card() -> String? { screen.words.first { $0.contains("Tuning…") } }
++        try await until { card() != nil }
++        XCTAssertTrue(try XCTUnwrap(card()).contains("Green Bay Packers"), "control: the game's card")
++        let closing = try XCTUnwrap(app.playback)
++        app.playerPresented = false // what Menu, Back and Close player do
++        try await Task.sleep(for: .milliseconds(500))
++        XCTAssertNil(app.sportPlay, "the app itself has forgotten the game (#613)")
++        XCTAssertFalse(closing.stopping, "control: still closing")
++        XCTAssertTrue(try XCTUnwrap(card(), "control: the card is still on screen").contains("Green Bay Packers"),
++                      "the ordinary card showed")
++        // A play that follows takes nothing over from it.
++        app.beginPlayback(browse.asChannel(browse.guide[3]))
++        let next = try XCTUnwrap(app.playback)
++        XCTAssertFalse(next === closing)
++        XCTAssertNil(app.sportPlay(of: next))
++        XCTAssertTrue(app.zapList(of: next).isEmpty)
++        app.playerPresented = false
++        if let left = app.playback { await app.endPlayback(left) }
++    }
++
+     /// PigTV #616: the player's own Close goes at once. Before, the Apple TV's cover stayed, black, until the server had
+     /// answered for the stream; a game opened from the Top Shelf waited for that too.
+     func testClosingDoesNotWaitForTheServer() async throws {
+diff --git a/PigTVTests/PlayerPhoneTests.swift b/PigTVTests/PlayerPhoneTests.swift
+index 9db986cb..40ddd403 100644
+--- a/PigTVTests/PlayerPhoneTests.swift
++++ b/PigTVTests/PlayerPhoneTests.swift
+@@ -203,13 +203,32 @@ final class PlayerPhoneTests: XCTestCase {
+     func testQualityIsPressedOnlyWhenThereIsAChoice() async throws {
+         for oneFeed in [false, true] {
+             let (screen, app) = try live(sport: true, oneFeed: oneFeed)
+-            XCTAssertEqual(app.playerGameChannels.count > 1, !oneFeed)
++            XCTAssertEqual(app.gameChannels(of: try XCTUnwrap(app.playback)).count > 1, !oneFeed)
+             let quality = try await screen.find("player.pad.quality")
+             XCTAssertEqual(quality.isEnabled, !oneFeed)
+             screen.close()
+         }
+     }
+ 
++    /// PigTV #687: the player is on screen while it closes, and its controls stay the game's: the same buttons, and an open
++    /// Quality list keeps its feeds. Before, they became the ordinary channel's as soon as it began to close.
++    func testAClosingPlayersControlsStayTheGames() async throws {
++        let (screen, app) = try live(sport: true)
++        try await press(screen, "player.pad.quality")
++        let rows = "player.pad.feed."
++        try await screen.until("the feeds") { screen.identifiers(startingWith: rows).count > 1 }
++        // The buttons exactly; of the list only that it still has its feeds (it makes its rows as they come into view).
++        func buttons() -> [String] { screen.identifiers(startingWith: "player.pad.").filter { !$0.hasPrefix(rows) } }
++        let before = buttons()
++        XCTAssertTrue(before.contains("player.pad.liveGames"), "control: the game's buttons")
++        XCTAssertTrue(app.playerPresented, "control: open")
++        app.playerPresented = false
++        try await Task.sleep(for: .milliseconds(500))
++        XCTAssertNil(app.sportPlay, "control: the app itself has forgotten the game (#613)")
++        XCTAssertEqual(buttons(), before)
++        XCTAssertGreaterThan(screen.identifiers(startingWith: rows).count, 1, "the feeds")
++    }
++
+     /// The panel round the list a row is in: the scroll view as it is on the screen, and the panel's padding. (The panel's own
+     /// name is its scroll view's, which a test inside the app may not see.)
+     private func panel(_ screen: HostedScreen, _ prefix: String) async throws -> CGRect {
+-- 
+2.43.0
+

@@ -8,8 +8,14 @@ Also applies as it is on the final 1.35.0 (ba89f63b, tree 98573411): tree c04204
   The closing play keeps its game and channels on its own model (`closedWith`); a new play still takes nothing over (#613).
   The views now read `app.sportPlay(of: playback)`, `showsGames(for:)`, `gameChannels(of:)`, `playerChannels(of:)`: the internal Player step touches the same lines.
 
-## State, 26 Dec 8:40 am Sydney: 0001 READY, 0002 WAITS FOR ITS GITHUB RUN
+## State, 26 Dec 10:40 am Sydney: BOTH READY
 - 0001: Opus reviewed twice, no high or medium open. GitHub, player unit tests: Apple TV 82 passed, iPhone 17e 75 passed; the new test fails on the old code on both.
   Left (low): no test pins the line in `play()` that arms the wait again.
-- 0002: Opus reviewed twice; what it found is fixed (last changes to the tests only). NOT COMPILED OR RUN YET: a run on Apple TV, iPhone 17e and iPad is queued.
-- Codex has seen neither (out until 30 Dec).
+- 0002 (with 0001 under it): Opus reviewed twice, what it found is fixed; the last changes were to the tests only and were not reviewed again.
+  GitHub run 51851555535, player unit test classes (not the full suite, no screen tests): Apple TV 222 passed; iPad Pro 11 220 passed, 9 skipped;
+  iPhone 17e 219 passed, 9 skipped, 1 failed once and passed when repeated (RealPlaybackTests/testRecordingStartsWhileMarkersAreStillHanging,
+  a time limit on a slow Mac: 5.7 s against 3 s). Both new tests fail with the fix taken out, on every device they run on.
+- Codex has seen neither (out until 30 Dec). Not tried on a real device.
+
+## Device check for #687
+Sport > Watch a live game, go back while it says "Tuning…": the game's card stays until the player has gone. Same on Apple TV, iPad and iPhone.
