@@ -221,10 +221,25 @@ test('#679: a channel list or guide held or failing is told after a day, through
     await pass(NOW + DAY + 2 * MIN); assert.deepEqual(asked, [], 'being tried just now');
     status(main.id, 'epg', 'held');
     await pass(NOW + DAY + 3 * MIN); await pass(NOW + DAY + 4 * MIN); await pass(NOW + 3 * DAY);
-    assert.deepEqual(texts(), ['The TV guide has not updated for a day: new ones are held back. See Settings, Providers.']);
+    assert.deepEqual(texts(), ['Your main TV provider’s guide has not updated for a day: new ones are held back. See Settings, Providers.']);
     assert.deepEqual([asked[0].body.aps.alert.title, asked[0].body.pigtv.kind], ['Channels and guide', 'updates']);
     status(main.id, 'epg', 'success'); await pass(NOW + 3 * DAY + MIN); await pass(NOW + 3 * DAY + 12 * MIN);
-    assert.deepEqual(texts().slice(1), ['The TV guide is updating again.']);
+    assert.deepEqual(texts().slice(1), ['Your main TV provider’s guide is updating again.']);
+});
+
+test('#679: of two guides that fail, the one that updates again is named apart; one whose address was taken away is not updating', async () => {
+    const other = await db.sources.create({ type: 'epg', name: 'Guide', url: 'http://guide.example/x.xml' });
+    try {
+        await listen();
+        status(main.id, 'epg', 'error'); status(other.id, 'all', 'error');
+        await pass(NOW + MIN); await pass(NOW + DAY + MIN);
+        assert.deepEqual(texts(), ['Your main TV provider’s guide has not updated for a day: every try has failed. See Settings, Providers. A separate TV guide has not updated for a day: every try has failed. See Settings, Providers.']);
+        status(other.id, 'all', 'success'); await pass(NOW + DAY + 2 * MIN); await pass(NOW + DAY + 13 * MIN);
+        assert.deepEqual(texts().slice(1), ['A separate TV guide is updating again.']);
+        sqlite.getDb().prepare("DELETE FROM sync_status WHERE source_id = ? AND type = 'epg'").run(main.id);
+        await pass(NOW + DAY + 20 * MIN); await pass(NOW + DAY + 40 * MIN);
+        assert.equal(asked.length, 2);
+    } finally { await db.sources.delete(other.id); }
 });
 
 test('#679: an update that fails for less than a day says nothing; a provider switched off since is not updating again', async () => {
@@ -247,6 +262,13 @@ test('#679: groups gone from a provider list are told by name, those of one upda
     put(['UK Sport', 'Kids', 'News', 'Films'].map((name, i) => ({ id: name, name, channels: 10 + i, at: NOW + 9 * MIN })));
     await pass(NOW + 10 * MIN); await pass(NOW + 11 * MIN);
     assert.deepEqual(texts().slice(1), ['4 groups you show are no longer in your TV provider’s list: “UK Sport”, “Kids” and 2 more, with 46 channels in all.']);
+
+    const night = noon() + 11 * HOUR; // quiet hours
+    put([{ id: 'a', name: 'Sport', channels: 5, at: night }, { id: 'b', name: 'News', channels: 6, at: night }]);
+    await pass(night + MIN);
+    put([{ id: 'b', name: 'News', channels: 6, at: night }]);
+    await pass(night + 9 * HOUR);
+    assert.deepEqual(texts().slice(2), ['A group you show is no longer in your TV provider’s list: “News”, with 6 channels.']);
 });
 
 test('only admins are told, and only they have the switches', async () => {
