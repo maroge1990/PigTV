@@ -485,6 +485,15 @@ test('quiet hours hold an alert to their end, by the server clock, over a clock 
     assert.equal(t(2026, 9, 4, 7, 0) - t(2026, 9, 3, 23, 0), 7 * HOUR);
 });
 
+test('quiet hours wholly inside the hour the clock shows twice hold only their own minutes, each time round', () => {
+    const quiet = { on: true, from: '02:10', to: '02:20' }, held = t => alertDevices.afterQuiet(quiet, Date.parse(t));
+    // Melbourne, 4 April 2027: at 3:00 (+11) the clock goes back to 2:00 (+10)
+    assert.equal(held('2027-04-04T02:15:00+11:00'), Date.parse('2027-04-04T02:20:00+11:00'));
+    assert.equal(held('2027-04-04T02:30:00+11:00'), Date.parse('2027-04-04T02:30:00+11:00'));
+    assert.equal(held('2027-04-04T02:05:00+10:00'), Date.parse('2027-04-04T02:05:00+10:00'));
+    assert.equal(held('2027-04-04T02:15:00+10:00'), Date.parse('2027-04-04T02:20:00+10:00'));
+});
+
 test('#561: quiet hours that end in the hour the clock shows twice hold until it shows that time again', () => {
     const quiet = { on: true, from: '22:00', to: '02:30' };
     // Melbourne, 4 April 2027: at 3:00 the clock goes back to 2:00

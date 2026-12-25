@@ -2018,7 +2018,7 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
   platform, on }], reminders: [gameId] }`. `available` false: this server has no push key, so hide the page. `kinds` are the ones this account can
   have, in order; a client shows those it has words for, and a new kind starts on. `quietHours` are `HH:MM` by the server's
   clock; off at first (22:00 to 07:00 once switched on). An end in the hour that clock shows twice (daylight saving
-  ending) is its second time.
+  ending) is its second time; hours that both begin and end in that hour apply each time round.
 - `PUT /api/alerts` `{ kinds?: { <id>: bool }, quietHours?: { on?, from?, to? } }`: only what is named changes; the answer is as GET.
 - `PUT /api/alerts/devices/:installId` `{ token, platform: "iPhone" | "iPad", name?, on? }`: at every launch once the person has
   allowed alerts, and when Apple gives another address. `installId` is a UUID the app makes once and keeps to itself; `token` is

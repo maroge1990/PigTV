@@ -184,8 +184,10 @@ function afterQuiet(quiet: QuietHours, now: number): number {
         return again > t && new Date(again).getHours() === new Date(t).getHours() && new Date(again).getMinutes() === new Date(t).getMinutes() ? again : t;
     };
     for (const day of [-1, 0]) {
-        const from = at(quiet.from, day), to = last(at(quiet.to, quiet.to > quiet.from ? day : day + 1));
-        if (now >= from && now < to) return to;
+        const from = at(quiet.from, day), end = at(quiet.to, quiet.to > quiet.from ? day : day + 1), to = last(end);
+        // both in that hour: they come round twice, and the time between is not quiet
+        const spans: [number, number][] = quiet.to > quiet.from && last(from) !== from && to !== end ? [[from, end], [last(from), to]] : [[from, to]];
+        for (const [a, b] of spans) if (now >= a && now < b) return b;
     }
     return now;
 }
