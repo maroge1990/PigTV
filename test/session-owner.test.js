@@ -94,6 +94,13 @@ for (const route of ['/api/transcode', '/api/playback']) {
         assert.ok(!alive(s.id));
     });
 
+    test(`${route}: a session with no recorded owner is only an admin's to end`, async () => {
+        const s = await session(null);
+        assert.equal((await end(route, s.id, tokens.bob)).status, 403);
+        assert.ok(alive(s.id));
+        assert.equal((await end(route, s.id, tokens.admin)).status, 200);
+    });
+
     test(`${route}: an id that names no session still answers success`, async () => {
         const res = await end(route, 'no-such-session', tokens.bob);
         assert.equal(res.status, 200);

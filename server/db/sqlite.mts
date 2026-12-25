@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { isMainThread, workerData } from 'node:worker_threads';
 import roots from '../appRoot.mts';
 import { bareChannelId, COMPOSITE } from '../services/channelIds.mts';
+import { addColumn } from './addColumn.mts';
 import * as dbBackup from '../services/dbBackup.mts';
 import * as minimum from '../services/dbMinimum.mts';
 import { stableChannelId } from '../services/stableIds.mts';
@@ -18,6 +19,7 @@ if (!fs.existsSync(dataDir)) {
 }
 
 let db: Db;
+let unfinished: { build: string | null; failed: boolean } | null = null; // finishOpening has not got through yet
 let copied = false; // a verified copy of the database was taken by this start, before anything was changed (dropUnused)
 
 // R09: a worker thread that only reads (services/sportsEventsWorker.js builds the sport event
@@ -56,17 +58,38 @@ export function getDb(): Db {
         }
         console.log('[SQLite] Opening database at', dbPath);
         db = new Database(dbPath);
-        // Optimize performance
-        db.pragma('journal_mode = WAL');
-        db.pragma('synchronous = NORMAL');
-        initSchema();
-        relistLogos();
-        // 1162: not after a copy that failed: the next start then still sees a build change, and tries that copy again. A
-        // database no build ever marked (a first start cut short) is always marked: dbMinimum refuses one with data in it.
-        const marked = !!db.prepare(`SELECT 1 FROM meta WHERE key = 'schema_build' AND value IS NOT NULL`).get();
-        if (build && !(failed && marked)) { try { dbBackup.recordBuild(db, build); } catch (err) { console.warn('[Backup] Could not record the build:', (err as Error).message); } }
+        unfinished = { build, failed };
+        finishOpening();
     }
     return db;
+}
+
+/**
+ * What an opened database still needs before this build can use all of it. #653: a full disk, or another program holding the
+ * file, can stop this part-way. The database is then still used for what works, and recorderStart.mts calls this again until
+ * it is through (every step of it is safe to repeat, as at each start). Throws while it cannot be done.
+ */
+export function finishOpening(): void {
+    if (!db) { getDb(); return; }
+    if (!unfinished) return;
+    const { build, failed } = unfinished;
+    // Optimize performance
+    db.pragma('journal_mode = WAL');
+    db.pragma('synchronous = NORMAL');
+    initSchema();
+    relistLogos();
+    // 1162: not after a copy that failed: the next start then still sees a build change, and tries that copy again. A
+    // database no build ever marked (a first start cut short) is always marked: dbMinimum refuses one with data in it.
+    const marked = !!db.prepare(`SELECT 1 FROM meta WHERE key = 'schema_build' AND value IS NOT NULL`).get();
+    if (build && !(failed && marked)) dbBackup.recordBuild(db, build);
+    unfinished = null;
+}
+
+/** Run `fn` (nothing in it is waited for) with a busy database given up on after a moment instead of 5 s, which would hold up every stream. */
+export function withShortWait<T>(fn: () => T): T {
+    const open = getDb(), usual = open.pragma('busy_timeout', { simple: true }) as number;
+    open.pragma('busy_timeout = 200');
+    try { return fn(); } finally { open.pragma(`busy_timeout = ${usual}`); }
 }
 
 /**
@@ -156,16 +179,8 @@ export function initSchema(): void {
     // Migration: add sort_order column to existing databases.
     // CREATE TABLE IF NOT EXISTS won't alter a table that already exists,
     // so this handles upgrades from pre-2.3 databases.
-    try {
-        db.exec('ALTER TABLE playlist_items ADD COLUMN sort_order INTEGER');
-    } catch (e) {
-        // Column already exists — expected on fresh installs or repeat starts.
-    }
-    try {
-        db.exec('ALTER TABLE categories ADD COLUMN sort_order INTEGER');
-    } catch (e) {
-        // Column already exists.
-    }
+    addColumn(db, 'ALTER TABLE playlist_items ADD COLUMN sort_order INTEGER');
+    addColumn(db, 'ALTER TABLE categories ADD COLUMN sort_order INTEGER');
 
     // What a channel IS, as opposed to where it currently sits in the playlist.
     // item_id is pos_N - the line number - which shifts whenever the provider
@@ -174,11 +189,7 @@ export function initSchema(): void {
     // Nullable and NOT unique on purpose: a placeholder row has no URL and so no
     // identity, and a channel cross-listed in two categories is two rows with one
     // identity, which is the right answer for a favourite.
-    try {
-        db.exec('ALTER TABLE playlist_items ADD COLUMN stable_id TEXT');
-    } catch (e) {
-        // Column already exists.
-    }
+    addColumn(db, 'ALTER TABLE playlist_items ADD COLUMN stable_id TEXT');
     db.exec('CREATE INDEX IF NOT EXISTS idx_playlist_items_stable ON playlist_items(source_id, type, stable_id)');
 
     // The tvg-id (EPG channel id), in its own column rather than buried in the
@@ -186,11 +197,7 @@ export function initSchema(): void {
     // and JSON.parse-ing `data` per row does not scale to the several thousand
     // channels a page can now ask for. Filled at ingest (syncService.js, both
     // the M3U and Xtream paths).
-    try {
-        db.exec('ALTER TABLE playlist_items ADD COLUMN tvg_id TEXT');
-    } catch (e) {
-        // Column already exists.
-    }
+    addColumn(db, 'ALTER TABLE playlist_items ADD COLUMN tvg_id TEXT');
     db.exec('CREATE INDEX IF NOT EXISTS idx_playlist_items_tvg ON playlist_items(tvg_id)');
 
     // A small persisted key/value store. Its first use is `library_rev`
@@ -217,11 +224,7 @@ export function initSchema(): void {
     // 0154: the logo as fetched is kept beside the resized copy (routes/logo.js,
     // `?size=full` for the Apple TV Top Shelf): its type and size, NULL until then.
     for (const col of ['original_type TEXT', 'original_bytes INTEGER']) {
-        try {
-            db.exec(`ALTER TABLE logo_cache ADD COLUMN ${col}`);
-        } catch (e) {
-            // Column already exists.
-        }
+        addColumn(db, `ALTER TABLE logo_cache ADD COLUMN ${col}`);
     }
 
     // Channel profiles (0114, roadmap S1.1): the resolve probe's analysis of a
@@ -313,7 +316,7 @@ export function initSchema(): void {
             answered_at INTEGER -- #632: when it last answered about this login; checked_at also moves when it could not be reached
         );
     `);
-    try { db.exec('ALTER TABLE provider_accounts ADD COLUMN answered_at INTEGER'); } catch (e) { /* present */ }
+    addColumn(db, 'ALTER TABLE provider_accounts ADD COLUMN answered_at INTEGER');
 
     // A backup provider's live channels (0170, multi-provider brief 2.3). Never read by the
     // library, guide or numbers: those only see playlist_items. `stream_id` is the provider's
@@ -344,7 +347,7 @@ export function initSchema(): void {
     // #15 (0372): 1 when the channel is in the backup's own playlist (an Xtream backup's whole list is), 0 when it was
     // added from the provider's full list (0183): only a listed channel is one the provider would have as the primary.
     // NULL on rows written before this build, until the next backup sync.
-    try { db.exec('ALTER TABLE backup_channels ADD COLUMN listed INTEGER'); } catch (e) { /* present */ }
+    addColumn(db, 'ALTER TABLE backup_channels ADD COLUMN listed INTEGER');
 
     // A provider's own raw Xtream rows (0178, multi-provider P9, services/rawChannels.js): the raw
     // name, epg_channel_id and category of each stream id, for every provider whatever its role, so
@@ -362,7 +365,7 @@ export function initSchema(): void {
     `);
     // Plan B1 (0216): the provider's own catch-up flag per stream (Xtream tv_archive, in days;
     // 0 = none), kept so it is known whether any provider offers catch-up/start-over at all.
-    try { db.exec('ALTER TABLE provider_raw_channels ADD COLUMN archive_days INTEGER NOT NULL DEFAULT 0'); } catch (e) { /* present */ }
+    addColumn(db, 'ALTER TABLE provider_raw_channels ADD COLUMN archive_days INTEGER NOT NULL DEFAULT 0');
 
     // Links from a primary channel to the same channel elsewhere (0171, multi-provider brief 2.4,
     // services/channelLinks.mts). `primary_key` is the channel's identity (COALESCE(stable_id,
@@ -390,7 +393,7 @@ export function initSchema(): void {
         CREATE INDEX IF NOT EXISTS idx_channel_links_stream ON channel_links(backup_source_id, backup_stream_id);
     `);
 
-    try { db.exec('ALTER TABLE channel_links ADD COLUMN backup_identity TEXT'); } catch (e) { /* present */ }
+    addColumn(db, 'ALTER TABLE channel_links ADD COLUMN backup_identity TEXT');
 
     // Channel health (0133, roadmap S4.1, contract C-G): one row per start
     // attempt, keyed like channel_numbers (source + stable_id, else item_id).
@@ -414,19 +417,11 @@ export function initSchema(): void {
     // 0142: the play-end that closed the attempt - how long it was watched and
     // how many times it stalled. NULL until (unless) the client reports it.
     for (const col of ['stalls INTEGER', 'watched_sec REAL']) {
-        try {
-            db.exec(`ALTER TABLE channel_health ADD COLUMN ${col}`);
-        } catch (e) {
-            // Column already exists.
-        }
+        addColumn(db, `ALTER TABLE channel_health ADD COLUMN ${col}`);
     }
     // 0174 (multi-provider failover): the provider that served the attempt (or the
     // last one tried, for a failure). NULL for rows before 0174.
-    try {
-        db.exec('ALTER TABLE channel_health ADD COLUMN provider_id INTEGER');
-    } catch (e) {
-        // Column already exists.
-    }
+    addColumn(db, 'ALTER TABLE channel_health ADD COLUMN provider_id INTEGER');
 
     // Feed lag (R7 data, 0287, services/feedLag.js): one row per shared ingest that read live for a
     // minute or more - how far behind real time its feed fell at worst, and its reconnects. 30 days.
@@ -448,7 +443,7 @@ export function initSchema(): void {
     `);
 
     // 0292: adaptive headroom survives a redeploy; history gains the same stable identity.
-    try { db.exec('ALTER TABLE feed_lag ADD COLUMN channel_key TEXT'); } catch (e) { /* exists */ }
+    addColumn(db, 'ALTER TABLE feed_lag ADD COLUMN channel_key TEXT');
     db.exec(`CREATE TABLE IF NOT EXISTS feed_lag_limits (
         channel_key TEXT NOT NULL,
         provider_id INTEGER NOT NULL,
@@ -472,7 +467,7 @@ export function initSchema(): void {
     `);
     // R10: a mapping made by "Auto-map" carries its batch (null = the admin's own), so a batch can
     // be undone without touching anything chosen by hand.
-    try { db.exec('ALTER TABLE epg_mappings ADD COLUMN batch TEXT'); } catch (e) { /* already present */ }
+    addColumn(db, 'ALTER TABLE epg_mappings ADD COLUMN batch TEXT');
     // The matches a new primary took over from the ones before it, the latest first by `place` (services/providerPromotion.mts).
     // The first with programmes counts, only while the channel's own guide id has none (services/epgMapping.mts).
     db.exec(`
@@ -489,7 +484,7 @@ export function initSchema(): void {
     `);
     // For a version before this one, which reads epg_mappings alone, the one in use is written there too (epgMapping.mirror).
     // Such a row is no choice of the admin's while `mirrored` is still its updated_at; epg_own is the rest.
-    try { db.exec('ALTER TABLE epg_mappings ADD COLUMN mirrored INTEGER'); } catch (e) { /* already present */ }
+    addColumn(db, 'ALTER TABLE epg_mappings ADD COLUMN mirrored INTEGER');
     db.exec('CREATE VIEW IF NOT EXISTS epg_own AS SELECT source_id, channel_key, tvg_id, updated_at, batch FROM epg_mappings WHERE mirrored IS NULL OR mirrored <> updated_at');
 
     // Sport categories (0146, contract C-H): the live categories an admin marked
@@ -585,11 +580,7 @@ export function initSchema(): void {
     // a different window while today's has been failing) - stale or out-of-window data must never
     // manufacture a replay for a real live game. Only moves on a successful fetch.
     for (const col of ['covered_from INTEGER', 'covered_to INTEGER']) {
-        try {
-            db.exec(`ALTER TABLE sport_fixture_status ADD COLUMN ${col}`);
-        } catch (e) {
-            // Column already exists.
-        }
+        addColumn(db, `ALTER TABLE sport_fixture_status ADD COLUMN ${col}`);
     }
 
     // EPG Programs
@@ -626,28 +617,16 @@ export function initSchema(): void {
     // with no epg_state row is on generation 0, which is what every row written
     // before generations existed (or inserted directly) has - so those are live
     // without any migration step.
-    try {
-        db.exec('ALTER TABLE epg_programs ADD COLUMN gen INTEGER NOT NULL DEFAULT 0');
-    } catch (e) {
-        // Column already exists.
-    }
+    addColumn(db, 'ALTER TABLE epg_programs ADD COLUMN gen INTEGER NOT NULL DEFAULT 0');
     // 0147: the programme's XMLTV <category> values, as a JSON array of the
     // provider's own strings (trimmed, de-duplicated), NULL when it has none.
     // JSON so SQLite's json_each() can count them (GET /api/sports/categories)
     // and sport recognition (services/sportsEvents.js) reads them as a list.
-    try {
-        db.exec('ALTER TABLE epg_programs ADD COLUMN categories TEXT');
-    } catch (e) {
-        // Column already exists.
-    }
+    addColumn(db, 'ALTER TABLE epg_programs ADD COLUMN categories TEXT');
     // 0152: the programme's XMLTV flags as a bitmask (services/epgParser.js
     // PROGRAMME_FLAGS: previously-shown 1, premiere 2, new 4, live 8), NULL when
     // it has none. Sport events use them to tell a live game from a replay.
-    try {
-        db.exec('ALTER TABLE epg_programs ADD COLUMN flags INTEGER');
-    } catch (e) {
-        // Column already exists.
-    }
+    addColumn(db, 'ALTER TABLE epg_programs ADD COLUMN flags INTEGER');
     // A view keeps the column list it was created with, so an epg_live made
     // before 0147 has no `categories` (before 0152 no `flags`): drop it and let
     // it be created again below.
@@ -711,7 +690,7 @@ export function initSchema(): void {
     `);
     // #19 (0363): what the device's app says it is (X-PigTV-Client), on its last request and when it asked to pair.
     for (const table of ['devices', 'pairing_codes']) {
-        try { db.exec(`ALTER TABLE ${table} ADD COLUMN app_client TEXT`); } catch (e) { /* present */ }
+        addColumn(db, `ALTER TABLE ${table} ADD COLUMN app_client TEXT`);
     }
 
     // An unreleased version of `push_seen` kept the address itself: a database that ran it starts that table again.
@@ -773,7 +752,7 @@ export function initSchema(): void {
         );
         CREATE INDEX IF NOT EXISTS idx_alert_sends_due ON alert_sends(state, next_at);
     `);
-    try { db.exec('ALTER TABLE push_devices ADD COLUMN seq INTEGER NOT NULL DEFAULT 0'); } catch (e) { /* present */ }
+    addColumn(db, 'ALTER TABLE push_devices ADD COLUMN seq INTEGER NOT NULL DEFAULT 0');
 
     // User Favorites (per-user)
     db.exec(`
@@ -793,11 +772,7 @@ export function initSchema(): void {
     // Which channel this favourite is FOR, as opposed to which line of the playlist
     // it sat on when it was made. item_id stays, both as the fallback for a row whose
     // channel cannot be resolved and as a record of what was originally favourited.
-    try {
-        db.exec('ALTER TABLE favorites ADD COLUMN stable_id TEXT');
-    } catch (e) {
-        // Column already exists.
-    }
+    addColumn(db, 'ALTER TABLE favorites ADD COLUMN stable_id TEXT');
 
     normalizeFavoriteIds();
     dropFilmsAndSeries();

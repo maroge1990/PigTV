@@ -208,6 +208,7 @@ test('after a restart, a recording with only an empty part folder still waits fo
     engine._reconcileOnStartup();
     assert.equal(engine._continuations.get(s.id).notStarted, true);
     fs.writeFileSync(path.join(workDir, 'e1', 'a000000.ts.tmp'), 'x');
+    engine._continuations.delete(s.id); // another start: a second try of the same one keeps what it had (#653)
     engine._reconcileOnStartup();
     assert.equal(engine._continuations.get(s.id).notStarted, false, 'one that wrote something had started');
 });

@@ -402,7 +402,7 @@ test('review of 0898: a malformed JSON sign-in with a password never reaches the
             method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${PW}` },
             body: `{"username":"owner","password":"${PW}",`
         });
-        assert.equal(r.status, 500);
+        assert.equal(r.status, 400);
         assert.ok(!(await r.text()).includes(PW));
     } finally {
         console.error = realError;

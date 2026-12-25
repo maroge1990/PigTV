@@ -3998,6 +3998,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             500: components["responses"]["Error"];
         };
     };
@@ -4032,6 +4033,8 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             500: components["responses"]["Error"];
         };
     };
@@ -4058,6 +4061,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
             500: components["responses"]["Error"];
         };
     };
@@ -4680,6 +4684,8 @@ export interface operations {
                         ok: boolean;
                         db: boolean;
                         recordingsFolder: boolean | null;
+                        /** @description false while the recorder cannot start, so nothing records; null before it was tried */
+                        recorder: boolean | null;
                     };
                 };
             };
@@ -4693,6 +4699,8 @@ export interface operations {
                         ok?: boolean;
                         db?: boolean;
                         recordingsFolder?: boolean | null;
+                        /** @description false while the recorder cannot start, so nothing records; null before it was tried */
+                        recorder?: boolean | null;
                     };
                 };
             };

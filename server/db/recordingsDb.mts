@@ -5,6 +5,7 @@
  * its own tables. Kept in a separate module so the recording feature stays
  * self-contained and easy to lift out or disable.
  */
+import { addColumn, ifTables } from './addColumn.mts';
 import { getDb } from './sqlite.mts';
 import { recordingWindow } from '../services/recordingWindow.mts';
 import type { Flag } from './types.mts';
@@ -191,32 +192,24 @@ function initSchema() {
         // R6: the programme's image from the guide (a URL; listed only as /api/logo/<key>).
         'image_url TEXT',
     ]) {
-        try {
-            db.exec(`ALTER TABLE recordings ADD COLUMN ${col}`);
-        } catch (e) { /* already present */ }
+        addColumn(db, `ALTER TABLE recordings ADD COLUMN ${col}`);
     }
 
     // Which channel this schedule is FOR. channel_item_id is a playlist position,
     // and the provider moves them - a schedule made before a reorder would resolve
     // to whatever now sits at that line and record the wrong programme. Backfilled
     // and preferred at resolve time; see services/stableIds.js.
-    try {
-        db.exec('ALTER TABLE scheduled_recordings ADD COLUMN channel_stable_id TEXT');
-    } catch (e) { /* already present */ }
+    addColumn(db, 'ALTER TABLE scheduled_recordings ADD COLUMN channel_stable_id TEXT');
 
     // R4 (0214): the end a schedule was made with, set the first time the guide moves its
     // program_end (services/recordingGuideEnd.mts); NULL means it never moved.
-    try {
-        db.exec('ALTER TABLE scheduled_recordings ADD COLUMN program_end_original INTEGER');
-    } catch (e) { /* already present */ }
+    addColumn(db, 'ALTER TABLE scheduled_recordings ADD COLUMN program_end_original INTEGER');
 
     // #347: a schedule whose cancel (DELETE /recordings/scheduled/:id) is under way (stopping its recording can take a
     // while): set before anything is awaited, so no new schedule request is answered with it, nothing starts it, and it is
     // listed as `cancelling`. A restart finds a cancel it interrupted still set: recordingEngine.reconcileOnStartup finishes
     // it (the person asked for it), then clears every mark.
-    try {
-        db.exec('ALTER TABLE scheduled_recordings ADD COLUMN cancelling INTEGER');
-    } catch (e) { /* already present */ }
+    addColumn(db, 'ALTER TABLE scheduled_recordings ADD COLUMN cancelling INTEGER');
 
     // R5: recording rules. A rule makes schedules (scheduled_recordings.rule_id says which); each
     // airing or event it has acted on is a hit, kept even when its schedule is cancelled, so a
@@ -258,10 +251,8 @@ function initSchema() {
         CREATE INDEX IF NOT EXISTS idx_rule_hits_schedule ON recording_rule_hits(schedule_id);
     `);
     // #580: whose folder it is, once the mark is safely in it. Here, not on the recording's row, which the API gives out whole.
-    try { db.exec('ALTER TABLE recording_folders ADD COLUMN recording_id INTEGER'); } catch (e) { /* already present */ }
-    try {
-        db.exec('ALTER TABLE scheduled_recordings ADD COLUMN rule_id INTEGER');
-    } catch (e) { /* already present */ }
+    addColumn(db, 'ALTER TABLE recording_folders ADD COLUMN recording_id INTEGER');
+    addColumn(db, 'ALTER TABLE scheduled_recordings ADD COLUMN rule_id INTEGER');
     // #409 (Codex R2 on 1116 and its fix check, high): which rule's pass inserted a schedule, written in the same
     // transaction as the insert. A rule_id alone does not say so: before 1116, and on an older build after a rollback, a
     // rule could stamp its rule_id on a viewer's booking it found in the exact slot. Never backfilled (older rows have no
@@ -278,15 +269,13 @@ function initSchema() {
     // goes, whoever writes it: an older build after a rollback too (a viewer's move clears rule_id; a later adoption
     // stamps it again, which must not make the row the rule's own once more). Only this build's insert and its keeper
     // hand-over (in one transaction) write an entry.
-    try {
-        db.exec(`
+    ifTables(db, `
             CREATE TRIGGER IF NOT EXISTS schedule_rule_made_owner AFTER UPDATE OF rule_id ON scheduled_recordings
             WHEN NEW.rule_id IS NOT OLD.rule_id
             BEGIN DELETE FROM schedule_rule_made WHERE schedule_id = NEW.id; END;
             CREATE TRIGGER IF NOT EXISTS schedule_rule_made_gone AFTER DELETE ON scheduled_recordings
             BEGIN DELETE FROM schedule_rule_made WHERE schedule_id = OLD.id; END;
-        `);
-    } catch (e) { /* a partial test db: with no entries an unfollow cancels nothing */ }
+        `); /* a partial test db: with no entries an unfollow cancels nothing */
     // #458: the official game of a rule's booking that has no sport_game_id: a Test's day (rulePairing.noteFixture).
     // A table of its own, so an older build after a rollback ignores it.
     db.exec(`
@@ -298,83 +287,57 @@ function initSchema() {
     // The bookings a viewer cancelled themselves, their own too (cancelScheduled's `byViewer`): a rule does not start one's
     // broadcast again (ruleCandidates.held). Older builds ignore the table.
     db.exec('CREATE TABLE IF NOT EXISTS schedule_viewer_no (schedule_id INTEGER PRIMARY KEY)');
-    try { db.exec('ALTER TABLE schedule_viewer_no ADD COLUMN at INTEGER'); } catch (e) { /* already present */ } // when; null: before this was kept
-    try {
-        db.exec(`CREATE TRIGGER IF NOT EXISTS schedule_viewer_no_gone AFTER DELETE ON scheduled_recordings
-            BEGIN DELETE FROM schedule_viewer_no WHERE schedule_id = OLD.id; END;`);
-    } catch (e) { /* a partial test db */ }
+    addColumn(db, 'ALTER TABLE schedule_viewer_no ADD COLUMN at INTEGER'); // when; null: before this was kept
+    ifTables(db, `CREATE TRIGGER IF NOT EXISTS schedule_viewer_no_gone AFTER DELETE ON scheduled_recordings
+            BEGIN DELETE FROM schedule_viewer_no WHERE schedule_id = OLD.id; END;`); /* a partial test db */
     // A rule's booking of a broadcast already on air (ruleCandidates.onAir): a join. It never costs a booking PigTV would make without
     // it: `joins`. `cut`: it ends before its listing does (a channel's block). Older builds ignore the table.
     db.exec('CREATE TABLE IF NOT EXISTS schedule_joined (schedule_id INTEGER PRIMARY KEY, cut INTEGER NOT NULL DEFAULT 0)');
-    try {
-        db.exec(`CREATE TRIGGER IF NOT EXISTS schedule_joined_gone AFTER DELETE ON scheduled_recordings
-            BEGIN DELETE FROM schedule_joined WHERE schedule_id = OLD.id; END;`);
-    } catch (e) { /* a partial test db */ }
+    ifTables(db, `CREATE TRIGGER IF NOT EXISTS schedule_joined_gone AFTER DELETE ON scheduled_recordings
+            BEGIN DELETE FROM schedule_joined WHERE schedule_id = OLD.id; END;`); /* a partial test db */
     // ... and whether a viewer has changed a rule's booking since (its start early or finish late): then no rule cancels it for its game's new date
-    try {
-        db.exec('ALTER TABLE schedule_rule_made ADD COLUMN changed INTEGER NOT NULL DEFAULT 0');
-    } catch (e) { /* already present */ }
-    try {
-        db.exec(`CREATE TRIGGER IF NOT EXISTS schedule_fixture_gone AFTER DELETE ON scheduled_recordings
-            BEGIN DELETE FROM schedule_fixture WHERE schedule_id = OLD.id; END;`);
-    } catch (e) { /* a partial test db */ }
+    addColumn(db, 'ALTER TABLE schedule_rule_made ADD COLUMN changed INTEGER NOT NULL DEFAULT 0');
+    ifTables(db, `CREATE TRIGGER IF NOT EXISTS schedule_fixture_gone AFTER DELETE ON scheduled_recordings
+            BEGIN DELETE FROM schedule_fixture WHERE schedule_id = OLD.id; END;`); /* a partial test db */
     // 0276: 'partial' (a file being written) or 'published' (a finished file under its final name, not
     // yet recorded in the database): see recordingOwners.
-    try {
-        db.exec("ALTER TABLE recording_cleanup ADD COLUMN kind TEXT NOT NULL DEFAULT 'partial'");
-    } catch (e) { /* already present */ }
+    addColumn(db, "ALTER TABLE recording_cleanup ADD COLUMN kind TEXT NOT NULL DEFAULT 'partial'");
     // 0277: which file a 'published' (or withdrawn) row means - "<dev>:<ino>" when it was journalled.
-    try {
-        db.exec('ALTER TABLE recording_cleanup ADD COLUMN identity TEXT');
-    } catch (e) { /* already present */ }
+    addColumn(db, 'ALTER TABLE recording_cleanup ADD COLUMN identity TEXT');
     // R6: the programme's image from the guide, found when the schedule is made.
-    try {
-        db.exec('ALTER TABLE scheduled_recordings ADD COLUMN image_url TEXT');
-    } catch (e) { /* already present */ }
+    addColumn(db, 'ALTER TABLE scheduled_recordings ADD COLUMN image_url TEXT');
     // #198 (D-41 point 11): a 'team' rule's sport (catalogue name): the team's games in that sport's leagues.
-    try {
-        db.exec('ALTER TABLE recording_rules ADD COLUMN sport TEXT');
-    } catch (e) { /* already present */ }
+    addColumn(db, 'ALTER TABLE recording_rules ADD COLUMN sport TEXT');
     // 1.16.0: a 'team' rule's ESPN team id and the league it was chosen in (the match name stays, display only): the
     // rule books the games of that id (ruleCandidates.teamCandidates). Additive: older builds ignore both and keep
     // matching by name. Filled for older rules by services/sportTeamIds.js where the name maps to one team.
     // espn_source: 'chosen' (a client picked that team: the rule books by the id) or 'migrated' (sportTeamIds.js inferred
     // it from the name: kept for the apps, the rule still books by name, so no later change of follows narrows it).
     for (const col of ['espn_id TEXT', 'espn_league TEXT', 'espn_source TEXT']) {
-        try { db.exec(`ALTER TABLE recording_rules ADD COLUMN ${col}`); } catch (e) { /* already present */ }
+        addColumn(db, `ALTER TABLE recording_rules ADD COLUMN ${col}`);
     }
     // #234: a 'game' rule's ESPN game (C-R card id): that one game, scheduled once the guide lists it.
-    try {
-        db.exec('ALTER TABLE recording_rules ADD COLUMN game_id TEXT');
-    } catch (e) { /* already present */ }
+    addColumn(db, 'ALTER TABLE recording_rules ADD COLUMN game_id TEXT');
     // 1.4.3 item 19: a 'game' rule made from a followed team's ESPN schedule (a game the catalogue does not hold yet):
     // its start and league as the schedule gave them (null for a rule made from the catalogue, which is read instead).
     for (const col of ['game_start INTEGER', 'game_league TEXT']) {
-        try { db.exec(`ALTER TABLE recording_rules ADD COLUMN ${col}`); } catch (e) { /* already present */ }
+        addColumn(db, `ALTER TABLE recording_rules ADD COLUMN ${col}`);
     }
     // #377: when a 'game' rule's game was first seen postponed (null: it is not): the rule waits for the new date
     // (gameRuleLife.gameRuleSpent). Additive: an older build ignores it.
-    try {
-        db.exec('ALTER TABLE recording_rules ADD COLUMN postponed_at INTEGER');
-    } catch (e) { /* already present */ }
+    addColumn(db, 'ALTER TABLE recording_rules ADD COLUMN postponed_at INTEGER');
     // When a viewer last asked for a 'game' rule's game again (null: only when it was made): a join cancelled before that holds back nothing of it.
-    try { db.exec('ALTER TABLE recording_rules ADD COLUMN asked_at INTEGER'); } catch (e) { /* already present */ }
+    addColumn(db, 'ALTER TABLE recording_rules ADD COLUMN asked_at INTEGER');
     // #377 (Codex round 2): a copy of each postponed game's rule, which a build before 1147 deletes 36 h after the old
     // date: put back once this build runs again (recordingRules.restorePostponed). Older builds ignore the table.
     db.exec('CREATE TABLE IF NOT EXISTS postponed_rules (game_id TEXT PRIMARY KEY, data TEXT NOT NULL)');
     // #480: the guide id of the listing a schedule was made on (one stream can be listed under several); null: not known.
-    try {
-        db.exec('ALTER TABLE scheduled_recordings ADD COLUMN guide_id TEXT');
-    } catch (e) { /* already present */ }
+    addColumn(db, 'ALTER TABLE scheduled_recordings ADD COLUMN guide_id TEXT');
     // #12 (D-42): when someone chose this schedule over the ones it clashes with (null: never chosen).
-    try {
-        db.exec('ALTER TABLE scheduled_recordings ADD COLUMN chosen_at INTEGER');
-    } catch (e) { /* already present */ }
+    addColumn(db, 'ALTER TABLE scheduled_recordings ADD COLUMN chosen_at INTEGER');
     // #12 (0411): the schedule this one lost its clash to, kept while it waits so the hold outlasts the winner's own
     // window (released by choosing this one, or the winner being cancelled, deleted or never starting).
-    try {
-        db.exec('ALTER TABLE scheduled_recordings ADD COLUMN clash_winner INTEGER');
-    } catch (e) { /* already present */ }
+    addColumn(db, 'ALTER TABLE scheduled_recordings ADD COLUMN clash_winner INTEGER');
 
     // D-97: what the guide listed around a booking's programme when it last had it at its time (recordingGuideStart). Its own
     // table: a schedule's row is given out whole. Older builds ignore it.
@@ -385,9 +348,7 @@ function initSchema() {
     // and where it stops instead of program_end + post-buffer while that game runs past it (recordingGuideEnd.eventStop);
     // both NULL for every schedule before 0434 and every non-sport one.
     for (const col of ['sport_game_id TEXT', 'event_stop INTEGER']) {
-        try {
-            db.exec(`ALTER TABLE scheduled_recordings ADD COLUMN ${col}`);
-        } catch (e) { /* already present */ }
+        addColumn(db, `ALTER TABLE scheduled_recordings ADD COLUMN ${col}`);
     }
 
     // 1.3.1 (C-M `teams`): a recorded game's two sides, saved from the score catalogue while it still holds the game, so

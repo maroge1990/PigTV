@@ -476,6 +476,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
         "500":
           $ref: "#/components/responses/Error"
   /api/auth/users/{id}:
@@ -513,6 +515,10 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
         "500":
           $ref: "#/components/responses/Error"
     delete:
@@ -539,6 +545,8 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
+          $ref: "#/components/responses/Error"
+        "404":
           $ref: "#/components/responses/Error"
         "500":
           $ref: "#/components/responses/Error"
@@ -1181,10 +1189,16 @@ paths:
                     type:
                       - boolean
                       - "null"
+                  recorder:
+                    type:
+                      - boolean
+                      - "null"
+                    description: false while the recorder cannot start, so nothing records; null before it was tried
                 required:
                   - ok
                   - db
                   - recordingsFolder
+                  - recorder
         "503":
           description: The database is not answering
           content:
@@ -1200,6 +1214,11 @@ paths:
                     type:
                       - boolean
                       - "null"
+                  recorder:
+                    type:
+                      - boolean
+                      - "null"
+                    description: false while the recorder cannot start, so nothing records; null before it was tried
   /api/info:
     get:
       operationId: getInfo

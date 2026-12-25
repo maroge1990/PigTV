@@ -17,10 +17,16 @@ function loadSecret(): string {
     const directory = DATA_DIR;
     const filename = AUTH_SECRET_FILE;
     fs.mkdirSync(directory, { recursive: true });
-    try {
-        fs.writeFileSync(filename, crypto.randomBytes(48).toString('hex'), { flag: 'wx', mode: 0o600 });
-    } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    if (!fs.existsSync(filename)) {
+        // Whole or not at all (#655): a full disk left an empty file here, which every later start then refused.
+        const part = `${filename}.${process.pid}.part`;
+        try {
+            fs.writeFileSync(part, crypto.randomBytes(48).toString('hex'), { mode: 0o600, flush: true });
+            // a link never goes over one that another start has just made; some shares have none, and there it is renamed
+            try { fs.linkSync(part, filename); } catch { if (!fs.existsSync(filename)) fs.renameSync(part, filename); }
+        } finally {
+            fs.rmSync(part, { force: true });
+        }
     }
     const secret = fs.readFileSync(filename, 'utf8').trim();
     if (!/^[a-f0-9]{96}$/.test(secret)) {

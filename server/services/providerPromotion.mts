@@ -23,6 +23,7 @@
  * A backup channel's key as a primary channel follows stableIds.mts: `s<id>` for a provider stream id, else the
  * hash the backup row was keyed by. Nothing here reads a stream URL.
  */
+import { addColumn } from '../db/addColumn.mts';
 import * as sqlite from '../db/sqlite.mts';
 import { sources } from '../db.mts';
 import type { Db } from '../db/types.mts';
@@ -182,7 +183,7 @@ function ensure(db: Db) {
     CREATE TABLE IF NOT EXISTS recording_moves (
         schedule_id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, stable_id TEXT NOT NULL, item_id TEXT NOT NULL)`);
     // #182: whether the target had its own earlier lineup, decided when the plan is stored (an import can make a record).
-    try { db.exec('ALTER TABLE provider_promotions ADD COLUMN own_record INTEGER NOT NULL DEFAULT 0'); } catch (e) { /* present */ }
+    addColumn(db, 'ALTER TABLE provider_promotions ADD COLUMN own_record INTEGER NOT NULL DEFAULT 0');
 }
 
 /** `name`: the new channel's when it was matched; a move is only onto a channel of that name (`fits`). Without one (an older version's) any is taken. */
