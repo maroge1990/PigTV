@@ -31,6 +31,19 @@ function generateStableId(name: string | null, group: string | null) {
     return `m3u_${Math.abs(hash).toString(36)}`;
 }
 
+function findNameCommaIndex(text: string): number {
+    let inQuotes = false;
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (ch === '"') {
+            inQuotes = !inQuotes;
+        } else if (ch === ',' && !inQuotes) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 /**
  * Parse EXTINF line and extract attributes
  * @param {string} line - EXTINF line
@@ -68,8 +81,8 @@ function parseExtinf(line: string) {
         }
     }
 
-    // Extract channel name (after the comma)
-    const commaIndex = rest.lastIndexOf(',');
+    // Extract channel name (after the first comma outside quoted attributes)
+    const commaIndex = findNameCommaIndex(rest);
     if (commaIndex !== -1) {
         info.name = rest.substring(commaIndex + 1).trim();
     } else {
