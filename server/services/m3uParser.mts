@@ -31,19 +31,26 @@ function generateStableId(name: string | null, group: string | null) {
     return `m3u_${Math.abs(hash).toString(36)}`;
 }
 
+/** What cannot follow the comma before a name: another attribute, or the end of a quoted value that held quotes or that comma itself. */
+const STILL_ATTRIBUTES = (text: string): boolean => /(?:^|[\s,])[\w-]+=["']/.test(text) || text.includes('",') || (text.match(/"/g) ?? []).length % 2 === 1;
+
 /**
- * #631: the channel's name in an EXTINF line: what follows the first comma outside a quoted attribute, commas of its own included
- * ("US: News, Weather & Sport"; it used to be cut at the last one). A value that holds quotes itself (tvg-name="The "A, B" Show")
- * can put that comma inside it: with an attribute or an odd quote after it, the name follows the last one. null without a comma.
+ * #631: the channel's name in an EXTINF line: what follows the first comma after the attributes, commas of its own included
+ * ("US: News, Weather & Sport"; it used to be cut at the last one). null without a comma.
  */
 function nameIn(rest: string): string | null {
-    let quoted = false;
+    let quote = ''; // the open quote of a value
     for (let i = 0; i < rest.length; i++) {
-        if (rest[i] === '"') quoted = quoted ? false : rest[i - 1] === '=';
-        else if (rest[i] === ',' && !quoted) {
-            const name = rest.slice(i + 1);
-            const inValue = /\s[\w-]+="/.test(name) || (name.match(/"/g) ?? []).length % 2;
-            return (inValue ? name.slice(name.lastIndexOf(',') + 1) : name).trim();
+        const c = rest[i]!;
+        if (quote) {
+            // An apostrophe inside a single-quoted value doesn't end it.
+            if (c === quote && (quote === '"' || /^(?:[\s,]|$)/.test(rest.slice(i + 1, i + 2)))) quote = '';
+        } else if ((c === '"' || c === "'") && rest[i - 1] === '=') quote = c;
+        else if (c === ',') {
+            const text = rest.slice(i + 1);
+            // An address without quotes can hold a comma: tvg-logo=http://x/w_200,h_100/a.png,Name
+            const inAddress = /=https?:\/\/\S*$/i.test(rest.slice(0, i)) && /^[^\s,]*\/[^\s,]*,/.test(text);
+            if (!inAddress && !STILL_ATTRIBUTES(text)) return text.trim();
         }
     }
     return rest.includes(',') ? rest.slice(rest.lastIndexOf(',') + 1).trim() : null;
