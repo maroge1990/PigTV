@@ -776,7 +776,7 @@ class SyncService {
         };
 
         const rows = [];
-        let rawList = null, unread: string | undefined;
+        let rawList = null, unread: string | undefined, credentialsLine: unknown = null;
         if (source.type === 'xtream') {
             const api = this._xtream(source);
             console.log(`[Sync] Fetching backup live channels for ${source.name}`);
@@ -799,7 +799,6 @@ class SyncService {
             }
         } else if (source.type === 'm3u') {
             console.log(`[Sync] Fetching backup playlist for ${source.name}`);
-            let credentialsLine = null;
             for await (const batch of m3uParser.fetchAndParseStreaming(source.url)) {
                 if (batch.credentials) credentialsLine = batch.credentials;
                 for (const ch of batch.channels) {
@@ -816,11 +815,10 @@ class SyncService {
                     });
                 }
             }
-            this.noteLogin(source, credentialsLine);
             // 0183: the playlist (an EPGenius M3U is a curated cut) is not all the provider has.
             // With the login the playlist names, the provider's whole list is read too, and the
             // channels the playlist leaves out are added, so they can back the primary up as well.
-            ({ raw: rawList, failed: unread } = await addUnlistedChannels(source, rows));
+            ({ raw: rawList, failed: unread } = await addUnlistedChannels(source, rows, credentialsLine));
         } else {
             throw new Error(`A ${source.type} source cannot be a backup`);
         }
@@ -835,11 +833,13 @@ class SyncService {
         const db: Db = getDb();
         const hash = await this.resultFingerprintInSlices({ rows, overlay: overlay ? [...overlay.entries()].sort() : null, rawList });
         if (options.ifChanged && backupChannels.count(source.id) > 0 && feedCheck.matches(source.id, 'backup', hash)) {
+            this.noteLogin(source, credentialsLine);
             console.log(`[Sync] Backup ${source.name} unchanged (the same ${rows.length} channels as the last good sync): nothing rewritten`);
             leaveLibrary();
             return UNCHANGED;
         }
         checkBackupSize(db, source.id, rows.length, options, unread); // held: the last good rows stay, nothing is relinked
+        this.noteLogin(source, credentialsLine); // #632: only now, with the channels it came with
         feedCheck.forget(source.id, 'backup'); // a write that dies part-way is never the last good one
         oweRelink(source.id); // I-7: owed until this backup's relink runs to the end (a restart before it included)
         try { await backupChannels.replaceAll(source.id, rows, overlay); }
@@ -1028,7 +1028,7 @@ class SyncService {
             }
             pending.length = 0;
 
-            this.noteLogin(source, credentialsLine);
+            if (totalChannels > 0) this.noteLogin(source, credentialsLine);
 
             console.log(`[Sync] M3U Parsed: ${totalChannels} channels, ${allGroups.size} groups`);
             // Evidence that the identity derivation suits this provider, before anything

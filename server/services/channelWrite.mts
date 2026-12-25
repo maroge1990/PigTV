@@ -44,16 +44,16 @@ export function dropLibraryRows(sourceId: number) {
 }
 
 /**
- * 0183: for an M3U backup whose login is known (its playlist header, a stream address or
+ * 0183: for an M3U backup whose login is known (its playlist's `header` line, a stream address or
  * its get.php address), read the provider's whole Xtream list and append the channels the
  * playlist does not carry: name, category and guide id as the provider gives them, the
  * stream address built from the login. The playlist's own rows are left as they are (they
  * carry the EPGenius ids). Returns the raw rows for provider_raw_channels: null when there is
  * no login, or the provider could not be read (`failed` says why; then the playlist alone is used).
  */
-export async function addUnlistedChannels(source: Source, rows: any[]): Promise<{ raw: any[] | null; failed?: string }> {
+export async function addUnlistedChannels(source: Source, rows: any[], header: unknown = null): Promise<{ raw: any[] | null; failed?: string }> {
     const accounts = lazyRequire('./providerAccounts.mts');
-    const login = accounts.deriveLogin(source) || rows.map((r: any) => accounts.loginFromStreamUrl(r.urlData)).find(Boolean);
+    const login = accounts.loginOf(source, header) || rows.map((r: any) => accounts.loginFromStreamUrl(r.urlData)).find(Boolean);
     if (!login) return { raw: null };
     try {
         const api = new xtreamApi.XtreamApi(login.url, login.username, login.password);
