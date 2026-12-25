@@ -190,6 +190,7 @@ async function drain(clock: () => number): Promise<void> {
         let push: pushSend.Push | null = null;
         try { push = alert ? await pushFor(alert, row.install_id, clock) : null; } catch (err) { console.warn('[Alerts] An alert could not be made:', (err as Error).message); }
         if (!push) { settle('dropped'); return; }
+        if (stopped) return; // Apple said stop while its words were made: it stays for the next look
         // #561: its words can take a while, and quiet hours may have begun meanwhile: the next look holds it
         if (!kindOf.get(alert!.kind)?.asked && alertDevices.afterQuiet(prefsFor(alert!).quietHours, clock()) > clock()) return;
         const outcome = await line.send(push, now);
@@ -199,7 +200,8 @@ async function drain(clock: () => number): Promise<void> {
         if (outcome.result !== 'later') { settle(outcome.result === 'sent' ? 'sent' : 'refused'); return; }
         const wait = Math.min(outcome.waitMs * 2 ** Math.min(row.attempts, 4), Math.max(outcome.waitMs, 15 * MIN));
         settle(row.attempts + 1 >= MAX_ATTEMPTS ? 'dropped' : 'pending', now + wait);
-        if (outcome.stop) { paused = { mark: key.mark, until: now + wait }; stopped = true; }
+        // sends answered together: the longest pause asked for stands
+        if (outcome.stop) { paused = { mark: key.mark, until: Math.max(now + wait, paused?.mark === key.mark ? paused.until : 0) }; stopped = true; }
     };
     const work = async (queue: SendRow[] | undefined): Promise<void> => {
         for (; queue && !stopped; queue = waiting.shift()) while (queue.length && !stopped) await one(queue.shift()!);

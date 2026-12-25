@@ -842,6 +842,34 @@ test('one send that times out leaves the others on the connection to be answered
     } finally { line.close(); apple.off('session', count); }
 });
 
+test('when Apple says stop, a send whose alert was still being made is not made', async (t) => {
+    await listen(mark, 1); await join(mark, 2); await join(anna, 3);
+    finished({ title: 'One' }); finished({ title: 'Two', by: anna });
+    const real = db.users.getById;
+    t.mock.method(db.users, 'getById', async id => { if (String(id) === String(anna.id)) await new Promise(r => setTimeout(r, 500)); return real.call(db.users, id); });
+    answer = one => one.token === phone(2) ? { status: 503 } : { status: 200 };
+    await pass(NOW + MIN);
+    assert.deepEqual(asked.map(a => a.token).sort(), [phone(1), phone(2)].sort());
+});
+
+test('a shorter pause that arrives later does not shorten a longer one', async () => {
+    await listen(mark, 1); await join(mark, 2); await join(mark, 3);
+    finished();
+    answer = async one => {
+        if (one.token === phone(2)) return { status: 429, reason: 'TooManyProviderTokenUpdates' };
+        if (one.token !== phone(3)) return { status: 200 };
+        await new Promise(r => setTimeout(r, 500));
+        return { status: 400, reason: 'IdleTimeout' };
+    };
+    await pass(NOW + MIN);
+    assert.equal(asked.length, 3);
+    asked = []; answer = () => ({ status: 200 });
+    await pass(NOW + 5 * MIN);
+    assert.deepEqual(asked, [], 'the 20 minutes Apple asked for still run');
+    await pass(NOW + 22 * MIN);
+    assert.equal(asked.length, 2);
+});
+
 test('a wrong app name keeps every device and asks again in an hour', async () => {
     await listen(mark, 1); await join(mark, 2);
     finished();
