@@ -115,7 +115,7 @@ leagues). AFLW has no ESPN feed and stays on the heuristics above. `PIGTV_SPORT_
   ESPN's envelope end; only a Test or first-class match has days of play, and one titled with another day ("Day 1" on day
   four, not flagged live) is a replay; one-day cricket not finished, flagged live and not as shown before, is live while it can still be on (T20 4.5 h, one-day 9 h) and on the next day (12 hours on or later). A round or final flagged live of a
   competition with no game at all in the window (not cricket) stays an event for recording rules, and is left off a
-  viewer's list until it starts (`unlisted`): ESPN may lack a moved final. The G League is `NBA G League`, never the NBA.
+  viewer's list, a sport page's too (#505), until it starts (`unlisted`): ESPN may lack a moved final. The G League is `NBA G League`, never the NBA.
 
 **Coverage in the collector (#272, 0550).** The score collector keeps, per team league and International cricket group, the
 last window it has wholly answered (`sports_dashboard_coverage`: the span, 36 h back and 72 h ahead of its oldest answer

@@ -1247,7 +1247,7 @@ function favouriteKeys(userId: UserId): Set<string> {
 }
 
 const DEFAULT_KINDS = new Set(['event', 'replay']);
-/** #458: a viewer's list leaves out a game to come that ESPN does not list; once it starts it is shown, as the guide says. */
+/** #458, #505: every viewer's list leaves out a game to come that ESPN does not list; once it starts it is shown, as the guide says. */
 const offList = (ev: SportEvent, now: number) => ev.unlisted === true && ev.start > now;
 const KIND_ORDER: Record<Kind, number> = { event: 0, replay: 1, show: 2, placeholder: 3 };
 
@@ -1375,7 +1375,7 @@ async function leagueEvents({ league, from, to, userId, now = Date.now(), decora
     // #191: `ended` adds the airings that ended within OVERRUN_MAX of `now` (the overrun rule, sportOverrun.mts).
     const after = ended ? now - OVERRUN_MAX : keptFrom(built);
     for (const ev of built.events) {
-        if (ev.kind !== 'event' || leagueOf(ev) !== league || !(ev.end > from && ev.start < to && ev.end > after)) continue;
+        if (ev.kind !== 'event' || leagueOf(ev) !== league || !(ev.end > from && ev.start < to && ev.end > after) || offList(ev, now)) continue;
         events.push({ ...eventOut(ev, now, isFav), league });
     }
     return events;
