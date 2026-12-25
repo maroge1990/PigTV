@@ -30,3 +30,18 @@ test('#599: a retired guide left over by a sync of its provider is removed when 
         assert.equal(left(), 0);
     } finally { console.log = log; }
 });
+
+test('#599: a sync of one that is the primary by now keeps what it said of its guide', async () => {
+    const log = console.log;
+    console.log = () => {};
+    try {
+        const main = await db.sources.create({ type: 'm3u', name: 'Main', url: 'http://main.invalid/list.m3u' });
+        const d = sqlite.getDb();
+        d.prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, -1)').run(main.id);
+        sync.syncM3u = async () => {};
+        sync.syncProviderGuide = async () => sync.updateSyncStatus(main.id, 'epg', 'error', 'no guide');
+        await sync.syncSource(main.id);
+        await new Promise(resolve => setTimeout(resolve, 100));
+        assert.equal(d.prepare("SELECT status FROM sync_status WHERE source_id = ? AND type = 'epg'").get(main.id)?.status, 'error');
+    } finally { console.log = log; }
+});

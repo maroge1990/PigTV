@@ -311,7 +311,7 @@ async function commit({ where, params, backupSourceId, channels, candidates, exi
         emit(rows[0]!.primary_source_id, rows[0]!.primary_key, planLinks(rows, links as Candidate[], exists, now),
             p => rows.find(r => r.backup_stream_id === p.backup_stream_id)?.backup_identity ?? null);
     }
-    writeRows(existing, out);
+    guardMembership(() => writeRows(existing, out)); // compared around the write alone: a person can change a sibling in a pause
     return counts;
 }
 
@@ -463,9 +463,8 @@ function membershipChanged(before: string): void {
 
 async function relink(onlyBackupId: number | string | null): Promise<RelinkResult> {
     const started = Date.now();
-    const siblingsBefore = linkedSiblingsKey();
     const { all, primaries, backups } = providers();
-    dropStale(all);
+    guardMembership(() => dropStale(all));
     // With no backup provider nothing is linked: everything behaves as before (brief rule 4).
     const targets = backups.filter(b => b.enabled && (onlyBackupId == null || b.id === Number(onlyBackupId)));
     if (!backups.some(b => b.enabled) || (onlyBackupId != null && !targets.length)) return { skipped: true };
@@ -482,9 +481,6 @@ async function relink(onlyBackupId: number | string | null): Promise<RelinkResul
     result.ms = Date.now() - started;
     const summary = Object.entries(result.backups).map(([id, c]) => `${id}: ${c.auto} auto, ${c.pending} pending`).join('; ');
     console.log(`[Links] Relinked ${channels.length} channels (${summary || 'siblings only'}) in ${result.ms} ms`);
-    // A sibling linked or unlinked shows or hides a channel in the guide (channelNumbers'
-    // VISIBLE_SQL): only then a new revision, so the clients and the sport build look again.
-    membershipChanged(siblingsBefore);
     return result;
 }
 

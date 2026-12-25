@@ -648,7 +648,6 @@ export async function nightlyCheck(dbPath: string, { now = Date.now(), busy, act
             runState.lastRun = { ...run, ok: true };
             runState.failedAt = null;
             runState.retryMs = 0;
-            if (lastFailure?.code === 'NOT_ENDED') lastFailure = null;
             console.log(`[Backup] Nightly copy written: ${path.basename(file)}${forced ? ' (6 h after it fell due, while plays or recordings went on)' : waited ? ` (${waitedMin} min late: waited for plays and recordings to end)` : ''}`);
             return file;
         })
@@ -659,7 +658,7 @@ export async function nightlyCheck(dbPath: string, { now = Date.now(), busy, act
             console.error(`[Backup] Nightly copy FAILED (retrying in ${Math.round(runState.retryMs / 60000)} min):`, err.message);
             return null;
         })
-        .finally(() => { nightlyRunning = null; });
+        .finally(() => { nightlyRunning = null; if (lastFailure?.code === 'NOT_ENDED') lastFailure = null; });
     return nightlyRunning;
 }
 

@@ -45,7 +45,7 @@ router.get('/pair/poll', limitRequests(pairingLimiter, 'Too many pairing request
         const { code } = req.query;
         if (!code) return res.status(400).json({ error: 'code is required' });
         const client = deviceAuth.clientHeader(req);
-        res.json(deviceAuth.pollPairing(code, client && `${req.ip} ${client}`));
+        res.json(deviceAuth.pollPairing(code, client && `${req.socket.remoteAddress} ${req.get('x-forwarded-for') ?? ''} ${client}`));
     } catch (err) {
         res.status(500).json({ error: (err as Error).message });
     }

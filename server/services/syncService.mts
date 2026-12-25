@@ -619,7 +619,10 @@ class SyncService {
             activeSyncs.delete(sourceId);
             this._running.delete(sourceId);
             // #599: a retired guide's removal stops while its provider syncs: taken up again here, never waited for.
-            dropRetired([sourceId]).catch(e => console.warn('[Sync] An old guide was not removed:', (e as Error).message));
+            // Only a backup's: one that is the primary by now syncs a guide of its own, whose failure dropGuide would forget.
+            if (sources.listParsed().some(s => s.id === sourceId && s.role === 'backup')) {
+                dropRetired([sourceId]).catch(e => console.warn('[Sync] An old guide was not removed:', (e as Error).message));
+            }
             if (ran) this.mirrorGuideMatches();
             // Edited while it was read as the coming primary: what was read is not used. The edit's own sync waits for this one, if it asked for one.
             if (snapshot && !this._queued.has(sourceId) && !asRead(snapshot) && providerPromotion.arriving() === sourceId) this.syncSwitched(sourceId).catch(console.error);

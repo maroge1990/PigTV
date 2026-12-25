@@ -49,6 +49,9 @@ before(async () => {
     source = await db.sources.create({ type: 'm3u', name: 'P', url: 'http://provider.invalid/l.m3u' });
     sqlite.getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, stream_url)
         VALUES (?, ?, 'pos_one', 'live', 'one', 'Sport', 1, 'one', 'http://provider.invalid/1.ts')`).run(`${source.id}:pos_one`, source.id);
+    // a guide is on screen: with none, nothing is said of what is listed
+    sqlite.getDb().prepare("INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, gen) VALUES ('other', ?, 0, 1, 'News', 0)").run(source.id);
+    sqlite.getDb().prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, 0)').run(source.id);
     events.eventsFor = events.dvrEvents = async () => { if (broken) throw new Error('no guide'); return { events: guide }; };
 });
 after(() => { console.log = log; console.warn = warn; apple.close(); try { sqlite.getDb().close(); } catch { /* closed */ } removeSandbox(sandbox); });
@@ -151,4 +154,24 @@ test('with results hidden a final names nobody', async () => {
     arsenal(); espn(t(2, 11), { stage: 'Final' }); await look(NOW);
     assert.equal(asked.length, 1);
     assert.doesNotMatch(JSON.stringify(asked), /Arsenal|Chelsea|Secret/);
+});
+
+test('a game whose only listing is a long block already on air is not told: it is booked nearer the time', async () => {
+    arsenal(); espn(t(1, 18)); guide = [{ ...listing(t(1, 11)), title: 'Football: Arsenal v Chelsea and more', end: t(1, 23) }];
+    await look(NOW);
+    assert.deepEqual(asked, []);
+});
+
+test('nothing is said of what is listed while a guide is being replaced, or there is none', async () => {
+    const d = sqlite.getDb();
+    arsenal(); espn(t(2, 11)); guide = [listing(t(2, 11))];
+    await rules.evaluate({ now: NOW, fresh: true });
+    d.exec('DELETE FROM scheduled_recordings; DELETE FROM recording_rule_hits'); // a provider deleted takes its bookings
+    guide = [];
+    d.prepare("INSERT OR REPLACE INTO sync_status (source_id, type, last_sync, status) VALUES (?, 'all', ?, 'syncing')").run(source.id, NOW);
+    try { await look(NOW); assert.deepEqual(asked, []); } finally { d.exec('DELETE FROM sync_status'); }
+    d.exec('UPDATE epg_state SET active_gen = -1'); // no guide on screen
+    try { await look(NOW + MIN); assert.deepEqual(asked, []); } finally { d.exec('UPDATE epg_state SET active_gen = 0'); }
+    await look(NOW + 2 * MIN);
+    assert.equal(asked.length, 1);
 });

@@ -71,3 +71,25 @@ test('#610: a relink with nothing new writes no rows', async () => {
     assert.deepEqual(all(), held);
     assert.ok(changes() - from < 20, `${changes() - from} rows written`);
 });
+
+// Last: it adds a second copy of a channel to the primary, which is linked to it as its sibling and hidden from the guide.
+test('#610: a sibling a person unlinks during a pause, and the relink links again, still moves the guide version', async () => {
+    const libraryRev = load('services/libraryRev.mts');
+    const rev = () => d.prepare("SELECT value FROM meta WHERE key = 'library_rev'").get()?.value ?? null;
+    const main = d.prepare('SELECT source_id FROM playlist_items LIMIT 1').get().source_id;
+    d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, stable_id, tvg_id, sort_order, is_hidden)
+        VALUES (?, ?, 'twin', 'live', 'AU| Channel 0 HD (Backup)', 'stwin', 'channel0.au', 999, 0)`).run(`${main}:twin`, main);
+    links.tuning.sliceMs = 0;
+    await links.relinkSource(backup.id);
+    const sibling = () => d.prepare("SELECT id FROM channel_links WHERE method = 'sibling' AND status = 'auto'").get();
+    assert.ok(sibling(), 'the twin is linked');
+    let during = null;
+    await turnsDuring(() => links.relinkSource(backup.id), turn => {
+        if (turn !== 10) return;
+        d.prepare('DELETE FROM channel_links WHERE id = ?').run(sibling().id);
+        libraryRev.bumpLibraryRev(); // as an unlink does
+        during = rev();
+    });
+    assert.ok(sibling(), 'linked again');
+    assert.notEqual(rev(), during);
+});
