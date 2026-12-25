@@ -80,6 +80,7 @@ async function sendInfo(req: Request, res: Response): Promise<void> {
             guideCursor: true,               // /api/library/guide accepts &cursor= (keyset paging) and limit up to 500
             guideVersion: true,              // GET /api/library/guide/version — cheap "did anything change?" check
             logoCache: true,                 // library `logo` fields are /api/logo/<key>, fetched and cached server-side
+            logoOnLight: true,               // #673: /api/logo/<key>?on=light, the version drawn for a light page
             // 0117 (C-A): library rows carry `number` (labels only; 0139 disabled number ordering).
             channelNumbers: true,
             // 0133 (C-G): library/guide and library/channels rows carry `health`

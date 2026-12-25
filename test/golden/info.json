@@ -21,6 +21,7 @@
     "librarySearch": true,
     "livePause": true,
     "logoCache": true,
+    "logoOnLight": true,
     "playbackResolve": true,
     "playbackTerminalStatus": true,
     "providerReminders": true,

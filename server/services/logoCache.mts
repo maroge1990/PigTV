@@ -66,6 +66,16 @@ function listedLogo(url: unknown): string | null {
     return storedStatement().get(key) ? `/api/logo/${key}` : null;
 }
 
+/**
+ * #673: ESPN's light-background version of one of its dark-background team logos (the `500-dark` folder's twin is `500`: a
+ * white Broncos head becomes navy); null for any other address, which has one version only. Built from an address this
+ * server registered, on the same host, so the logo route stays closed to addresses a caller names.
+ */
+function lightLogoUrl(url: string): string | null {
+    const m = /^https:\/\/a\.espncdn\.com\/i\/teamlogos\/([a-z0-9-]+)\/500-dark\/((?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.png)$/i.exec(url);
+    return m ? `https://a.espncdn.com/i/teamlogos/${m[1]}/500/${m[2]}` : null;
+}
+
 function isCacheable(url: unknown): url is string {
     return !!url && typeof url === 'string' && /^https?:\/\//i.test(url);
 }
@@ -178,4 +188,4 @@ function applyLogoCache(items: { logo?: string | null | undefined }[]) {
     for (const [url, key] of fresh) remember(url, key); // committed
 }
 
-export { LOGO_CACHE_VERSION, MEMORY_LIMIT, keyForUrl, registerLogo, listedLogo, applyLogoCache, _resetMemory, _memorySize };
+export { LOGO_CACHE_VERSION, MEMORY_LIMIT, keyForUrl, registerLogo, listedLogo, lightLogoUrl, applyLogoCache, _resetMemory, _memorySize };

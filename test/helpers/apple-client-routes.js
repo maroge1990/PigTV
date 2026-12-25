@@ -14,7 +14,7 @@ module.exports = [
     ['GET', '/api/sources'],
     ['GET', '/api/library/categories'], ['GET', '/api/library/categories?all=1'], ['PUT', '/api/me/guide-categories'],
     ['GET', '/api/library/favourites'], ['GET', '/api/library/guide'], ['GET', '/api/library/guide/version'],
-    ['GET', '/api/logo/0123456789abcdef0123456789abcdef'],
+    ['GET', '/api/logo/0123456789abcdef0123456789abcdef'], ['GET', '/api/logo/0123456789abcdef0123456789abcdef?on=light'],
     ['POST', '/api/favorites'], ['DELETE', '/api/favorites'],
     ['POST', '/api/playback/resolve'], ['GET', '/api/playback/conflict'], ['POST', '/api/playback/conflict/decline'],
     ['POST', '/api/playback/client-event'],
