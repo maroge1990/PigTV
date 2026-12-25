@@ -249,6 +249,37 @@ test('a broadcast the viewer cancelled or stopped is not started again by anothe
     assert.deepEqual(await booked(), []);
 });
 
+test('#598: a stop pressed just before the server went down still holds after it', async () => {
+    espn(-30, { state: 'live' }); guide = [listing('one', -40, 90)]; rule('team', 'Arsenal', { sport: 'Football' });
+    await booked();
+    const { id } = active()[0], { scheduled: bookings } = load('db/recordingsDb.mts');
+    bookings.setStatus(id, 'recording'); bookings.setCancelling(id, true); bookings.setViewerNo(id, true); // all cancelScheduled writes before it waits for the capture
+    await engine._reconcileOnStartup();
+    assert.equal(bookings.getById(id).status, 'cancelled');
+    assert.deepEqual(await booked(), []);
+});
+
+test('#598: what the server ended for lack of space is joined again once there is room, not what anybody stopped', async () => {
+    require('node:fs').mkdirSync(load('services/recordingSegments.mts').workRoot(), { recursive: true });
+    for (const [kind, match, facts, on] of [['team', 'Arsenal', { state: 'live' }, listing('one', -40, 90)], ['sport', 'Cricket', { ...TEST, state: 'live' }, day('one', -10, 180)]]) {
+        const why = 'Stopped early: free space in appdata ran low (1.2 GB free)';
+        for (const [status, error, room, found] of [['completed', why, 0, 1], ['failed', why.replace('Stopped early', 'Recording failed'), 0, 1], ['completed', why, 1e9, 0], ['completed', null, 0, 0], ['cancelled', why, 0, 0]]) {
+            again(); sqlite.getDb().exec('DELETE FROM recording_rules; DELETE FROM sport_games'); espn(-30, facts); guide = [on];
+            rule(kind, match, kind === 'team' ? { sport: 'Football' } : {});
+            await booked();
+            sqlite.getDb().prepare('UPDATE scheduled_recordings SET status = ?, error = ?').run(status, error);
+            await db.settings.update({ minFreeSpaceGB: room });
+            try { for (const pass of [1, 2]) assert.equal((await booked()).length, found, `${match}: ${status}, ${error}, ${room}, pass ${pass}`); } finally { await db.settings.update({ minFreeSpaceGB: 0 }); }
+        }
+    }
+});
+
+test('#598: a Test session on air is not taken for one booked on another channel a few minutes later', async () => {
+    rule('sport', 'Cricket', {}); espn(-60, { ...TEST, state: 'live' }); sqlite.getDb().exec('UPDATE recording_rules SET pre_buffer_min = 0, post_buffer_min = 0');
+    guide = [day('two', 10, 200)]; assert.deepEqual(await booked(), ['two 10']);
+    guide = [day('one', -4, 9)]; assert.deepEqual(await booked(), ['two 10', 'one -4']);
+});
+
 // The rule every review case came down to: never worse than before, when nothing on air was ever booked. The same guide twice: once
 // with a viewer's no to everything on air, so that no rule may join it (and which no other choice of a rule sees), once without.
 test('what is on air never changes what else is booked, over random guides', async () => {

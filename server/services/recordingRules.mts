@@ -796,7 +796,8 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                     : [...(episodes.namedBy.get(id) || [])].some(i => i !== c.identity));
                 const othersNow = c.episode && prior && another(prior.schedule_id);
                 // A join holds back no showing still to come, whatever became of it, unless a viewer cancelled it.
-                const joined = prior && !c.joins && scheduledDb.isJoin(prior.schedule_id);
+                // Nor does what the server ended for lack of space hold back the rest of it (#598: ruleCandidates.held)
+                const joined = prior && (c.joins ? scheduledDb.ranOutOfRoom(prior.schedule_id) : scheduledDb.isJoin(prior.schedule_id));
                 if (prior && !joined && !(declined.get(c)?.has(prior.schedule_id)) && !othersNow) continue;
                 // 0269: an episode's new schedule is never the one another episode has in that slot.
                 const exclude = c.episode ? new Set([...episodes.ownerOf.keys(), ...episodes.namedBy.keys()].filter(another)) : null;

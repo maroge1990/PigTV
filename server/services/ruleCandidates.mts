@@ -9,8 +9,9 @@ import { MOTOR, RESUMES, RESUMED_HOURS } from './gameJoin.mts';
 import { homeOfGame, pictureRank, playHours, showsGame } from './homeBroadcast.mts';
 import * as sportsClassify from './sportsClassify.mts';
 import * as eventList from './sportsEvents.mts';
+import * as recordingEngine from './recordingEngine.mts';
 import * as textFold from './textFold.mts';
-import { scheduled as scheduledDb } from '../db/recordingsDb.mts';
+import { scheduled as scheduledDb, NO_ROOM } from '../db/recordingsDb.mts';
 import type { Competitor, Game } from './recordingGuideEnd.mts';
 import { sportPagePrefs, sportCatalog, sportsEvents, SPORT_HOURS, GAME_AHEAD_MS, SERIES_DAYS, NEAR_MS, PREVIOUSLY_SHOWN, db, fold, calledOff, gameClosed } from './ruleShared.mts';
 import type { Rule, AiringCandidate, EventChannel, SportEvent } from './ruleShared.mts';
@@ -208,14 +209,16 @@ const UNLINKED = '(s.sport_game_id IS NULL AND NOT EXISTS (SELECT 1 FROM schedul
 /** A viewer cancelled it. A rule's booking that is no longer wanted loses its rule_id; before schedule_viewer_no, one still a rule's is all that tells. */
 const VIEWER_NO = "(s.status = 'cancelled' AND (s.rule_id IS NOT NULL OR EXISTS (SELECT 1 FROM schedule_viewer_no v WHERE v.schedule_id = s.id)))";
 /**
- * Whether the game has a booking over this time already, whatever became of it, one a viewer cancelled or stopped too. A match also by
+ * Whether the game has a booking over this time already, whatever became of it, one a viewer cancelled or stopped too; not one the
+ * server ended for lack of space, once there is room again (#598). A match also by
  * one still to begin at any time: it has one booking, which a showing on air never moves or replaces.
  */
 function held(g: officialGames.OfficialGame, { start, end }: Airing, all: Airing[]): boolean {
     const titles = new Set([g.title, ...all.flatMap(({ e }) => [e.title, ...(e.aliases || [])])].filter(Boolean).map(fold));
-    return db().prepare<unknown[], { title: string; linked: number }>(`SELECT s.title, ${LINKED} AS linked FROM scheduled_recordings s
+    const its = db().prepare<unknown[], { title: string; linked: number; no_room: number }>(`SELECT s.title, ${LINKED} AS linked, ${NO_ROOM} AS no_room FROM scheduled_recordings s
         WHERE (${SAME_TIME} AND (${LINKED} OR ${UNLINKED}) AND (s.status <> 'cancelled' OR ${VIEWER_NO})) OR (@match = 1 AND s.status IN ('scheduled', 'waiting', 'recording') AND ${LINKED})`)
-        .all({ gameId: g.id, start, end, match: Number(oneMatch(g)) }).some(s => s.linked || titles.has(fold(s.title)));
+        .all({ gameId: g.id, start, end, match: Number(oneMatch(g)) }).filter(s => s.linked || titles.has(fold(s.title)));
+    return its.some(s => !s.no_room) || (its.length > 0 && !recordingEngine.hasRoom());
 }
 
 /** Whether a viewer cancelled a join of what `c` is, whichever rule made it, and this one has yet to note that (recordingRules.shareJoins). A rule made, or its game asked for again, since is a new ask. Of a game over several days, only what the rules' hits say is the same one. */

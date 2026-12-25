@@ -45,8 +45,8 @@ export interface AiringCandidate { identity: string; title: string; titles?: (st
     /** D-101: of a game with a home broadcast to come (recordingHome.mts). */
     home?: Pick<HomeAsk, 'homes' | 'plain'> & { country: string } }
 /** The columns SCHEDULE_COLUMNS reads (a whole row where the schedule was read by its id). */
-/** `joined`: a join (recordingsDb.isJoin). */
-export type OldSchedule = { joined?: number } & Pick<ScheduledRow, 'id' | 'source_id' | 'channel_item_id' | 'channel_stable_id' | 'title' | 'program_start' | 'program_end' | 'status' | 'rule_id' | 'sport_game_id'>
+/** `joined`: a join (recordingsDb.isJoin). `no_room`: ended by the server for lack of space (recordingsDb.NO_ROOM). */
+export type OldSchedule = { joined?: number; no_room?: number } & Pick<ScheduledRow, 'id' | 'source_id' | 'channel_item_id' | 'channel_stable_id' | 'title' | 'program_start' | 'program_end' | 'status' | 'rule_id' | 'sport_game_id'>
     & { cancelling?: number | null; fixture_id?: string | null };
 /** `replaces`: a game's own booking on the channel it was on before, whose place the new one takes (scheduleFromProgram). `leaves`: such a one the viewer keeps. */
 export interface Pairing { pairs: Map<AiringCandidate, OldSchedule>; declined: Map<AiringCandidate, Set<number>>; replaces?: Map<AiringCandidate, number>; leaves?: Map<AiringCandidate, number> }

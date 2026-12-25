@@ -13,7 +13,7 @@ import path from 'node:path';
 import { spawn } from './childSpawn.mts';
 import * as db from '../db.mts';
 import { getUserAgent } from '../db.mts';
-import { scheduled as scheduledDb, recordings as recordingsDb, initSchema } from '../db/recordingsDb.mts';
+import { scheduled as scheduledDb, recordings as recordingsDb, initSchema, LOW_SPACE } from '../db/recordingsDb.mts';
 import { getDb } from '../db/sqlite.mts';
 import * as streamCoordinator from './streamCoordinator.mts';
 import { formatLocalStamp, sanitizeForFs } from './recordingNames.mts';
@@ -840,6 +840,12 @@ async function stopRecording(scheduledId: number, reasonStatus = 'completed'): P
     }
 }
 
+/** Whether appdata has the room a recording needs to start. */
+function hasRoom(): boolean {
+    const minFreeGB = folderHealth.minFreeGBOf(db.settings.getSync());
+    return minFreeGB <= 0 || hasFreeSpace(segments.workRoot(), minFreeGB).ok;
+}
+
 /**
  * Stop in-progress recordings if the volume is running out of room. Uses half
  * the configured minimum as the floor, so a recording that started legitimately
@@ -860,7 +866,7 @@ async function enforceFreeSpaceDuringRecording(): Promise<void> {
     if (!running.length && !waiting.length) return;
     const work = hasFreeSpace(segments.workRoot(), minFreeGB, 0.5);
     if (work.ok) return;
-    const why = `free space in appdata ran low (${work.freeGB!.toFixed(1)} GB free)`;
+    const why = `${LOW_SPACE} (${work.freeGB!.toFixed(1)} GB free)`;
     console.error(`[Recordings] Free space critical in appdata (${work.freeGB!.toFixed(1)} GB); stopping ${running.length + waiting.length} segmented recording(s). Anything they recorded is kept.`);
     let stopped = 0;
     for (const scheduledId of running) {
@@ -1205,7 +1211,7 @@ async function stopAllActive(timeoutMs = 6000, { forRestart = false }: { forRest
 const checkFolderHealthNow = () => folderHealth.check(getSettings);
 export {
     init, followGuide, followEvent, followEvents, shutdown, stopAllActive, listActive, withChannelLogo, withImage,
-    stopForViewer, listRecordings, resolveStreamUrl, tick, checkFolderHealthNow, getRecordingsRoot,
+    stopForViewer, hasRoom, listRecordings, resolveStreamUrl, tick, checkFolderHealthNow, getRecordingsRoot,
     processAdDetectionQueue, // after a recording (recordingPost.mts)
     segments
 };
@@ -1244,7 +1250,7 @@ export {
 };
 
 // The parts run the engine's own steps: an edit times a running recording's stop again, a cancel or a deletion ends it, a restart what it does (recordingStartup.mts).
-schedules.wire({ armHardStop, async wouldSpare(schedule, settings) { // as tick() weighs a start
+schedules.wire({ armHardStop, tickSoon, async wouldSpare(schedule, settings) { // as tick() weighs a start
     const joinKey = await sharedRecordingKey(schedule, settings), outlasts = !joinKey || recordingWindow(schedule).floor > sharedUntil(joinKey);
     return outlasts ? sparedBy(schedule, settings, () => ({ joinKey, full: recordingConnections() >= recordingSlots(settings) })) : null; } });
 removal.wire({ stopRecording, endSegmentCapture, continuations, unended });

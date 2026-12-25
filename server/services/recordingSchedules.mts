@@ -50,8 +50,8 @@ export type Edited = { row: Row; status?: never; error?: never } | { status: num
 const coordinator = streamCoordinator as unknown as Coordinator;
 
 /** The engine's own steps: for an edit, a running recording's stop is timed again; for a choice, what a due booking would cost is weighed as at its start. */
-let armHardStop: (scheduleId: number, entry: CaptureEntry) => void, wouldSpare: (schedule: ScheduledRow, settings: Settings) => Promise<ScheduledRow | null>;
-function wire(steps: { armHardStop: typeof armHardStop; wouldSpare: typeof wouldSpare }): void { ({ armHardStop, wouldSpare } = steps); }
+let armHardStop: (scheduleId: number, entry: CaptureEntry) => void, wouldSpare: (schedule: ScheduledRow, settings: Settings) => Promise<ScheduledRow | null>, tickSoon: () => void = () => {};
+function wire(steps: { armHardStop: typeof armHardStop; wouldSpare: typeof wouldSpare; tickSoon: typeof tickSoon }): void { ({ armHardStop, wouldSpare, tickSoon } = steps); }
 
 /**
  * Where a channel is listed now: { itemId, guideId } or null. One stream (`stableId`) can be listed under several guide ids:
@@ -191,6 +191,7 @@ async function scheduleFromProgram({
         throw err;
     }
     if (!answer.refused && !answer.alreadyScheduled && answer.rule_id === null) noteAiring(getDb(), answer);
+    if (!answer.refused && endsSoon(answer)) tickSoon(); // #598: over before the next look at what is due, it would be marked missed
     if (replaced) saidUnbooked(replaced, ruleId, 'game moved to another channel');
     if (lengthened !== null) {
         choiceEpoch++; // new times can change who wins a clash
@@ -198,6 +199,14 @@ async function scheduleFromProgram({
         if (entry && !entry.stopRequested) armHardStop(lengthened, entry);
     }
     return answer;
+}
+
+/** Two of the engine's ticks: what ends sooner may be over before one starts it. */
+const TICKS_MS = 30 * 1000;
+/** A booking on now, waiting to be started, that ends within them. */
+function endsSoon(s: ScheduledRow): boolean {
+    const { startsAt, stopsAt } = recordingWindow(s), now = Date.now();
+    return s.status === 'scheduled' && startsAt <= now && stopsAt > now && stopsAt - now < TICKS_MS;
 }
 
 /** A join that has been told to stop (recordingMakeWay.mts). */

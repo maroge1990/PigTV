@@ -403,6 +403,11 @@ function row<T>(x: T): NonNullable<T> | null { return x || null; }
 /** `s` is a join (schedule_joined): not cancelled, nor chosen by a viewer. */
 export const JOINED = "(s.chosen_at IS NULL AND s.status <> 'cancelled' AND EXISTS (SELECT 1 FROM schedule_joined j WHERE j.schedule_id = s.id))";
 
+/** Why a recording ended when appdata was filling up (recordingEngine.enforceFreeSpaceDuringRecording). */
+export const LOW_SPACE = 'free space in appdata ran low';
+/** `s` was ended by the server for that: nobody's word on what it recorded (#598). */
+export const NO_ROOM = `(s.status IN ('completed', 'failed') AND COALESCE(s.error, '') LIKE '%: ${LOW_SPACE}%')`;
+
 const scheduled = {
     create(data: NewSchedule, joined: { cut: boolean } | null = null): ScheduledRow {
         const db = getDb();
@@ -493,6 +498,11 @@ const scheduled = {
     /** Whether a booking is a join, over or not; not one that was cancelled: that was somebody's word on the game. */
     isJoin(id: number): boolean {
         return Boolean(getDb().prepare(`SELECT 1 FROM scheduled_recordings s WHERE s.id = ? AND ${JOINED}`).get(id));
+    },
+
+    /** #598: whether the server ended it for lack of space. */
+    ranOutOfRoom(id: number): boolean {
+        return Boolean(getDb().prepare(`SELECT 1 FROM scheduled_recordings s WHERE s.id = ? AND ${NO_ROOM}`).get(id));
     },
 
     /** A viewer asked for it themselves: no join any more, and it goes on for the minutes after the end they asked for (`post`). -> whether it was to end before its listing (`cut`). */
