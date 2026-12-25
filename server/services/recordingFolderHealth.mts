@@ -4,6 +4,8 @@
  */
 import { checkRecordingsFolderAsync, refusalMessage } from './recordingsFolder.mts';
 import * as owners from './recordingOwners.mts';
+import { getFreeSpaceGB } from './recordingMedia.mts';
+import { workRoot } from './recordingEpochs.mts';
 import type { FolderCheck } from './recordingsFolder.mts';
 import type { Settings } from '../db.mts';
 
@@ -27,6 +29,12 @@ let folderHealth: FolderHealth = { ok: true, problem: null, freeBytes: null, tot
 
 /** The free space (GB) a recordings folder must have; a saved value that is not a number is the default. */
 const minFreeGBOf = (settings: Settings): number => (Number.isFinite(settings.minFreeSpaceGB) ? settings.minFreeSpaceGB : 10);
+
+/** Whether appdata has the room a recording needs to start. */
+function hasRoom(settings: Settings): boolean {
+    const min = minFreeGBOf(settings), free = min > 0 ? getFreeSpaceGB(workRoot()) : null;
+    return free === null || free >= min;
+}
 
 async function checkFolderHealthNow(getSettings: GetSettings): Promise<FolderHealth> {
     const settings = await getSettings();
@@ -67,5 +75,5 @@ function stop(): void {
 }
 
 export {
-    minFreeGBOf, checkFolderHealthNow as check, getFolderHealth as get, start, stop
+    minFreeGBOf, hasRoom, checkFolderHealthNow as check, getFolderHealth as get, start, stop
 };

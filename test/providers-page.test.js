@@ -17,6 +17,7 @@ function harness(replies = {}) {
         classList: { toggle() {}, add() {}, remove() {} }, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] });
     const elements = new Proxy({}, { get: (t, id) => (t[id] ||= el(id)) });
     const context = vm.createContext({
+        TextEncoder, // every browser has it (api.js counts a keepalive body in bytes)
         console: { ...console, log() {}, warn() {}, error() {} },
         localStorage: { getItem: () => 'tok', setItem() {}, removeItem() {} },
         document: { getElementById: (id) => elements[id], querySelectorAll: () => [] },

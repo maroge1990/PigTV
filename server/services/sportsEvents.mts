@@ -90,6 +90,10 @@ export interface SportEvent {
     airingTimes: Record<string, [number, number]>;
     /** Only the guide's flag calls it live, and ESPN lists no game of its competition at all (sportsClassify). */
     unlisted?: boolean;
+    /** #482: channels whose listing there names no team, only the broadcast ("Big Bash League"): no way to watch the match or record it, though it is on them. */
+    general?: { key: string; sourceId: number; id: string; stableId: string | null }[];
+    /** A one-day cricket match going on the next day, its reserve day (sportsClassify). */
+    resumed?: boolean;
 }
 /** What a build makes; `rev`, `prep` and `overrun` are added on the serving thread. */
 export interface Built {
@@ -108,6 +112,7 @@ export interface ChannelOut {
 export interface EventOut {
     id: string; kind: Kind; title: string; aliases: string[]; league: string; start: number; end: number; live: boolean;
     channels: ChannelOut[]; rule?: Rule; match?: string; kindRule?: string;
+    resumed?: boolean; // the recording rules' own reading only (SportEvent.resumed)
 }
 export type Decorate = (channels: EventChannel[]) => void;
 export type UserId = number | string | null | undefined;
@@ -771,12 +776,15 @@ function finishEvent(item: MergedItem<EventAiring>, keywordOrder: Map<string, nu
     const seen = new Set<string>();
     // #20: when each channel's own airing of it runs (several back-to-back blocks on one channel are one span).
     const airingTimes: Record<string, [number, number]> = {};
+    const naming = item.type === 'matchup' ? item.airings.filter(a => !a.generic || a.parsed.teams) : item.airings;
+    const named = new Set(naming.map(a => a.channel.key)), general = new Map<string, NonNullable<SportEvent['general']>[number]>();
     for (const a of item.airings) {
         const t = airingTimes[a.channel.key];
         airingTimes[a.channel.key] = t ? [Math.min(t[0], a.start), Math.max(t[1], a.end)] : [a.start, a.end];
         if (seen.has(a.channel.key)) continue;
         seen.add(a.channel.key);
-        channels.push(a.channel);
+        if (!named.has(a.channel.key)) general.set(a.channel.key, { key: a.channel.key, sourceId: a.channel.sourceId, id: a.channel.id, stableId: a.channel.stableId });
+        else channels.push(a.channel);
     }
     return {
         id: crypto.createHash('sha1').update(`${item.key}\u0000${item.start}`).digest('hex').slice(0, 16),
@@ -791,7 +799,9 @@ function finishEvent(item: MergedItem<EventAiring>, keywordOrder: Map<string, nu
         match: best.match,
         channels,
         airingTimes,
-        ...(item.airings.every(a => a.unlisted) ? { unlisted: true } : {})
+        ...(general.size ? { general: [...general.values()] } : {}),
+        ...(naming.every(a => a.unlisted) ? { unlisted: true } : {}),
+        ...(item.airings.some(a => a.resumed) ? { resumed: true } : {})
     };
 }
 
@@ -1145,7 +1155,7 @@ async function indexLive(built: Built): Promise<void> {
     for (const ev of built.events) {
         if (!DEFAULT_KINDS.has(ev.kind) || !ev.airingTimes) continue;
         const live = ev.kind === 'event' && !unknown.has(ev);
-        for (const ch of ev.channels || []) {
+        for (const ch of [...(ev.channels || []), ...(ev.general || [])]) {
             const t = ev.airingTimes[ch.key];
             if (!t) continue;
             const key = `${ch.sourceId}:${ch.stableId || ch.id}`;
@@ -1169,7 +1179,7 @@ function liveEventFor({ sourceId, stableId = null, itemId = null, eventId = null
 }) {
     const built = cache && cache.built;
     if (!built || !Array.isArray(built.events)) return null;
-    const lists = (ev: SportEvent) => (ev.channels || []).some(ch => Number(ch.sourceId) === Number(sourceId)
+    const lists = (ev: SportEvent) => [...(ev.channels || []), ...(ev.general || [])].some(ch => Number(ch.sourceId) === Number(sourceId)
         && (stableId ? String(ch.stableId || '') === String(stableId) : (itemId !== null && !ch.stableId && String(ch.id) === String(itemId))));
     const found = built.events.filter(ev => ev.kind === 'event' && ev.start <= now && now < ev.end
         && (eventId === null || ev.id === String(eventId)) && lists(ev));
@@ -1243,7 +1253,7 @@ function favouriteKeys(userId: UserId): Set<string> {
 }
 
 const DEFAULT_KINDS = new Set(['event', 'replay']);
-/** #458: a viewer's list leaves out a game to come that ESPN does not list; once it starts it is shown, as the guide says. */
+/** #458, #505: every viewer's list leaves out a game to come that ESPN does not list; once it starts it is shown, as the guide says. */
 const offList = (ev: SportEvent, now: number) => ev.unlisted === true && ev.start > now;
 const KIND_ORDER: Record<Kind, number> = { event: 0, replay: 1, show: 2, placeholder: 3 };
 
@@ -1345,6 +1355,7 @@ function eventOut(ev: SportEvent, now: number, isFav: FavTest, withRule = false,
         }))
     };
     if (withRule) { out.rule = ev.rule; out.match = ev.match; out.kindRule = ev.kindRule; }
+    if (forRules && ev.resumed) out.resumed = true;
     return out;
 }
 
@@ -1370,7 +1381,7 @@ async function leagueEvents({ league, from, to, userId, now = Date.now(), decora
     // #191: `ended` adds the airings that ended within OVERRUN_MAX of `now` (the overrun rule, sportOverrun.mts).
     const after = ended ? now - OVERRUN_MAX : keptFrom(built);
     for (const ev of built.events) {
-        if (ev.kind !== 'event' || leagueOf(ev) !== league || !(ev.end > from && ev.start < to && ev.end > after)) continue;
+        if (ev.kind !== 'event' || leagueOf(ev) !== league || !(ev.end > from && ev.start < to && ev.end > after) || offList(ev, now)) continue;
         events.push({ ...eventOut(ev, now, isFav), league });
     }
     return events;

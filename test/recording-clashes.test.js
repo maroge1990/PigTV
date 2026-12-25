@@ -594,3 +594,10 @@ test('two joins hold every slot, one on its own channel: a due booking still rec
         await db.sources.delete(B.id);
     }
 });
+
+test('#598: a booking made in the last seconds of its programme is started at once, not marked missed at the next look', async () => {
+    const now = Date.now();
+    const s = await engine.scheduleFromProgram({ sourceId: A.id, channelItemId: 'pos_1', title: 'Nearly over', programStart: now - 60000, programEnd: now + 8000, preBufferMin: 0, postBufferMin: 0, createdBy: 1 });
+    for (const end = now + 5000; Date.now() < end && scheduled.getById(s.id).status !== 'recording';) await sleep(50); // nothing here ticks the engine
+    assert.equal(scheduled.getById(s.id).status, 'recording');
+});

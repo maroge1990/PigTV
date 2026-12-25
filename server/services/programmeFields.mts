@@ -45,8 +45,10 @@ function episodeText(raw: unknown) {
     return null;
 }
 
-/** What a programme the guide lists without a title is called: words no real programme has, as bookings and rules go by title. */
+/** What a programme the guide lists without a title is called. One may really be called that: a booking of one without a title is marked (recordingsDb.isUntitled). */
 const NO_TITLE = 'No title in the guide';
+
+const isNoTitle = (title: unknown): boolean => typeof title === 'string' && title.trim().toLowerCase() === NO_TITLE.toLowerCase();
 
 /** A programme's title as clients get it: never null or empty, as the Apple app then reads none of the answer (#638). */
 function titleOf(title: unknown): string {
@@ -105,4 +107,4 @@ function liveIndex() {
     try { return lazyRequire('./sportsEvents.mts').liveAirings(); } catch (e) { return null; }
 }
 
-export { NO_TITLE, titleOf, episodeText, extras, applyImages, liveIndex };
+export { NO_TITLE, isNoTitle, titleOf, episodeText, extras, applyImages, liveIndex };

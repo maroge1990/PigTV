@@ -1,6 +1,6 @@
 /** Which booking an airing already has, and which it takes the place of (recordingRules.mts). */
 import { disabledProviders } from './channelNumbers.mts';
-import { scheduled as scheduledDb, JOINED } from '../db/recordingsDb.mts';
+import { scheduled as scheduledDb, JOINED, NO_ROOM } from '../db/recordingsDb.mts';
 import { onNewChannel } from './providerPromotion.mts';
 import type { Flag } from '../db/types.mts';
 import { SPORT_HOURS, SERIES_DAYS, NEAR_MS, SERIES_MOVE_MS, db, fold, notOfGame, gameIdOfAiring } from './ruleShared.mts';
@@ -23,7 +23,7 @@ export async function pairGames(rule: Rule, candidates: AiringCandidate[], prior
     for (const c of candidates) {
         const prior = priorHit.get(rule.id, c.identity);
         const s = prior && scheduledDb.getById(prior.schedule_id);
-        if (s && !c.joins && scheduledDb.isJoin(s.id)) continue; // what was on air then is not this showing (evaluate)
+        if (s && (c.joins ? scheduledDb.ranOutOfRoom(s.id) : scheduledDb.isJoin(s.id))) continue; // what was on air then is not this showing, nor what is on now what the server ended for lack of space (evaluate)
         if (!s || notListed(c.sourceId)) continue; // its new channel's provider disabled since this pass read it: nothing to move to
         const pending = ['scheduled', 'waiting'].includes(s.status);
         if (pending && s.rule_id === rule.id && !sameChannel(c, s) && !providerOff(s.source_id) && !c.listed?.(s)) {
@@ -66,8 +66,9 @@ export async function pairSport(rule: Rule, candidates: AiringCandidate[], now: 
 
 // Schedules a candidate may already be: not cancelled, or cancelled but made by a rule (what the
 // viewer cancelled must not come back - from any rule).
-const SCHEDULE_COLUMNS = `id, source_id, channel_item_id, channel_stable_id, title, program_start, program_end, status, rule_id, sport_game_id, (SELECT game_id FROM schedule_fixture f WHERE f.schedule_id = s.id) AS fixture_id, ${JOINED} AS joined`;
-const LIVE_OR_RULE = `(status <> 'cancelled' OR rule_id IS NOT NULL)`;
+const SCHEDULE_COLUMNS = `id, source_id, channel_item_id, channel_stable_id, title, program_start, program_end, status, rule_id, sport_game_id, (SELECT game_id FROM schedule_fixture f WHERE f.schedule_id = s.id) AS fixture_id, ${JOINED} AS joined, ${NO_ROOM} AS no_room`;
+// #644: never one of a programme without a title, whatever a rule's own is called.
+const LIVE_OR_RULE = `((status <> 'cancelled' OR rule_id IS NOT NULL) AND s.id NOT IN (SELECT schedule_id FROM schedule_untitled))`;
 
 // D-88: a disabled provider's channels are only out of the lists. What is booked on one stays as it is (the guide no longer
 // says anything about it: it has not moved to the channel that is still listed), and nothing new is booked there.
@@ -127,6 +128,7 @@ function alreadyScheduled(c: AiringCandidate, taken: Set<number> = new Set()): O
  * declined holds the cancelled schedules a candidate might have been but was not paired with as
  * unsure (R5-F1: a hit left by an earlier, clear pairing with one of them does not hold it back).
  */
+const PENDING = ['scheduled', 'waiting'];
 const MOVABLE = ['scheduled', 'waiting', 'cancelled'];
 
 function pairInstances(candidates: AiringCandidate[], now: number, { horizonMs, maxMoveMs = Infinity, sameGroup = () => true, reserved = new Set() }: PairOptions): Pairing {
@@ -185,7 +187,8 @@ function pairInstances(candidates: AiringCandidate[], now: number, { horizonMs, 
         used.add(x.o.id);
     }
     for (const c of candidates.filter(x => x.joins)) {
-        const s = olds.find(o => present(c, o));
+        // #598: not one still to come on another channel, nor what the server ended for lack of space
+        const s = olds.find(o => present(c, o) && !o.no_room && (sameChannel(c, o) || !(PENDING.includes(o.status) && o.program_start > now)));
         if (s) { pairs.set(c, s); used.add(s.id); }
     }
     return { pairs, declined };

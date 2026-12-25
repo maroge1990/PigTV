@@ -56,6 +56,8 @@ export interface Fixture {
     over?: number | null; days?: boolean;
     /** ESPN's ids of teamsAliases' teams. */
     teamIds?: (string | null)[];
+    /** ESPN has not set its time (`start` is about when). */
+    unset?: boolean;
 }
 export interface LeagueFixtures {
     fixtures: Fixture[]; teamsAliases: ParsedSide[][]; teamIds?: (string | null)[];
@@ -367,6 +369,20 @@ async function rosterFor(league: string, { db = getDb() }: { db?: Db } = {}): Pr
 
 // ---- refreshing one league's roster --------------------------------------------------------------------
 
+/** #684: how long a much shorter list has to be all ESPN gives before it is taken for the league's (a day's bad answers, not a new season's). */
+const SHORT_ROSTER_MS = 7 * DAY_MS;
+const shortSince = new Map<string, number>(); // league -> when its list was first answered much shorter than the one held
+/** #684: whether `teams` has lost more than half the clubs held, and not for SHORT_ROSTER_MS yet. A promotion and relegation changes a few. */
+function lostHalf(league: string, held: TeamFields[], teams: TeamFields[], now: number): boolean {
+    const ids = new Set(teams.map(t => String(t?.id)));
+    if (held.filter(t => ids.has(String(t?.id))).length * 2 >= held.length) { shortSince.delete(league); return false; }
+    if (!shortSince.has(league)) {
+        shortSince.set(league, now);
+        console.warn(`[SportFixtures] ${league}: ESPN lists ${teams.length} clubs, more than half of the ${held.length} held are gone; those are kept, and it is asked again`);
+    }
+    return now - shortSince.get(league)! < SHORT_ROSTER_MS;
+}
+
 /**
  * A league's roster from ESPN's /teams, read again once a day (#213/#223: at once when an older build saved it without
  * team ids); when /teams gives none (a cricket path 404s there), the teams its scoreboards name, #272 (D-1): those
@@ -388,7 +404,7 @@ async function refreshRoster(league: string, { now = Date.now(), db = getDb() }:
         // #592: a league of several lists (Internationals) whose lists did not all answer keeps the teams it had, and is asked again on the next pass
         const ids = new Set(rosters.map(t => String(t?.id)));
         if (missing) saveTeams(db, league, [...rosters, ...(olderBuild ? [] : cachedTeams?.teams ?? []).filter(t => !ids.has(String(t?.id)))], cachedTeams?.updatedAt ?? 0);
-        else saveTeams(db, league, rosters);
+        else if (olderBuild || !cachedTeams || !lostHalf(league, cachedTeams.teams, rosters, now)) saveTeams(db, league, rosters);
         return;
     }
     const named = windowTeams(db, league);
@@ -667,7 +683,9 @@ function snapshot(leagues: Set<string> | null | undefined, moves: officialGames.
             continue;
         }
         const fixtures: Fixture[] = [];
-        const add = (card: ScheduleGame, over: number | null = null): void => { const fixture = cardFixture(card, over); if (fixture) fixtures.push(fixture); };
+        const unset = officialGames.unsettled(db, row.listed); // #528
+        for (const [id] of moves) unset.delete(id);
+        const add = (card: ScheduleGame, over: number | null = null): void => { const fixture = cardFixture(card, over); if (fixture) fixtures.push(unset.has(card.id) ? { ...fixture, unset: true } : fixture); };
         const official = new Map(officialGames.settledGames(db, league, row.covered_from, row.covered_to, row.listed, moves).map(g => [g.id, g]));
         for (const r of cards!.all(row.listed)) {
             let card;

@@ -301,7 +301,7 @@ test('Cricket: a snapshot with no score to place and a read newer than the accou
         store.ingest(unplaced(espn.normalize(otherBoard(t), 'Cricket', 'cricket/1601')), t);
     }
     const now = at + 24 * MIN;
-    const page = await cricket.page(now, { ...pageDeps(1, now), followed: ['India'], leagues: ['Cricket'] });
+    const page = await cricket.page(now, { ...pageDeps(1, now), followed: ['India', 'Pakistan'], leagues: ['Cricket'] });
     assert.equal(page.lead.status, 'live');
     assert.deepEqual(page.lead.innings, [[], []], 'not the read\'s 150/7 and 150/6');
     assert.equal(page.lead.summary, null);
@@ -385,7 +385,7 @@ test('Cricket: both reads live at different points: no line, crease or declarati
         store.ingest(espn.normalize(otherBoard(t), 'Cricket', 'cricket/1600'), t);
     }
     const now = at + 24 * MIN;
-    const page = await cricket.page(now, { ...pageDeps(1, now), followed: ['India'], leagues: ['Cricket'] }); // 90 s behind
+    const page = await cricket.page(now, { ...pageDeps(1, now), followed: ['India', 'Pakistan'], leagues: ['Cricket'] }); // 90 s behind
     assert.equal(page.lead.status, 'live');
     assert.deepEqual(page.lead.innings.map(l => l.at(-1)?.runs), [150, 138], 'the delayed score (the read says 150)');
     assert.equal(page.lead.summary, null, `the read's line ("India need 1 run") is held back: ${page.lead.summary}`);
@@ -394,7 +394,7 @@ test('Cricket: both reads live at different points: no line, crease or declarati
     assert.deepEqual([o.status, o.scores[1], o.line], ['live', '138/5', null], 'an other match: its delayed score, no line from the read');
     // the same point of the match: the read's line and crease stand
     cricket.reset(); readAt = now;
-    const instant = await cricket.page(now, { ...pageDeps(2, now), followed: ['India'], leagues: ['Cricket'] });
+    const instant = await cricket.page(now, { ...pageDeps(2, now), followed: ['India', 'Pakistan'], leagues: ['Cricket'] });
     assert.deepEqual([instant.lead.summary, instant.lead.crease?.[0]?.runs], ['India need 1 runs', 99]);
     assert.equal(instant.others.find(x => x.id === '9917005').line, 'Pakistan need 1 runs');
 });

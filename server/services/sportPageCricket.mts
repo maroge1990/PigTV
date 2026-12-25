@@ -396,7 +396,7 @@ async function build(now: number, { registerImage = (u) => u, followed = followe
     const names = (followed || []).map(n => String(n).trim().toLowerCase()).filter(Boolean);
     const narrowed = new Set([...wanted].filter(l => groups.isGroup(l) && groups.followsNation(l, followed, rosters[l] ?? groups.storedRoster(l))));
     const shown = (m: Match) => !narrowed.has(m.league!) || groups.isTournament({ league: m.league, competition: m.competition })
-        || m.keys.some(ks => names.some(n => ks.includes(n)));
+        || groups.playsFor(m.league!, names, m.keys);
     const today = utcDay(now);
     const panels = await Promise.all([today, today + DAY_MS].map(d => fetcher.get(`${BASE}/scorepanel?dates=${ymd(d)}`)));
     if (!panels[0]?.ok || !Array.isArray(panels[0].json?.scores)) return null;

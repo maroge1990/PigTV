@@ -97,6 +97,38 @@ test('the end moves to the guide programme in the same slot, never before the or
     assert.equal(guideEnd.guideEndFor(moved, [at('Australia v South Africa - 1st Test, Day 1', t, t + 6 * H)]).end, t + 7 * H);
 });
 
+test('#644: a booking of a programme without a title keeps to its own slot, never a neighbour\'s, nor one really called that', async () => {
+    const t = Math.ceil(Date.now() / H) * H + 2 * H, NAME = 'No title in the guide', nameless = [{ title: '', start: t, end: t + 0.5 * H }];
+    const book = title => engine.scheduleFromProgram({ sourceId: A.id, channelItemId: 'pos_1', title, programStart: t, programEnd: t + 0.5 * H, preBufferMin: 0, postBufferMin: 0, createdBy: 1 });
+    for (const [what, first, then, end] of [
+        ['put back and longer', nameless, [{ title: '', start: t + 10 * MIN, end: t + 50 * MIN }], t + 50 * MIN],
+        ['a neighbour alone', nameless, [{ title: '', start: t + 30 * MIN, end: t + 90 * MIN }], t + 30 * MIN],
+        ['two it may be', nameless, [{ title: '', start: t + 10 * MIN, end: t + 50 * MIN }, { title: ' ', start: t - 10 * MIN, end: t + 45 * MIN }], t + 30 * MIN],
+        ['one really called that, beside it', nameless, [{ title: NAME, start: t + 5 * MIN, end: t + 90 * MIN }], t + 30 * MIN],
+        ['a programme really called that', [{ title: NAME, start: t, end: t + 0.5 * H }], [{ title: NAME, start: t + 5 * MIN, end: t + 50 * MIN }], t + 50 * MIN]
+    ]) {
+        guide(first);
+        const s = await book(NAME);
+        guide(then); engine.followGuide();
+        assert.equal(scheduled.getById(s.id).program_end, end, what);
+        await engine.cancelScheduled(s.id);
+    }
+});
+
+test('#644: a programme really called "No title in the guide" has its rule and its episode, beside a booking of one without a title', async () => {
+    const t = Math.ceil(Date.now() / H) * H + 2 * H, NAME = 'No title in the guide', rules = load('services/recordingRules.mts');
+    const make = () => rules.create({ kind: 'series', match: NAME, sourceId: A.id, channelId: 'pos_1' });
+    guide([{ title: '', start: t, end: t + 0.5 * H }]);
+    assert.match(make().error, /has no title/);
+    const own = await engine.scheduleFromProgram({ sourceId: A.id, channelItemId: 'pos_1', title: NAME, programStart: t, programEnd: t + 0.5 * H, preBufferMin: 0, postBufferMin: 0, createdBy: 1 });
+    guide([{ title: '', start: t, end: t + 0.5 * H }, { title: NAME, start: t + 10 * MIN, end: t + 40 * MIN }]);
+    const { rule } = make();
+    await rules.evaluate({ fresh: true });
+    const of = scheduled.listUpcoming().filter(s => s.title === NAME).map(s => [s.program_start, s.rule_id]).sort((a, b) => a[0] - b[0]);
+    rules.remove(rule.id); await engine.cancelScheduled(own.id);
+    assert.deepEqual(of, [[t, null], [t + 10 * MIN, rule.id]]);
+});
+
 // ---- the engine --------------------------------------------------------------
 
 test('after a sync, a pending schedule takes the guide end and keeps its original', () => {
