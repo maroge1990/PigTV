@@ -628,3 +628,26 @@ test('a damaged index ends the cutting with an error at once', { skip }, () => {
         assert.ok(Date.now() - began < 2000, `${type}: ${Date.now() - began} ms`);
     }
 });
+
+test('the row says that the original is kept only once it is in its place on the share', { skip }, async () => {
+    const { id, pieces } = captured([source('h264+aac'), source('hevc+aac')]);
+    const copy = shareFs.copyInto;
+    let beside = false;
+    // The MP4 goes to the share; the copy of the pieces beside it does not, for now.
+    replaceExport(shareFs, 'copyInto', async (target, ...rest) => {
+        if (/\.ts(\.|$)/.test(path.basename(target))) { beside = true; throw new Error('the share has no room'); }
+        return copy(target, ...rest);
+    });
+    let rec;
+    try { rec = await finish(id); } finally { replaceExport(shareFs, 'copyInto', copy); }
+    assert.ok(beside, 'it was tried');
+    assert.equal(rec.segment_state, 'moving');
+    assert.match(rec.error, /went on in another format/);
+    assert.doesNotMatch(rec.error, /original is kept/);
+    await segments.moveOne(rec);
+    rec = recordings.getById(id);
+    assert.ok(kept(rec, pieces));
+    assert.match(rec.error, /\. The original is kept\.$/);
+    assert.equal(rec.error.match(/original is kept/g).length, 1);
+    await engine.deleteRecording(id);
+});
