@@ -70,17 +70,27 @@ function request(session: http2.ClientHttp2Session, headers: http2.OutgoingHttpH
 
 function connect(key: PushKey): Connection {
     let session: http2.ClientHttp2Session | null = null;
+    // a request that failed: its connection takes no more, and is dropped once the others on it have had their answers
+    const busy = new Map<http2.ClientHttp2Session, number>(), failed = new WeakSet<http2.ClientHttp2Session>();
     const open = (): http2.ClientHttp2Session => {
-        if (session && !session.closed && !session.destroyed) return session;
+        if (session && !session.closed && !session.destroyed && !failed.has(session)) return session;
         session = http2.connect(tuning.origin);
         session.on('error', () => { /* each request on it fails and says so */ });
         return session;
+    };
+    const over = async (headers: http2.OutgoingHttpHeaders, body: string): Promise<{ status: number; reason: string }> => {
+        const on = open();
+        busy.set(on, (busy.get(on) ?? 0) + 1);
+        try { return await request(on, headers, body); } catch (err) { failed.add(on); throw err; } finally {
+            busy.set(on, busy.get(on)! - 1);
+            if (!busy.get(on)) { busy.delete(on); if (failed.has(on)) on.destroy(); }
+        }
     };
     return {
         async send(push, now = Date.now()) {
             const body = JSON.stringify(push.payload);
             if (Buffer.byteLength(body) > MAX_BYTES) return { result: 'refused', reason: 'PayloadTooLarge' };
-            const ask = (renew: boolean) => request(open(), {
+            const ask = (renew: boolean) => over({
                 ':method': 'POST', ':path': `/3/device/${push.deviceToken}`, authorization: `bearer ${pushKey.providerToken(key, now, renew)}`,
                 'apns-topic': key.topic, 'apns-push-type': 'alert', 'apns-priority': '10',
                 'apns-expiration': String(Math.floor(push.expiresAt / 1000)), 'apns-collapse-id': push.collapseId, 'content-type': 'application/json'
@@ -90,7 +100,6 @@ function connect(key: PushKey): Connection {
                 if (answer.reason === 'ExpiredProviderToken') answer = await ask(true);
                 return outcomeOf(answer.status, answer.reason);
             } catch (err) {
-                session?.destroy();
                 return { result: 'later', reason: (err as Error).message === 'timeout' ? 'timeout' : 'no connection', waitMs: MIN, stop: true };
             }
         },

@@ -459,7 +459,7 @@ test('#517: a forced play whose connection is given to someone else while the fi
     let it;
     await at(engine, 'stopForViewer', { after: true }, () => { for (const l of viewerLeases()) coordinator.releaseLease(l.id); },
         async () => { it = forcedPlay(); await settled(it); });
-    assert.equal(it.status, 499);
+    assert.equal(it.status, 409, 'told what is in the way (#539)');
     assert.equal(both.filter(running).length, 1, 'one goes on');
     assert.equal(open['/1.ts'], 1, 'on the same feed');
 });
@@ -503,7 +503,7 @@ test('#520: a forced play whose connection is given to someone else while the fi
     let it;
     await at(transcodeSession, 'removeSession', {}, () => { for (const l of viewerLeases()) if (!l.sessionId) coordinator.releaseLease(l.id); },
         async () => { it = forcedPlay(); await settled(it); });
-    assert.equal(it.status, 499);
+    assert.equal(it.status, 409, 'told what is in the way (#539)');
     assert.equal(sessionsNow().length, 1, 'the other still plays');
     const spared = coordinator.activeStreams()[0];
     assert.equal(coordinator.terminalStatus(spared.id, spared.owner), 'none', 'and is not told that it was taken over');
@@ -564,6 +564,31 @@ test('#520: a viewer whose place another device takes meanwhile is asked about i
         ingest.closeAll('over');
         await until(() => openNow() === 0, 'over');
     }
+});
+
+// #539: the last admission, and the probe, answered 499 whoever took the connection, which clients ignore: the viewer got
+// no picture and no word of it.
+test('#539: a viewer taking over whose place another device takes first is asked about that device, not told 499', async () => {
+    await play('pos_1', 'iPad');
+    let tv, phone;
+    await at(transcodeSession, 'removeSession', {}, async () => { phone = await play('pos_4', 'Phone', { force: true }); },
+        async () => { tv = await play('pos_2', 'TV', { force: true }); });
+    assert.deepEqual([tv.status, phone.status], [409, 200], JSON.stringify(tv.body));
+    assert.equal(tv.body.conflict?.type, 'viewer-in-progress', JSON.stringify(tv.body));
+    assert.deepEqual(sessionsNow().map(s => s.url.slice(base.length)), ['/4.ts'], 'the phone plays on, never stopped unasked');
+    assert.equal(peak, 1);
+});
+
+test('#539: so is one whose place another device takes while its stream is probed', async () => {
+    holdProbes(true);
+    const tv = play('pos_4', 'TV');
+    await until(() => open['/4.ts'] === 1, 'the TV is being probed');
+    const phone = play('pos_5', 'Phone', { force: true });
+    const told = await tv;
+    holdProbes(false);
+    assert.equal((await phone).status, 200);
+    assert.equal(told.status, 409, JSON.stringify(told.body));
+    assert.deepEqual(sessionsNow().map(s => s.url.slice(base.length)), ['/5.ts']);
 });
 
 test('both viewers of a shared feed that is taken over are told so', async () => {

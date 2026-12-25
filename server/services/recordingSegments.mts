@@ -535,6 +535,12 @@ async function apartFromCaptures(dir: string, workDir: string): Promise<boolean>
     } catch (e) { return false; }
 }
 
+const WENT_ON = 'The recording went on in another format:';
+/** #563: said of an original only once it is in its place on the share. */
+function sayKept(rec: RecordingRow): void {
+    if (recordingsDb.getById(rec.id)?.error?.includes(WENT_ON)) recordingsDb.setSegmentFields(rec.id, { error: noteOn(rec, 'The original is kept.') });
+}
+
 /** What an MP4 made of a recording's segments is worth: a `problem`, or why its original is kept too (`keep`) and what the row says (`note`). */
 interface AboutMp4 { problem?: string; keep: string | null; note: string | null; ranges: string | null }
 /** `joined`: its pictures have a description for each format; `alike`: its sound was put in one. */
@@ -551,7 +557,7 @@ async function aboutMp4(rec: RecordingRow, stitched: Stitched, file: string, par
     const said = [...recordingParts.unsent(parts), missing, stops && `in a browser the picture stops at ${stops}${missing ? '' : '; it continues on Apple TV, iPad and iPhone (downloaded, in VLC)'}`].filter(Boolean).join('; ');
     return {
         keep: `its parts differ in format (${recordingParts.formatsOf(parts)})${missing ? `: ${missing}` : ''}`,
-        note: said ? `The recording went on in another format: ${said}. The original is kept.` : null,
+        note: said ? `${WENT_ON} ${said}.` : null, // that the original is kept: once it is (keepOriginal)
         ranges: missing ? await partRanges(rec, parts) : null
     };
 }
@@ -680,6 +686,11 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
  * anything (an occupied name gets "<name> (original N).ts"), and its path is recorded.
  */
 async function keepOriginal(rec: RecordingRow, dir: string): Promise<boolean> {
+    const there = await publishOriginal(rec, dir);
+    if (there && owned(rec.id)) sayKept(rec);
+    return there;
+}
+async function publishOriginal(rec: RecordingRow, dir: string): Promise<boolean> {
     const base = path.basename(rec.file_path, path.extname(rec.file_path));
     try {
         for (const known of [rec.segment_original, keptOriginalPath(path.join(dir, path.basename(rec.file_path)))]) {

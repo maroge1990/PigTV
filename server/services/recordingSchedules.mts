@@ -414,13 +414,14 @@ function moveScheduled(id: number, target: MoveTarget = {}): Edited {
             .run(sourceId, channelItemId, stableId || channelIdentity(sourceId, channelItemId), listed ? listed.guideId : null, target.channelName || null,
                 channelLogo(target.channelLogo), programStart, programEnd, programmeImage(sourceId, channelItemId, programStart), id);
         scheduledDb.unjoin(id);
+        scheduledDb.clearEndGame(id); // #625: of the listing it was on (POST …/move looks at the new one)
         // #582: nor does any other wait for where this one was: it lost to a booking that has gone from there
         getDb().prepare('UPDATE scheduled_recordings SET clash_winner = NULL WHERE clash_winner = ?').run(id);
         return { from: row, to: scheduledDb.getById(id) };
     })();
     if (result.error) return result;
     if (result.same) return { row: listScheduled().find(r => r.id === id) || withImage(result.same) };
-    noteAiring(getDb(), result.to!);
+    noteAiring(getDb(), result.to!, true);
     forgetGone(id);
     coordinator.clearPrompt(id); // a viewer asked for the old channel's connection is asked no more
     choiceEpoch++; // a start under way re-checks (startStillWanted: the row no longer names its channel)

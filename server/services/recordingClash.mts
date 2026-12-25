@@ -222,13 +222,16 @@ function clashOutcome(given: ScheduledRow[], settings: ClashSettings, { hard = f
  */
 function storedHolds(rows: ScheduledRow[], beatenBy: Map<number, number[]>, getById: (id: number) => ScheduledRow | null | undefined, lost: Set<number> = new Set()): Map<number, number> {
     const out: Map<number, number> = new Map();
+    /** Does `from` wait for `to`, by itself or through those it waits for? */
+    const leadsTo = (from: number, to: number, seen: Set<number> = new Set()): boolean => (beatenBy.get(from) || (out.has(from) ? [out.get(from)!] : []))
+        .some(id => id === to || (!seen.has(id) && leadsTo(id, to, seen.add(id))));
     const windowOf = (r: ScheduledRow): [number, number] => { const w = recordingWindow(r); return [w.startsAt, w.floor]; };
     for (const r of rows) {
         if (beatenBy.has(r.id) || !r.clash_winner || r.status !== 'waiting' || lost.has(r.clash_winner)) continue;
         const w = getById(r.clash_winner);
         if (!w || ['cancelled', 'missed'].includes(w.status)) continue;
-        // 0412: never a hold back on one this schedule now beats (two waiting on each other would both be missed)
-        if ((beatenBy.get(w.id) || (out.has(w.id) ? [out.get(w.id)!] : [])).includes(r.id)) continue;
+        // 0412, #575: never a hold that leads back to this schedule, at once or through others: all in such a ring would be missed
+        if (leadsTo(w.id, r.id)) continue;
         const [a0, a1] = windowOf(r), [b0, b1] = windowOf(w);
         if (a0 < b1 && b0 < a1) out.set(r.id, w.id);
     }

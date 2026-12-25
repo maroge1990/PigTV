@@ -514,3 +514,22 @@ test('a same-size rewrite through an open handle with its time put back is anoth
         try { assert.equal((await get(id, { Range: 'bytes=0-9' })).status, 503, file); } finally { replaceExport(io, 'version', real); }
     }
 });
+
+test('a resumed plain download of a replaced file gets the whole new file', async () => {
+    const { id, file } = completedMp4('download-replaced.ts', content);
+    const before = fs.statSync(file);
+    const first = await get(id, {}, 'download');
+    const etag = first.headers.get('etag'), lastModified = first.headers.get('last-modified');
+    const rest = await get(id, { Range: 'bytes=600-', 'If-Range': etag }, 'download');
+    assert.equal(rest.status, 206, 'the same file resumes');
+    assert.deepEqual(rest.body, content.subarray(600));
+    const changed = Buffer.from(content).reverse();
+    fs.writeFileSync(`${file}.new`, changed);
+    fs.utimesSync(`${file}.new`, before.atime, before.mtime); // the same size and time
+    fs.renameSync(`${file}.new`, file);
+    for (const ifRange of [etag, lastModified]) {
+        const r = await get(id, { Range: 'bytes=600-', 'If-Range': ifRange }, 'download');
+        assert.equal(r.status, 200, ifRange);
+        assert.deepEqual(r.body, changed, ifRange);
+    }
+});

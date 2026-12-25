@@ -188,6 +188,14 @@ function correct(db: Db, { id, asked, start }: { id: string; asked: number; star
 }
 
 let listener: ((news: News) => void) | null = null;
+/**
+ * #545: a competition's whole window is read for the first time this run. What its listings are (live or replay) can
+ * change though no game did, so the event list is rebuilt and the rules look again, as for a changed game.
+ */
+function windowRead(): void {
+    count(getDb(), 'revision');
+    tell({ on: true, off: false, appeared: [] });
+}
 /** `heard(news)`, once written: recordingRules acts on it then, not only at the recorder's next look (one listener). */
 function onChange(heard: ((news: News) => void) | null): void { listener = heard; }
 function tell(news: News): void {
@@ -273,4 +281,4 @@ function revision(): number {
     try { return getDb().prepare<[], { n: number }>("SELECT n FROM sport_counters WHERE name = 'revision'").get()?.n ?? 0; } catch { return 0; }
 }
 
-export { WAS_MS, getDb, game, stateOf, games, settledGames, coming, lastSeen, sidesOf, isOff, undecided, revision, onChange, tell, take, held, correct, factOf, cardFact, nextRead, noteCard, prepare, prune, forget };
+export { WAS_MS, getDb, game, stateOf, games, settledGames, coming, lastSeen, sidesOf, isOff, undecided, revision, onChange, windowRead, tell, take, held, correct, factOf, cardFact, nextRead, noteCard, prepare, prune, forget };

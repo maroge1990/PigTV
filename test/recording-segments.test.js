@@ -2965,3 +2965,23 @@ test('#290: the queue removes the rec-<id> folder of a recording that no longer 
         fs.rmSync(segments.workDirFor(rec.id), { recursive: true, force: true });
     }
 });
+
+test('#578: sealing a part keeps the time of its last growth, which a restart takes the missing end from', () => {
+    const dir = fs.mkdtempSync(path.join(sandbox, 'seal-')), epoch = path.join(dir, 'e1'), list = path.join(epoch, 'archive.m3u8');
+    fs.mkdirSync(epoch);
+    fs.writeFileSync(path.join(epoch, 'a000000.ts'), 'x'.repeat(188));
+    fs.writeFileSync(list, '#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\na000000.ts\n');
+    const grew = new Date(Date.now() - 3600000);
+    fs.utimesSync(list, grew, grew);
+    // As at an end the database could not save (a full disk): sealed now, read by the start after.
+    segments.sealAll(dir);
+    assert.match(fs.readFileSync(list, 'utf8'), /#EXT-X-ENDLIST/);
+    assert.ok(Math.abs(fs.statSync(list).mtimeMs - grew.getTime()) < 1000, `${new Date(fs.statSync(list).mtimeMs).toISOString()}`);
+    // A part whose list is made again keeps it too.
+    fs.writeFileSync(path.join(epoch, 'a000001.ts'), 'x'.repeat(188));
+    fs.utimesSync(list, grew, grew);
+    segments.sealAll(dir);
+    assert.match(fs.readFileSync(list, 'utf8'), /a000001\.ts/);
+    assert.ok(Math.abs(fs.statSync(list).mtimeMs - grew.getTime()) < 1000, 'listed again');
+    fs.rmSync(dir, { recursive: true, force: true });
+});

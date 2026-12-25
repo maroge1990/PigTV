@@ -22,8 +22,8 @@ import type { Answer } from './seasonTours.mts';
 import type { CollectorGame } from './sportsScoresEspn.mts';
 
 const HOUR = 3600e3, DAY = 24 * HOUR;
-/** An answer is kept this long, and one that failed is asked for again after this. */
-const READ_EVERY_MS = DAY, RETRY_MS = HOUR;
+/** An answer is kept this long. One that failed is asked for again after RETRY_MS, twice as long after each further failure, up to RETRY_MAX_MS. */
+const READ_EVERY_MS = DAY, RETRY_MS = HOUR, RETRY_MAX_MS = 6 * HOUR;
 /** The largest answer allowed: an NHL month was 6.1 MB and an MLS year 6.3 MB. */
 const MAX_BYTES = 12 * 1024 * 1024;
 const BY_MONTH = new Set(['basketball/nba', 'baseball/mlb', 'hockey/nhl']);
@@ -37,7 +37,8 @@ export interface Part { league: string; source: string; dates: string; also?: st
 /** #544: a game last mentioned this long before the last read of the answers it belongs in is one ESPN has dropped: with a read a day, the second to leave it out. */
 const DROPPED_MS = 1.5 * DAY;
 
-const attempted = new Map<string, number>(); // part -> the last time this run asked for it
+// part -> the last time this run asked for it, and how often since it was last read
+const attempted = new Map<string, { at: number; tries: number }>();
 const partKey = (p: Part) => `${p.league}|${p.source}|${p.dates}`;
 const leaguesOf = (p: Part): string[] => [p.league, ...(p.also ?? [])];
 
@@ -72,8 +73,9 @@ function pick(sources: [string, string][], now: number, wanted: Iterable<string>
     }
     for (const part of parts) {
         const key = partKey(part), at = Math.min(...leaguesOf(part).map(league => read.get(partKey({ ...part, league })) ?? 0));
-        if (now - at < READ_EVERY_MS || now - (attempted.get(key) ?? -Infinity) < RETRY_MS) continue;
-        const last = Math.max(at, attempted.get(key) ?? 0);
+        const tried = attempted.get(key);
+        if (now - at < READ_EVERY_MS || (tried && now - tried.at < Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** (tried.tries - 1)))) continue;
+        const last = Math.max(at, tried?.at ?? 0);
         if (last < oldest || (last === oldest && daysOf(part) < daysOf(best!))) { best = part; oldest = last; }
     }
     return best;
@@ -82,7 +84,7 @@ const daysOf = (p: Part): string => p.dates.padEnd(8, '0');
 /** The same, noted as asked for now. */
 function nextPart(sources: [string, string][], now: number, wanted: Iterable<string> = []): Part | null {
     const part = pick(sources, now, wanted);
-    if (part) attempted.set(partKey(part), now);
+    if (part) attempted.set(partKey(part), { at: now, tries: (attempted.get(partKey(part))?.tries ?? 0) + 1 });
     return part;
 }
 /** Whether there is one: the collector then keeps a request of its pass for it. */
@@ -137,6 +139,7 @@ function write(part: Part, answer: Raw, answers: Answer[], now: number, asked: n
         }
         return officialGames.take(db, facts, now);
     })();
+    attempted.delete(partKey(part)); // read
     officialGames.tell(news);
 }
 

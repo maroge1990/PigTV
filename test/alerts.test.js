@@ -56,11 +56,11 @@ before(async () => {
         stream.setEncoding('utf8');
         stream.on('error', () => {});
         stream.on('data', d => { text += d; });
-        stream.on('end', () => {
+        stream.on('end', async () => {
             const one = { headers, body: JSON.parse(text), token: headers[':path'].replace('/3/device/', '') };
             asked.push(one);
-            const said = answer(one);
-            if (!said) return; // never answers
+            const said = await answer(one); // a promise: answered when it settles
+            if (!said || stream.destroyed) return; // never answers
             stream.respond({ ':status': said.status });
             stream.end(said.reason ? JSON.stringify({ reason: said.reason }) : undefined);
         });
@@ -485,6 +485,24 @@ test('quiet hours hold an alert to their end, by the server clock, over a clock 
     assert.equal(t(2026, 9, 4, 7, 0) - t(2026, 9, 3, 23, 0), 7 * HOUR);
 });
 
+test('quiet hours wholly inside the hour the clock shows twice hold only their own minutes, each time round', () => {
+    const quiet = { on: true, from: '02:10', to: '02:20' }, held = t => alertDevices.afterQuiet(quiet, Date.parse(t));
+    // Melbourne, 4 April 2027: at 3:00 (+11) the clock goes back to 2:00 (+10)
+    assert.equal(held('2027-04-04T02:15:00+11:00'), Date.parse('2027-04-04T02:20:00+11:00'));
+    assert.equal(held('2027-04-04T02:30:00+11:00'), Date.parse('2027-04-04T02:30:00+11:00'));
+    assert.equal(held('2027-04-04T02:05:00+10:00'), Date.parse('2027-04-04T02:05:00+10:00'));
+    assert.equal(held('2027-04-04T02:15:00+10:00'), Date.parse('2027-04-04T02:20:00+10:00'));
+});
+
+test('#561: quiet hours that end in the hour the clock shows twice hold until it shows that time again', () => {
+    const quiet = { on: true, from: '22:00', to: '02:30' };
+    // Melbourne, 4 April 2027: at 3:00 the clock goes back to 2:00
+    const first = Date.UTC(2027, 3, 3, 15, 30), second = first + HOUR; // 2:30, both times
+    assert.equal(alertDevices.afterQuiet(quiet, second - 15 * MIN), second, '2:15 the second time is inside them');
+    assert.equal(alertDevices.afterQuiet(quiet, first - 15 * MIN), second);
+    assert.equal(alertDevices.afterQuiet(quiet, second), second);
+});
+
 test('the night is told in one alert in the morning, without what was watched or deleted meanwhile', async () => {
     await listen();
     const night = NOW + 11 * HOUR, morning = NOW + 19 * HOUR; // 11 pm, 7 am
@@ -788,6 +806,79 @@ test('a first look that fails notes nothing, and the next does not tell what was
 });
 
 // ---------------------------------------------------------------- what Apple answers
+test('#561: an answer Apple is slow with does not keep the other devices waiting', async () => {
+    for (const n of [1, 2, 3, 4]) await join(mark, n);
+    await pass();
+    finished({ title: 'One' }); finished({ title: 'Two', by: anna }); await join(anna, 5);
+    // a stand-in of its own: the first answers at once, the next is held until every other device has asked
+    const held = [], got = [];
+    const slow = http2.createServer();
+    slow.on('stream', (stream, headers) => {
+        stream.resume(); stream.on('error', () => {});
+        stream.on('end', () => {
+            const reply = () => { stream.respond({ ':status': 200 }); stream.end(); };
+            got.push(headers[':path'].replace('/3/device/', ''));
+            if (got.length !== 2) reply(); else held.push(reply);
+            if (got.length === 5) held.splice(0).forEach(r => r());
+        });
+    });
+    await new Promise(r => slow.listen(0, '127.0.0.1', r));
+    const real = pushSend.tuning.origin;
+    pushSend.tuning.origin = `http://127.0.0.1:${slow.address().port}`;
+    pushSend.tuning.timeoutMs = 2000;
+    try { await pass(NOW + MIN); } finally { pushSend.tuning.origin = real; slow.close(); }
+    assert.equal(got.length, 5);
+    assert.deepEqual(sqlite.getDb().prepare('SELECT DISTINCT state, attempts FROM alert_sends').all(), [{ state: 'sent', attempts: 1 }]);
+});
+
+test('one send that times out leaves the others on the connection to be answered', async () => {
+    pushSend.tuning.timeoutMs = 2000;
+    let release, sessions = 0;
+    const held = new Promise(r => { release = r; }), count = () => sessions++;
+    apple.on('session', count);
+    answer = one => one.token === 'dead' ? null : one.token === 'slow' ? held : { status: 200 };
+    const line = pushSend.connect(pushKey.read().key);
+    const send = token => line.send({ deviceToken: token, collapseId: token, expiresAt: Date.now() + HOUR, payload: {} });
+    try {
+        const dead = send('dead');
+        await new Promise(r => setTimeout(r, 1000));
+        const slow = send('slow');
+        assert.equal((await dead).reason, 'timeout');
+        release({ status: 200 });
+        assert.equal((await slow).result, 'sent', 'Apple accepted it: it must not be sent again');
+        assert.equal((await send('next')).result, 'sent');
+        assert.equal(sessions, 2, 'the connection that stopped answering was then dropped');
+    } finally { line.close(); apple.off('session', count); }
+});
+
+test('when Apple says stop, a send whose alert was still being made is not made', async (t) => {
+    await listen(mark, 1); await join(mark, 2); await join(anna, 3);
+    finished({ title: 'One' }); finished({ title: 'Two', by: anna });
+    const real = db.users.getById;
+    t.mock.method(db.users, 'getById', async id => { if (String(id) === String(anna.id)) await new Promise(r => setTimeout(r, 500)); return real.call(db.users, id); });
+    answer = one => one.token === phone(2) ? { status: 503 } : { status: 200 };
+    await pass(NOW + MIN);
+    assert.deepEqual(asked.map(a => a.token).sort(), [phone(1), phone(2)].sort());
+});
+
+test('a shorter pause that arrives later does not shorten a longer one', async () => {
+    await listen(mark, 1); await join(mark, 2); await join(mark, 3);
+    finished();
+    answer = async one => {
+        if (one.token === phone(2)) return { status: 429, reason: 'TooManyProviderTokenUpdates' };
+        if (one.token !== phone(3)) return { status: 200 };
+        await new Promise(r => setTimeout(r, 500));
+        return { status: 400, reason: 'IdleTimeout' };
+    };
+    await pass(NOW + MIN);
+    assert.equal(asked.length, 3);
+    asked = []; answer = () => ({ status: 200 });
+    await pass(NOW + 5 * MIN);
+    assert.deepEqual(asked, [], 'the 20 minutes Apple asked for still run');
+    await pass(NOW + 22 * MIN);
+    assert.equal(asked.length, 2);
+});
+
 test('a wrong app name keeps every device and asks again in an hour', async () => {
     await listen(mark, 1); await join(mark, 2);
     finished();

@@ -93,8 +93,9 @@ export function movedTo(schedule: ScheduledRow, programmes: Airing[], note: Note
         && p.end_time > now && Math.abs(p.start_time - made.start) <= MOVE_WINDOW_MS);
     if (!to || near(to.start_time, schedule.program_start)) return null;
     const end = to.start_time + made.end - made.start;
-    // a listing so long that the recording would stop before it does, or that could leave the game out were its end to change: it stays
-    return gameStart < end && to.end_time <= end + MAX_EXTENSION_MS ? { start: to.start_time, end } : null;
+    // a listing so long that the recording would stop before it does: it stays. One whose game begins past the booking's own length is booked to
+    // its end, which is then the booking's own: the guide shortening it later never leaves the game out
+    return to.end_time <= end + MAX_EXTENSION_MS ? { start: to.start_time, end: gameStart < end ? end : to.end_time } : null;
 }
 
 function readNote(db: Db, schedule: ScheduledRow): Note | null {
@@ -129,14 +130,19 @@ function startOf(game: string | null): number | null {
     } catch (e) { return null; }
 }
 
-/** A booking just made by hand, or moved to another airing: what the guide lists now is noted, so the next sync can tell a move. Never throws. */
-export function noteAiring(db: Db, schedule: ScheduledRow): void {
+/**
+ * A booking just made by hand, or put by a viewer on another airing (`put`): what the guide lists now is noted, so the next sync can tell a move.
+ * Where a viewer put it on another guide id, with its programme not listed there, the note of where it was goes: it is no move of the guide's to
+ * undo. Another copy at the same time with the same guide id (#609) is the same airing: it goes on following it. Never throws.
+ */
+export function noteAiring(db: Db, schedule: ScheduledRow, put = false): void {
     try {
         const guide = tvgIdFor(db, schedule);
         const programmes = guide ? around(db, guide, schedule.program_start) : [];
         const airing = airingAt(schedule, programmes);
         const kept = readNote(db, schedule); // found, not made: where it was stays known
         if (airing) writeNote(db, schedule, guide!, airing, kept?.guide === guide ? kept : null);
+        else if (put && kept?.guide !== guide) db.prepare('DELETE FROM schedule_airing WHERE schedule_id = ?').run(schedule.id);
     } catch (e) { console.warn(`[Recordings] Schedule #${schedule.id}: its programme could not be noted (${(e as Error).message}); looked at again after the next guide update`); }
 }
 

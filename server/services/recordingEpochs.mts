@@ -199,15 +199,20 @@ function captureGrowth(epochDir: string, state: Growth): number {
  */
 function sealEpoch(epochDir: string, { quiet = false }: { quiet?: boolean } = {}): string | null {
     let why: string | null = null;
+    const file = path.join(epochDir, 'archive.m3u8');
+    // #578: the list's time is the part's last growth, where a restart takes a gap or a missing end from
+    // (recordingStartup): kept, so an end the database could not save (a full disk) is still noted then.
+    let grew: fs.Stats | null = null;
+    try { grew = fs.statSync(file); } catch (e) { /* no list */ }
     try { pieces.relist(epochDir); } catch (err) {
         why = (err as Error).message;
         if (!quiet) console.error(`[Recordings] ${path.basename(path.dirname(epochDir))}: its list could not be made again yet (${why}); its pieces are kept`);
     }
-    const file = path.join(epochDir, 'archive.m3u8');
     try {
         const text = fs.readFileSync(file, 'utf8');
         if (!text.includes('#EXT-X-ENDLIST')) fs.appendFileSync(file, `${text.endsWith('\n') ? '' : '\n'}#EXT-X-ENDLIST\n`);
     } catch (e) { /* nothing was written in this epoch */ }
+    try { if (grew && fs.statSync(file).mtimeMs !== grew.mtimeMs) fs.utimesSync(file, grew.atime, grew.mtime); } catch (e) { /* sealed all the same */ }
     return why;
 }
 

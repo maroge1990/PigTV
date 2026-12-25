@@ -90,6 +90,8 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
     // Codex (#348): whether every copy of the requested channel was seen sending the placeholder (none passed over as busy
     // or left untried), and the candidate that sent it: only then is its health row the channel-wide 'placeholder'.
     let requestedVerdict: { complete: boolean; from: Candidate | null } | null = null;
+    // #539: what is in the way of a start that was given up, or null (set once the channel's providers are known).
+    let takenBy: (() => Answer | null) | null = null;
     try {
         const { sourceId, capabilities, upscale, force, audioEncode, stableId } = request || {};
         let { channelId } = request || {};
@@ -157,6 +159,19 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
         const requested = walkOf(routing, live ? { sourceId: parseInt(sourceId), channelId } : null, deadlineAt,
             eventChannel || (routing && routing.channelName) || null);
         const showProvider = requested.showProvider;
+
+        // #539: 499 is for the viewer's own newer play, or one that left, and clients ignore it. A start whose connection
+        // another took instead is asked about that (409), so it is told. This only asks: nothing is stopped or started.
+        takenBy = () => {
+            if (clientGone() || isSuperseded(owner, generation)) return null;
+            let inTheWay: Verdict | null = null;
+            for (const c of candidates) {
+                const verdict = coordinator.requestForViewer({ force: false, settings, owner, providerId: c.providerId, joinIngest: ingestFor(c, requested.ref)?.key || null });
+                if (verdict.allowed) return null;
+                inTheWay ||= verdict;
+            }
+            return conflictAnswer(inTheWay!, { everyProvider: !!routing && routing.providerCount > 1 });
+        };
 
         // Start one candidate: probe, session, first segment. Throws what resolve throws.
         const start = (walk: ChannelWalk, candidate: Candidate, index: number, lease: Lease | undefined, verdict: Verdict) => {
@@ -482,6 +497,7 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
         // because no client reads it as a provider error or a prompt (409 is the
         // conflict prompt); the web player ignores it and the Apple client has moved on.
         if (err.superseded) {
+            try { const told = takenBy?.(); if (told) return told; } catch (e) { /* what is in the way cannot be read: the 499, as before */ }
             return { status: 499, body: { error: playbackStrategy.SUPERSEDED_MESSAGE, superseded: true } };
         }
         console.error('[Playback] Resolve failed:', redact(err.detail ? `${err.detail} - ${err.message}` : err.message));

@@ -143,7 +143,7 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   (304) first, and serve a `Range` under `If-Range` only for that very ETag (a date or another tag gets the whole file,
   200). A file replaced, rewritten or moved between the look and the read is a 503 with nothing sent (ask again). The iPad's offline
   downloads fetch `media.mp4` in a background URLSession with the Bearer header and resume with these; the server answers `media.mp4` itself and never redirects it (a background transfer follows a redirect without asking the app, so a proxy in front must not redirect it either; the app checks with a one-byte request that refuses redirects before it starts). `media.mp4`,
-  `/stream` and `/download` answer 503 while the recordings folder is not responding, and 404 for a file it does not have; both answer 409 for a segmented recording whose MP4 is not made yet.
+  `/stream` and `/download` answer 503 while the recordings folder is not responding, and 404 for a file it does not have; both answer 409 for a segmented recording whose MP4 is not made yet. `/download` of a finished recording answers with the same kind of strong `ETag` and serves a `Range` under `If-Range` only for it, so a resumed download of a replaced file gets the whole new one (#563; its ETag was a weak one of size and time).
   Since 1183 (#514) a new recording with Dolby sound (AC-3/E-AC-3) may also hold a stereo copy of it, hidden: `media.mp4`, `/stream` and
   `/download` show every player the Dolby track alone, as before. With `?audio=1` (the web) `/playback` adds `audioCodecs`, the
   tracks at `url`, when they could be read, and `stereoUrl` (`/api/recordings/{id}/stereo.mp4`) when there is a copy: the same
@@ -207,7 +207,9 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   tool output and paths are not returned. Linux image and device acceptance are pending; see `docs/architecture/playback.md` › Media toolchain.
   This does not establish an FR-22 A/V fix. No Apple-side shape or playback command-line flag changes.
 - Resolve failure `error` texts start with a C-B prefix and never contain a URL; the client shows only those.
-- A start stopped on request answers **499** `{error, superseded: true}` (0180); the client ignores it.
+- A start stopped on request answers **499** `{error, superseded: true}` (0180); the client ignores it. A start whose
+  connection another device or a recording took before it was running, with no other free, answers the usual **409**
+  conflict instead (#539), so the viewer is told. The client's own newer play, or one it gave up, still ends in 499.
 - `DELETE /api/playback/{id}` (and `DELETE /api/transcode/{id}`) ends a session for the account that started it, a device
   paired to that account, or an admin; anyone else gets **403** `{error}` and the session keeps running. An id that names
   no running session still answers `{success: true}`. A client stopping its own play is unaffected.
@@ -465,11 +467,11 @@ default). Recordings made before, or with the old switch off, are unchanged.
 - #558 (additive): a recording whose provider was still away at its stop time is `is_partial`, and its `Gaps:` text says so:
   "Gaps: 1, 340 s in all (the last: its last 340 s are missing, the provider dropped out)."
 - #554 (additive): a `completed` row's `error` can also hold a sentence on parts in different formats, after any `Gaps:` text: "The
-  recording went on in another format: no picture from 0:42:10 to 1:55:00. The original is kept." (or "The recording may have gone on in another format: …" for an old `.ts` kept beside its MP4, or "…, and no file that plays could be made of it. All of it is kept: its parts can be downloaded one by one.": a `.ts`).
+  recording went on in another format: no picture from 0:42:10 to 1:55:00. The original is kept." (that last sentence only once the original is in the recordings folder, #563) (or "The recording may have gone on in another format: …" for an old `.ts` kept beside its MP4, or "…, and no file that plays could be made of it. All of it is kept: its parts can be downloaded one by one.": a `.ts`).
   It is a note, not a failure: the recording plays through `/:id/playback` as any other but for that `.ts`, whose playback answers 500 with an `error` to
   show (polled: `reason` `remux-failed`, as before, and `code` `parts-only`: asking again can't help) since any MP4 of it would lack a part (#559). Where the picture's codec changes the note also says "in a browser the picture stops at 0:20:00; it
   continues on Apple TV, iPad and iPhone (downloaded, in VLC)"; a part that came with sound alone, "no picture was sent from … to …". `segment_original` is the kept file, all parts in one `.ts`, of which players show one format.
-  Where the parts have to be fetched one by one (no MP4, or one that lacks something) `segment_parts` lists them, and `/:id/download?part=N` (from 1, additive) sends one as a file; else it is null or `[]`.
+  Where the parts have to be fetched one by one (no MP4, or one that lacks something) `segment_parts` lists them, and `/:id/download?part=N` (from 1, additive) sends one as a file (404 also when the kept file is no longer the size they were measured on, #563); else it is null or `[]`.
 - Once the recording is finished its playlists answer 404: the client then plays the finished recording (`/:id/playback`),
   at the same position.
 - Since 0456 (#17) the watch copy runs from the start of every segmented recording, not from the first `/watch`, so the
@@ -559,7 +561,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
 - **Since 0440 (#217, additive): a sport recording ends with its event.** Every `recordings/scheduled` row (and the
   `POST /recordings/schedule` answer) carries `endsWith: "event" | "guide"` and `stopsAt` (ms: when it stops, as it
   stands now; it moves). `"event"`: the schedule is linked to a fixture game (a "Record every game" rule's game;
-  `POST /recordings/schedule` with the optional `gameId`; else a guide title naming both teams whose play starts within
+  `POST /recordings/schedule` with the optional `gameId`, or by its guide listing: next; else a guide title naming both teams whose play starts within
   90 min of it, of the league the title (or its guide category) names when it names one (0443), never a replay).
   **A client recording from a sport card (C-O/C-R/C-T) sends that card's `id` as `gameId`** (from a sport page's item
   with no card, its `card`, #347): the title join is only the fallback. It then
@@ -568,6 +570,12 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   last 15 min it stops at the guide end + `post_buffer_min` as before. While it records past that point because the game
   is still on, the row adds `overrun: true` (re-read the list: the stop rolls on 10 min at a time). `"guide"`: as
   before. Wording: "When it stops: when ESPN says it's over (or the guide end + Finish late)".
+- **A booking without `gameId` can end with a game too (#625, additive, no flag).** Its end follows the game, never before its own end, when the guide's listing in that exact channel and slot is of one official game (a match, an F1 or MotoGP session, an IndyCar or
+  NASCAR race) and shows it live. Not a replay, a slot two games begin in, a part of the coverage, a Test, race weekend, tournament or
+  fight night. The row then has `endsWith: "event"`, in the answer or in the list a little later when the server had to read its event
+  list first; a move to another channel looks again. That is all it changes: a guide's words can be a repeat's, so it is not the game's
+  booking. `gameId` stays `null` (and `teams`, `league`, `sport`), the start does not follow the game, `post_buffer_min` is Settings'
+  usual, and Record on the game's card books the game (201) unless it asks for that very listing, whose booking then becomes the game's.
 - **Since #358: a game's usual Finish late is 0.** A schedule made for a game (`POST /recordings/schedule` with a valid
   `gameId`, or a `team`/`game` rule's schedule) with no `postBufferMin` (a rule's null) gets `post_buffer_min` 0: it
   stops when ESPN says the game is over (still never before the guide end). When the score feed can't say at the
@@ -578,7 +586,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   is withheld from non-admins). Clients read `defaultPreBufferMin` and `defaultPostBufferMin` to seed Record's Extra time
   steppers and hold the steppers until they are known; an untouched field is never sent, so the server applies its usual.
 - **Recordings name their game (#345, additive, no flag).** `GET /api/recordings` rows and `recordings/scheduled` rows carry
-  `gameId`: the sport game (a C-R card's `id`) it was made for, else `null`. A recording keeps its own copy (every part of it,
+  `gameId`: the sport game (a C-R card's `id`) it was made for, else `null` (a guide booking whose end follows a game included, #625). A recording keeps its own copy (every part of it,
   and recordings from before are filled from their schedule once), so it stays after its schedule is dismissed. Decode it as optional.
 - **Recordings name their game's sides (since 1031, Apple 1.3.1, additive, no flag).** The same rows also carry `teams`:
   `[{ name, logo }, { name, logo }]`, the game's two sides in its card's competitor order, `logo` a logo-cache path
@@ -628,7 +636,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   schedule (`scheduled`, `waiting` or `recording`; household-wide, whoever made it, by hand or by a rule) already has
   makes nothing and answers **200** with that schedule (as a 201 would list it, its own `channel_name`) plus
   `alreadyScheduled: true`; a new schedule is still 201 with no `alreadyScheduled`. A finished, failed, missed or
-  cancelled schedule of the game does not count. Without `gameId` nothing changes. Since #347 only an active schedule
+  cancelled schedule of the game does not count. Asked for without `gameId`, it is always made. Since #347 only an active schedule
   whose airing (the guide slot it was made for: `program_start` to its first `program_end`, never a guide or game
   overrun) overlaps the new one counts: another day of a multi-day match (a cricket
   Test, one `card` for all its days) is its own schedule, the same airing on another channel is still the same. Wording: "Already set to record on
@@ -705,6 +713,10 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
 - A recording's id can go in its first seconds (#549): one found on a stream with wrong sound within 20 s of its start begins again on another
   provider's copy, as a new recording of the same schedule. The old id is then unknown (404, a `DELETE` too, and an error for someone watching it in those seconds) while the schedule goes on recording
   under a new `recording_id`: read it from the schedule or the list again. To stop it, cancel the schedule.
+- **Delete unless it is recording (additive, #572).** `DELETE /api/recordings/:id?unlessRecording=true` on a recording that
+  is in progress answers **409** `{error, code: "recording"}` and changes nothing. A client whose list may be out of date
+  sends it for a delete nobody confirmed as "stop and delete", and shows the recording again on the 409. Any value but
+  `false` counts as `true`. With `false`, or without the parameter, a delete stops and removes as before. An older server ignores the parameter, so a client keeps its own checks.
 - The Apple client (124) treats a `DELETE` of `recordings/:id`, `recordings/scheduled/:id` or `recordings/rules/:id`
   that answers 404, or 500 with `error` exactly "Recording not found" / "Scheduled recording not found", as already
   done (it replays removals committed before the app was stopped). Keep those texts. Since 0453 (#220) a `DELETE` of
@@ -2014,7 +2026,8 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 - `GET /api/alerts` → `{ available, kinds: [{ id, group, on }], quietHours: { on, from, to }, devices: [{ installId, name,
   platform, on }], reminders: [gameId] }`. `available` false: this server has no push key, so hide the page. `kinds` are the ones this account can
   have, in order; a client shows those it has words for, and a new kind starts on. `quietHours` are `HH:MM` by the server's
-  clock; off at first (22:00 to 07:00 once switched on).
+  clock; off at first (22:00 to 07:00 once switched on). An end in the hour that clock shows twice (daylight saving
+  ending) is its second time; hours that both begin and end in that hour apply each time round.
 - `PUT /api/alerts` `{ kinds?: { <id>: bool }, quietHours?: { on?, from?, to? } }`: only what is named changes; the answer is as GET.
 - `PUT /api/alerts/devices/:installId` `{ token, platform: "iPhone" | "iPad", name?, on? }`: at every launch once the person has
   allowed alerts, and when Apple gives another address. `installId` is a UUID the app makes once and keeps to itself; `token` is

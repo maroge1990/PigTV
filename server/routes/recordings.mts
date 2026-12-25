@@ -6,6 +6,7 @@ import { requireAuth } from '../auth.mts';
 import { askForBreaks } from '../services/recordingPost.mts';
 import * as recordingEngine from '../services/recordingEngine.mts';
 import * as thumbs from '../services/recordingThumbs.mts'; // #378: scrubbing previews
+import { linkFromGuide } from '../services/recordingGameLink.mts';
 import { recordings as recordingsDb } from '../db/recordingsDb.mts';
 import * as segments from '../services/recordingSegments.mts';
 import { isUnresponsive, answerMoved, serveWithRangeSupport, serveDownload, httpDate, entityTags, sendChecked } from '../services/recordingFileServe.mts';
@@ -175,13 +176,15 @@ router.get('/:id/download', recordingSendLog, async (req, res) => {
         if (req.query.part !== undefined) {
             const parts = JSON.parse(rec.segment_parts || '[]') as PartRange[], part = parts[Number(req.query.part) - 1];
             if (!part || !rec.segment_original) return res.status(404).json({ error: 'This recording has no such part' });
-            return await serveWithRangeSupport(req, res, rec.segment_original, 'video/mp2t', { part: { ...part, name: `${rec.title || 'recording'} (part ${Number(req.query.part)} of ${parts.length}).ts` } });
+            const whole = parts.reduce((n, p) => n + p.bytes, 0); // every byte of the original is in one of them
+            return await serveWithRangeSupport(req, res, rec.segment_original, 'video/mp2t', { part: { ...part, whole, name: `${rec.title || 'recording'} (part ${Number(req.query.part)} of ${parts.length}).ts` } });
         }
         const downloadName = `${rec.title || 'recording'}${path.extname(rec.file_path)}`;
-        await serveDownload(req, res, rec.file_path, downloadName);
+        await serveDownload(req, res, rec.file_path, downloadName, { finished: rec.status === 'completed', movedAway: () => moved(rec) });
     } catch (err) {
         if (res.headersSent) return;
         if (isUnresponsive(err)) return res.status(503).json({ error: NOT_RESPONDING });
+        if (changedWhileRead(err, res)) return;
         res.status(500).json({ error: (err as Error).message });
     }
 });
@@ -216,7 +219,7 @@ router.post('/schedule', async (req, res) => {
             return res.status(400).json({ error: 'guideId must be a guide id' });
         }
 
-        const schedule = await recordingEngine.scheduleFromProgram({
+        const made = await recordingEngine.scheduleFromProgram({
             sourceId: parseInt(sourceId),
             channelItemId,
             listedAs: stableId ? stableId.trim() : null,
@@ -233,6 +236,8 @@ router.post('/schedule', async (req, res) => {
             // #217 (C-M, additive): the fixture game (a C-O/C-R card's `id`) it records: it then stops when that game ends
             gameId: typeof gameId === 'string' ? gameId : null
         }) as ScheduledRow & { alreadyScheduled?: true }; // refused is a rule's answer only (guard)
+        // #625: booked from the guide, with no game named: its end follows the one its listing is of
+        const schedule: typeof made = (made.sport_game_id || made.rule_id !== null ? null : await linkFromGuide(made.id)) ?? made;
 
         // #12 (D-28): a clash is said when scheduling (additive `conflictsWith`, as on the schedule list).
         const listed = schedule && recordingEngine.listScheduled().find(r => r.id === schedule.id);
@@ -319,7 +324,9 @@ router.post('/scheduled/:id/move', async (req, res) => {
         const body = req.body && typeof req.body === 'object' ? req.body : {};
         const result = recordingEngine.moveScheduled(parseInt(req.params.id), { ...body, channelLogo: listedLogo(body.channelLogo) });
         if (result.error) return res.status(result.status).json({ error: result.error });
-        res.json(result.row);
+        // #625: on another listing: its end goes by the game that one is of
+        const id = parseInt(req.params.id), linked = await linkFromGuide(id);
+        res.json((linked && recordingEngine.listScheduled().find(s => s.id === id)) || result.row);
     } catch (err) {
         res.status(500).json({ error: (err as Error).message });
     }
@@ -706,13 +713,15 @@ router.delete('/rules/:ruleId', (req, res) => {
     }
 });
 
-// Delete a recording (stops it first if still in progress) and its file
+// Delete a recording (stops it first if still in progress) and its file. `unlessRecording=true` (#572, C-M): one that is
+// in progress is left as it is and the answer is 409 `{ error, code: "recording" }`. Any value but "false" says so: a misspelt one deletes nothing.
 router.delete('/:id', async (req, res) => {
     try {
-        await recordingEngine.deleteRecording(parseInt(req.params.id));
+        await recordingEngine.deleteRecording(parseInt(req.params.id), { unlessRecording: ![undefined, 'false'].includes(req.query.unlessRecording as string | undefined) });
         res.json({ success: true });
     } catch (err) {
-        res.status((err as RouteError).status === 404 ? 404 : 500).json({ error: (err as Error).message });
+        const { status, code } = err as RouteError;
+        res.status(status === 404 || status === 409 ? status : 500).json({ error: (err as Error).message, ...(status === 409 ? { code } : {}) });
     }
 });
 

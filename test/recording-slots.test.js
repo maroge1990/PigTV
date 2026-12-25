@@ -512,6 +512,16 @@ test('#575: nor does one that lost to a recording that failed, or that only come
     assert.equal((await holds()).has(first.id), false);
 });
 
+// #575: notes of who each one lost to, kept from earlier looks, that now go round in a ring: all three waited, and all were missed.
+test('#575: bookings that each wait for the next, in a ring, do not all wait', async () => {
+    const [a, b, c] = [-3000, -2000, -1000].map(startIn => book(1, { startIn }));
+    for (const [row, winner] of [[a, b], [b, c], [c, a]]) scheduled.setStatus(row.id, 'waiting', { clash_winner: winner.id });
+    const held = await holds();
+    assert.equal(held.size, 2, `one is let go: ${JSON.stringify([...held])}`);
+    const free = [a, b, c].find(r => !held.has(r.id));
+    assert.equal((await choose(free)).verdict.allowed, true);
+});
+
 // Held back by a booking that will not record, but only until that one is missed: a recording that can go elsewhere leaves its provider to it.
 test('a booking held back for now keeps its only provider while another is free, and records there once it is let go', async () => {
     const MIN = 60000;

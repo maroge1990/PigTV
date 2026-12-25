@@ -222,12 +222,16 @@ function lasting(i: Item): boolean {
     return i.over ? !e : e?.since === i.since;
 }
 
-interface Ending { key: string; text: string }
+/** `at`: when it came within that many days, so that one that does after a failed first look is still news (#565). */
+interface Ending { key: string; text: string; at: number }
 /** Enabled providers' subscriptions: seven days before the end, and one. */
 function endings(now: number): Ending[] {
     const all = providers();
     return providerAccounts.reminders(all, now).filter(r => r.expiresAt > now)
-        .map(r => ({ key: `subscription:${r.id}:${r.expiresAt}:${r.daysLeft <= 1 ? 1 : 7}`, text: `${which(all.find(s => s.id === r.id))}’s subscription ends on ${day(r.expiresAt)}.` }));
+        .map(r => {
+            const days = r.daysLeft <= 1 ? 1 : 7;
+            return { key: `subscription:${r.id}:${r.expiresAt}:${days}`, text: `${which(all.find(s => s.id === r.id))}’s subscription ends on ${day(r.expiresAt)}.`, at: r.expiresAt - days * DAY };
+        });
 }
 interface Paired { id: string; name: string | null; created_at: number }
 const newDevices = (now: number): Paired[] => store().prepare<[number], Paired>('SELECT id, name, created_at FROM devices WHERE created_at > ? AND revoked_at IS NULL').all(now - NEWS_MS);
@@ -254,7 +258,7 @@ function facts(now: number, { admins, users }: Listeners): Fact<Item>[] {
     const listening = admins.filter(a => users.includes(a));
     // looked at with nobody to tell too: an admin whose device joins later hears only what is new then
     const out = episodes(now, listening);
-    for (const e of endings(now)) out.push({ key: e.key, kind: 'subscriptionEnding', item: { key: e.key, since: now, text: e.text }, users: listening, expiresAt: now + NEWS_MS });
+    for (const e of endings(now)) out.push({ key: e.key, kind: 'subscriptionEnding', item: { key: e.key, since: now, text: e.text }, users: listening, expiresAt: now + NEWS_MS, at: e.at });
     return [...out, ...paired(now, { admins, users })];
 }
 

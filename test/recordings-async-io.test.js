@@ -195,4 +195,10 @@ test('#554: /download?part=N sends that part of the kept original as a file of i
     assert.equal(await (await get('?part=2', { Range: 'bytes=2-', 'If-Range': one.headers.get('etag') })).text(), 'second');
     for (const bad of ['0', '3', 'x', '-1', '1.5']) assert.equal((await get(`?part=${bad}`)).status, 404, bad);
     assert.equal(await (await get()).text(), 'the mp4');
+    // #563: a file put there by hand: the positions no longer fit it.
+    for (const other of ['first,second and more', 'short']) {
+        fs.rmSync(ts, { force: true });
+        fs.writeFileSync(ts, other);
+        for (const n of [1, 2]) assert.equal((await get(`?part=${n}`)).status, 404, `${other}: part ${n}`);
+    }
 });
