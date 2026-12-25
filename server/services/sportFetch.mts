@@ -40,6 +40,8 @@ export type Raw = any; // an untrusted feed's JSON, checked where it is read
 export interface FetchOptions {
     as?: 'json' | 'text'; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal | undefined;
     headers?: Record<string, string> | undefined; onParsed?: ((bytes: number, ms: number) => void) | undefined;
+    /** #538: a 5xx that names no wait is this list's own fault: the shared cooldown does not rest for it. */
+    own5xx?: boolean | undefined;
 }
 export interface FetchResult {
     ok: boolean; json?: Raw; text?: string; error?: string;
@@ -92,7 +94,7 @@ async function readBody(res: Response, maxBytes: number, controller: AbortContro
 type Asked = FetchResult & { /** no answer about what was asked for: another address may have one */ failed?: boolean };
 
 /** One request to one host. */
-async function ask(u: URL, shared: boolean, { as = 'json', timeoutMs = TIMEOUT_MS, maxBytes = MAX_BYTES, signal, headers, onParsed }: FetchOptions): Promise<Asked> {
+async function ask(u: URL, shared: boolean, { as = 'json', timeoutMs = TIMEOUT_MS, maxBytes = MAX_BYTES, signal, headers, onParsed, own5xx }: FetchOptions): Promise<Asked> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const onAbort = () => controller.abort();
@@ -102,7 +104,7 @@ async function ask(u: URL, shared: boolean, { as = 'json', timeoutMs = TIMEOUT_M
         if (!res) return { ok: false, error: 'request failed', failed: true };
         const status = res.status;
         const retryAfter = res.headers?.get?.('retry-after') ?? null;
-        if (shared) requestPolicy.observe(status, retryAfter, Date.now(), u.host);
+        if (shared && !(own5xx && status >= 500 && !retryAfter)) requestPolicy.observe(status, retryAfter, Date.now(), u.host);
         if (status >= 300 && status < 400) return { ok: false, error: 'redirected', failed: true };
         if (!res.ok) return { ok: false, error: `HTTP ${status ?? '?'}`, status, retryAfter, recorded: shared, failed: REFUSED.has(status) || status >= 500 };
         let body: Body | null;
@@ -154,7 +156,8 @@ async function fetchFeed(url: unknown, options: FetchOptions = {}): Promise<Fetc
             if (host === requestPolicy.SECOND && result.ok && last.failed && requestPolicy.passOver()) console.warn(`[Sports] ESPN's first address failed (${last.error}); using its second address.`);
             return result;
         }
-        if (shared && host === requestPolicy.SECOND) requestPolicy.secondFailed();
+        const listsOwn = options.own5xx && result.status! >= 500 && !result.retryAfter; // #538: as in ask
+        if (shared && host === requestPolicy.SECOND && !listsOwn) requestPolicy.secondFailed();
         if (!last.failed) last = { ...result, failed }; // the failure to tell of when neither answers
     }
     if (missing && last.failed) return missing;

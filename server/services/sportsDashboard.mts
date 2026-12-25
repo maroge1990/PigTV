@@ -353,10 +353,11 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
             const asked = clock(), read = store.nextRead();
             let json: Raw;
             try {
-                json = await fetchJson(seasonStore.urlOf(part), { signal: controller.signal, maxBytes: seasonStore.MAX_BYTES,
+                // #538: a season list that keeps failing must not stop the scores (it is asked again, less often each time: seasonStore.mts)
+                json = await fetchJson(seasonStore.urlOf(part), { signal: controller.signal, maxBytes: seasonStore.MAX_BYTES, own5xx: true,
                     onParsed: (bytes: number, ms: number) => cost.parsed(counting, bytes, ms) });
             } catch (error: Raw) {
-                if (!error?.hostBackoffRecorded) requestPolicy.observe(error?.status, error?.retryAfter, clock());
+                if (!error?.hostBackoffRecorded && !(error?.status >= 500 && !error.retryAfter)) requestPolicy.observe(error?.status, error?.retryAfter, clock());
                 return;
             }
             if (!stopped) seasonStore.keep(part, json, asked, read);
@@ -370,6 +371,7 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
         function writeCoverage() {
             if (!store.putCoverage) return;
             const dayStart: (d: string) => number = d => Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8));
+            for (const league of coverageWritten.keys()) if (!wanted.has(league)) coverageWritten.delete(league); // wanted again: a first window again
             for (const league of wanted) {
                 const group = CRICKET_GROUPS.includes(league);
                 if (!(group || fixtures.ESPN_LEAGUE_PATHS[league]) || individual.has(league) || feeds.has(league)) continue;
@@ -527,7 +529,7 @@ function store(): Store {
 }
 // #272 (D-1): a league's first whole window after start runs the 30-minute pass soon, for a roster only its scoreboards
 // give (cricket; sportsFixtures.refreshRoster), rather than up to 30 minutes later.
-function start(options: Partial<CollectorOptions> = {}): void { if(collectorEnabled() && !runtime) {runtime=createCollector({store:store(),onCoverage:()=>fixtures.scheduleRefresh(),onReads:fixtureWatch.note,season:true,...options});seasonStore.rereadUnnamed();runtime.start();} } // options: tests only
+function start(options: Partial<CollectorOptions> = {}): void { if(collectorEnabled() && !runtime) {runtime=createCollector({store:store(),onCoverage:()=>{fixtures.scheduleRefresh();officialGames.windowRead();},onReads:fixtureWatch.note,season:true,...options});seasonStore.rereadUnnamed();runtime.start();} } // options: tests only
 function stop(): void {runtime?.stop();runtime=null;sportsDashboardResponse.close();}
 export const response: (options: Parameters<typeof sportsDashboardResponse.response>[0]) => Promise<Raw> = options => sportsDashboardResponse.response(options);
 /** What a test replaces (a module's own exports cannot be replaced): the exported names call through it. */

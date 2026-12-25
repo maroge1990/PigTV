@@ -223,7 +223,7 @@ function preconditionStatus(req: Request, etag: string, lastModifiedMs: number):
 // and which file differ. Async to avoid blocking the event loop on slow
 // network shares (SMB); callers must await it. #514: `stereo` sends the file as the web plays it: the hidden stereo copy
 // shown and the Dolby track hidden, by the names of two boxes in its index. Another file to HTTP, so with an ETag of its own.
-async function serveWithRangeSupport(req: Request, res: Response, filePath: string, contentType: string, { finished = true, movedAway = () => false, stereo = false, part = null }: { finished?: boolean; movedAway?: () => boolean; stereo?: boolean; part?: { from: number; bytes: number; name: string } | null } = {}): Promise<unknown> {
+async function serveWithRangeSupport(req: Request, res: Response, filePath: string, contentType: string, { finished = true, movedAway = () => false, stereo = false, part = null }: { finished?: boolean; movedAway?: () => boolean; stereo?: boolean; part?: { from: number; bytes: number; whole: number; name: string } | null } = {}): Promise<unknown> {
     // #289: bounded for a file on the share. #374: which file it is (device, inode, size, times), not only its size: the
     // validators below come from it, and the bytes are read only from that very file (sendBytes).
     // D-83: a finished recording is never written in place (every writer makes a new file and renames it into place); its
@@ -242,7 +242,8 @@ async function serveWithRangeSupport(req: Request, res: Response, filePath: stri
     const edits: Edit[] = sound ? [{ at: sound.dolbyAt, bytes: Buffer.from('free') }, { at: sound.stereoAt, bytes: Buffer.from('trak') }] : [];
     const [, , size, mtimeNs] = identity.split(':');
     // #554: `part`: only those bytes of the file, as a download of its own (a part of a recording that changed format).
-    if (part && part.from + part.bytes > Number(size)) return res.status(404).json({ error: 'Recording file not found' });
+    // #563: its positions fit only the file they were measured on; one replaced by hand has another size.
+    if (part && part.whole !== Number(size)) return res.status(404).json({ error: 'Recording file not found' });
     const fileSize = part ? part.bytes : Number(size), base = part?.from ?? 0;
     // Validators, so a client can resume an interrupted download (iPad offline downloads: URLSession keeps resume data
     // only when the answer has an ETag or Last-Modified, and resumes with If-Range).
@@ -303,18 +304,22 @@ async function serveWithRangeSupport(req: Request, res: Response, filePath: stri
 
 /**
  * #318: a download as res.download (send) answered it, with the bytes through sendBytes: Content-Disposition, Content-Type
- * by the extension, Accept-Ranges, Cache-Control, Last-Modified and a weak ETag of size and time; 304 for a conditional
- * GET that is fresh; one range (several that overlap are combined; otherwise the whole file), honouring If-Range. Its
- * stat is the bounded first check (#289). Two error answers send gave through the app's error handler (a 500) are now
+ * by the extension, Accept-Ranges, Cache-Control, Last-Modified and an ETag; 304 for a conditional
+ * GET that is fresh; one range (several that overlap are combined; otherwise the whole file), honouring If-Range. Which
+ * file it is (version) is the bounded first check (#289). Two error answers send gave through the app's error handler (a 500) are now
  * their own: 416 for a range past the end (with Content-Range, as /stream), 412 for a failed If-Match/If-Unmodified-Since.
+ * As /stream (#374): the ETag of a finished recording is strong and names that very file, a range under If-Range is served
+ * for that ETag alone, never a date (a replaced file is sent whole), and the bytes come from that file only.
  */
-async function serveDownload(req: Request, res: Response, filePath: string, downloadName: string): Promise<unknown> {
-    const stat = await segments.ioFor(filePath).stat(filePath);
-    if (!stat) return res.status(404).json({ error: 'Recording file not found' });
+async function serveDownload(req: Request, res: Response, filePath: string, downloadName: string, { finished = true, movedAway = () => false }: { finished?: boolean; movedAway?: () => boolean } = {}): Promise<unknown> {
+    if (finished) await segments.ioFor(filePath).protect(filePath).catch((err) => { if (isUnresponsive(err)) throw err; }); // D-83
+    const identity = await segments.ioFor(filePath).version(filePath);
+    if (!identity) return movedAway() ? answerMoved(res) : res.status(404).json({ error: 'Recording file not found' });
     fileFound(res);
-    const size = stat.size;
-    const mtime = new Date(Math.round(stat.mtimeMs)); // as fs.Stats makes its mtime
-    const etag = `W/"${size.toString(16)}-${mtime.getTime().toString(16)}"`;
+    const [, , bytes, mtimeNs] = identity.split(':');
+    const size = Number(bytes);
+    const mtime = new Date(Number((BigInt(mtimeNs!) + 500000n) / 1000000n)); // as fs.Stats makes its mtime
+    const etag = finished ? strongEtag(identity) : `W/${strongEtag(identity)}`;
     const lastModified = mtime.toUTCString();
     res.attachment(downloadName);
     res.set({ 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=0', 'Last-Modified': lastModified, ETag: etag });
@@ -332,7 +337,7 @@ async function serveDownload(req: Request, res: Response, filePath: string, down
     if (h.range && /^ *bytes=/.test(h.range)) {
         let ranges = req.range(size, { combine: true })!;
         const ifRange = h['if-range'];
-        if (ifRange && !(ifRange.includes('"') ? ifRange.includes(etag) : date(lastModified) <= date(ifRange as string))) ranges = -2;
+        if (ifRange !== undefined && !(finished && (ifRange as string).trim() === etag)) ranges = -2;
         if (ranges === -1) {
             res.set('Content-Range', `bytes */${size}`);
             return res.status(416).end();
@@ -343,7 +348,7 @@ async function serveDownload(req: Request, res: Response, filePath: string, down
         }
     }
     res.set('Content-Length', String(end - start + 1));
-    await sendBytes(req, res, filePath, start, end);
+    await sendBytes(req, res, filePath, start, end, finished ? identity : null);
 }
 
 export { isUnresponsive, answerMoved, serveWithRangeSupport, serveDownload, httpDate, entityTags, sendChecked, editor };

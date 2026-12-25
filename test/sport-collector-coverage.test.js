@@ -131,3 +131,16 @@ test('International cricket: a series the held list names but whose window has n
     r.c.stop();
     assert.equal(r.coverage(), undefined, 'written without the second series\' matches');
 });
+
+test('a competition dropped and wanted again in one run says its window is read again', async () => {
+    requestPolicy.reset();
+    const db = new Database(':memory:'); databases.push(db);
+    let wanted = ['NFL'];
+    const told = [];
+    const c = dashboard.createCollector({ store: createStore(db), clock: () => Date.parse('2026-09-27T12:00Z'), enabled: () => true, leagues: () => new Set(wanted),
+        fetchJson: async () => ({ events: [] }), followed: () => new Map(), feedGames: async () => ({ ok: true, games: [] }), recordFeed: () => {},
+        busy: () => true, every: () => null, windowDemand: () => false, onCoverage: l => told.push(l) });
+    for (const now of [['NFL'], ['NFL'], [], ['NFL']]) { wanted = now; await c.refresh(); }
+    c.stop();
+    assert.deepEqual(told, ['NFL', 'NFL']);
+});

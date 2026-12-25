@@ -343,6 +343,10 @@ function initSchema() {
     // table: a schedule's row is given out whole. Older builds ignore it.
     db.exec(`CREATE TABLE IF NOT EXISTS schedule_airing (schedule_id INTEGER PRIMARY KEY, note TEXT NOT NULL);
         CREATE TRIGGER IF NOT EXISTS schedule_airing_gone AFTER DELETE ON scheduled_recordings BEGIN DELETE FROM schedule_airing WHERE schedule_id = OLD.id; END;`);
+    // #625: the game a guide booking's listing seems to be of, for its end alone (recordingGameLink). Never in sport_game_id or schedule_fixture: those say
+    // that the game is booked. `start`: the time it was found at; at another time it says nothing (an older build moves a booking without knowing of this).
+    db.exec(`CREATE TABLE IF NOT EXISTS schedule_end_game (schedule_id INTEGER PRIMARY KEY, game_id TEXT NOT NULL, start INTEGER NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS schedule_end_game_gone AFTER DELETE ON scheduled_recordings BEGIN DELETE FROM schedule_end_game WHERE schedule_id = OLD.id; END;`);
 
     // #217: the fixture game a schedule records (the score collector's id: a team rule's game, or a client's `gameId`),
     // and where it stops instead of program_end + post-buffer while that game runs past it (recordingGuideEnd.eventStop);
@@ -462,6 +466,17 @@ const scheduled = {
     /** The official game a schedule is booked for: linked to it, or (a Test's day: a rule's) noted beside it. */
     gameOf(schedule: Pick<ScheduledRow, 'id' | 'sport_game_id'>): string | null {
         return schedule.sport_game_id || getDb().prepare<[number], { game_id: string }>('SELECT game_id FROM schedule_fixture WHERE schedule_id = ?').get(schedule.id)?.game_id || null;
+    },
+
+    /** #625: the game a guide booking's end follows, or null. A guess from its listing: only recordingGuideEnd asks, never what looks for the game's booking (gameOf). */
+    endGameOf(schedule: Pick<ScheduledRow, 'id' | 'program_start'>): string | null {
+        return getDb().prepare<[number, number], { game_id: string }>('SELECT game_id FROM schedule_end_game WHERE schedule_id = ? AND start = ?').get(schedule.id, schedule.program_start)?.game_id ?? null;
+    },
+    setEndGame(schedule: Pick<ScheduledRow, 'id' | 'program_start'>, gameId: string): void {
+        getDb().prepare('INSERT OR REPLACE INTO schedule_end_game (schedule_id, game_id, start) VALUES (?, ?, ?)').run(schedule.id, gameId, schedule.program_start);
+    },
+    clearEndGame(id: number): void {
+        getDb().prepare('DELETE FROM schedule_end_game WHERE schedule_id = ?').run(id);
     },
 
     /** Whether a viewer chose a booking in a clash, or changed the times of one a rule made: no rule cancels it for its game's new time (#458). */

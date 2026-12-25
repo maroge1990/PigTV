@@ -24,8 +24,10 @@
  * decided. While it records, eventStop() applies sportOverrun.recordingEnd to the collector's stored answer for that
  * game (never a request to ESPN): `event_stop`, when set, is where it stops instead of the guide end + post-padding,
  * which stays the floor. Unlinked, or with no fresh answer: exactly as before.
+ * #625: one booked from the guide with neither goes by the game its listing seems to be of (endGame): its end only, never earlier than the floor.
  */
 import { getDb } from '../db/sqlite.mts';
+import { scheduled as scheduledDb } from '../db/recordingsDb.mts';
 import { followStart, normTitle, tvgIdFor, SAME_START_MS } from './recordingGuideStart.mts';
 import * as overrun from './sportOverrun.mts';
 import { floorOf, stopOf, recordingWindow } from './recordingWindow.mts';
@@ -129,6 +131,14 @@ function gameFor(schedule: ScheduledRow | null | undefined, catalog: Game[] | nu
     return hits.size === 1 ? near.find(g => hits.has(g.id))! : null;
 }
 
+/** #625: the game only the end of a guide booking goes by (recordingGameLink), when it is linked to none; null otherwise. Not in gameFor: a start is moved by that. */
+function endGame(schedule: ScheduledRow): string | null {
+    if (schedule.sport_game_id || !Number.isInteger(schedule.id)) return null;
+    try { return scheduledDb.endGameOf(schedule); } catch (e) { return null; }
+}
+
+const byId = (games: Game[], id: string | null): Game | null => (id ? games.find(g => g.id === id) ?? null : null);
+
 /** The league a schedule names: its title's, else its guide programme's categories' (one league only), else null. */
 function scheduleLeague(schedule: ScheduledRow, classify: typeof sportsClassify): string | null {
     const own = classify.detectLeague(schedule.title);
@@ -159,7 +169,7 @@ function eventStop(schedule: ScheduledRow, { now = Date.now(), store = null, cat
         const floor = floorOf(schedule);
         if (current === null && now < floor - EARLY_MS) return null;
         const scores = store || sportsDashboard.store();
-        const game = gameFor(schedule, catalog || scores.catalog());
+        const games = catalog || scores.catalog(), game = gameFor(schedule, games) ?? byId(games, endGame(schedule));
         // #358 (Codex high): a game's usual Finish late is 0 (ESPN's end). With no decision from the scores (stale or no
         // answer), or its linked game gone from the catalogue, Settings' Finish late is the safety net past the guide end;
         // a final or a fresh live roll (below) replaces it. Unlinked schedules: unchanged.
@@ -179,13 +189,13 @@ function eventStop(schedule: ScheduledRow, { now = Date.now(), store = null, cat
 }
 
 /**
- * C-M (#217, additive): how a listed schedule ends. `endsWith` "event" when it is linked to a fixture game, else
+ * C-M (#217, additive): how a listed schedule ends. `endsWith` "event" when it goes by a fixture game, else
  * "guide"; `stopsAt` the effective stop (ms): max(floor, event_stop), at most floor + OVERRUN_MAX; `overrun: true`
  * while it records past the guide end + post-padding because its event has not ended.
  */
 function endView(schedule: ScheduledRow, catalog: Game[] | null | undefined, now = Date.now()): EndView {
     let linked = Boolean(schedule.sport_game_id);
-    if (!linked) { try { linked = Boolean(gameFor(schedule, catalog)); } catch (e) { linked = false; } }
+    if (!linked) { try { linked = Boolean(gameFor(schedule, catalog) || endGame(schedule)); } catch (e) { linked = false; } }
     const stopsAt = stopOf(schedule);
     const extended = schedule.status === 'recording' && stopsAt > floorOf(schedule) && stopsAt > now;
     return { endsWith: linked ? 'event' : 'guide', stopsAt, ...(extended ? { overrun: true } : {}) };

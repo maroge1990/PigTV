@@ -128,14 +128,25 @@ async function cancelMarked(id: number, schedule: ScheduledRow) {
  * interleaving file loops could remove a name a new recording was given in between).
  */
 const deleting: Map<number, Promise<void>> = new Map(); // recording id -> its deletion
-function deleteRecording(id: number): Promise<void> {
-    if (deleting.has(id)) return deleting.get(id)!;
-    const run = deleteRecordingOnce(id).finally(() => deleting.delete(id));
+const guarded: Set<number> = new Set(); // #572: those of them that only go ahead while it is not recording
+function deleteRecording(id: number, { unlessRecording = false }: { unlessRecording?: boolean } = {}): Promise<void> {
+    const under = deleting.get(id);
+    if (under) {
+        // #572: one that was refused for recording does not answer for a plain delete that came meanwhile: that one goes ahead.
+        if (unlessRecording || !guarded.has(id)) return under;
+        return under.catch(err => { if ((err as { code?: string }).code !== 'recording') throw err; return deleteRecording(id); });
+    }
+    const run = deleteRecordingOnce(id, unlessRecording).finally(() => { deleting.delete(id); guarded.delete(id); });
     deleting.set(id, run);
+    if (unlessRecording) guarded.add(id);
     return run;
 }
 
-async function deleteRecordingOnce(id: number): Promise<void> {
+/** Is it being recorded: its row says so, or a capture of it runs or waits to go on. */
+const inProgress = (rec: { id: number; status: string }): boolean => rec.status === 'recording'
+    || [...active.values()].some(e => e.recordingId === rec.id) || [...continuations.values()].some(c => c.resume.recordingId === rec.id);
+
+async function deleteRecordingOnce(id: number, unlessRecording: boolean): Promise<void> {
     let rec = recordingsDb.getById(id);
     if (!rec) throw notFound('Recording not found');
     // #141: a share that is not answering refuses the deletion before anything of it is retired,
@@ -150,6 +161,8 @@ async function deleteRecordingOnce(id: number): Promise<void> {
         rec = recordingsDb.getById(id);
         if (!rec) throw notFound('Recording not found');
     }
+    // #572: asked with nothing awaited before it is retired, so it cannot start recording in between.
+    if (unlessRecording && inProgress(rec)) throw Object.assign(new Error('That recording is being recorded now.'), { status: 409, code: 'recording' });
     // R4-D2 (0257), R5-D1: from here, before any await, nothing being published for it - by any
     // job - may record itself or stay.
     owners.retire(id);

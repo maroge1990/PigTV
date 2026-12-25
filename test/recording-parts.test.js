@@ -576,6 +576,22 @@ test('Dolby with other channels that could not be put in one format: the row say
     await engine.deleteRecording(id);
 });
 
+test('the warning about Dolby sound with other channels stays when the checks run out of time, and when the first part has no sound', { skip }, async () => {
+    const p = (startSec, channels) => ({ list: 'unused', startSec, seconds: 12, video: 'h264', audio: channels && 'ac3', sound: channels ? `ac3 ${channels} channels 48000 Hz` : '' });
+    const was = parts.limits.allMs;
+    try {
+        parts.limits.allMs = 0;
+        assert.equal(await parts.unplayed([p(0, 6), p(12, 2)], 'unused'), 'perhaps no sound from 0:00:12 to 0:00:24; not checked from 0:00:00 on');
+        assert.equal(await parts.unplayed([p(0, 0), p(12, 6), p(24, 2)], 'unused'), 'perhaps no sound from 0:00:24 to 0:00:36; not checked from 0:00:00 on');
+    } finally { parts.limits.allMs = was; }
+    // An MP4 that plays sound all through: only the formats say that the later Dolby may be missing elsewhere.
+    const { id, workDir } = captured([source('h264'), source('h264+ac3'), source('h264+ac3', { channels: 2 })]);
+    const mp4 = path.join(workDir, 'made.mp4');
+    ff(['-i', segments.stitchArchive(workDir).file, '-f', 'lavfi', '-i', 'sine=frequency=500:sample_rate=48000', '-t', '36', '-map', '0:v:0', '-map', '1:a', '-c:v', 'copy', '-c:a', 'ac3', '-ac', '6', mp4]);
+    assert.equal(await parts.unplayed(await parts.partsOf(workDir), mp4), 'perhaps no sound from 0:00:24 to 0:00:36');
+    await engine.deleteRecording(id);
+});
+
 test('#555: a .ts is not given a name whose MP4s would be another recording\'s', { skip }, async () => {
     const real = media.nativeTools.duration;
     try {
@@ -590,4 +606,61 @@ test('#555: a .ts is not given a name whose MP4s would be another recording\'s',
             recordings.delete(other.id);
         }
     } finally { media.nativeTools.duration = real; }
+});
+
+test('a damaged index ends the cutting with an error at once', { skip }, () => {
+    const good = path.join(sandbox, 'index-good.mp4'), bad = path.join(sandbox, 'index-bad.mp4'), out = path.join(sandbox, 'index-cut.mp4');
+    ff(['-f', 'lavfi', '-i', 'sine=frequency=500:sample_rate=48000', '-t', '4', '-c:a', 'ac3', '-ac', '6', good]);
+    const whole = fs.readFileSync(good);
+    assert.notEqual(mp4Join.cut(good, out, 0, 2, 'soun'), null);
+    /** The file with one number of its index's `type` table overwritten. */
+    const damaged = (type, at, value) => {
+        const file = Buffer.from(whole), box = file.indexOf(type);
+        assert.ok(box > 0, type);
+        file.writeUInt32BE(value, box + at);
+        fs.writeFileSync(bad, file);
+    };
+    // Past the box's name: version and flags, then the table's own numbers.
+    for (const [type, at, value] of [['stsc', 16, 0xffffffff], ['stsz', 12, 0x7fffffff]]) {
+        damaged(type, at, value);
+        const began = Date.now();
+        assert.throws(() => mp4Join.cut(bad, out, 0, 2, 'soun'), /index is not readable/, type);
+        assert.ok(Date.now() - began < 2000, `${type}: ${Date.now() - began} ms`);
+    }
+});
+
+test('the row says that the original is kept only once it is in its place on the share', { skip }, async () => {
+    const { id, pieces } = captured([source('h264+aac'), source('hevc+aac')]);
+    const copy = shareFs.copyInto;
+    let beside = false;
+    // The MP4 goes to the share; the copy of the pieces beside it does not, for now.
+    replaceExport(shareFs, 'copyInto', async (target, ...rest) => {
+        if (/\.ts(\.|$)/.test(path.basename(target))) { beside = true; throw new Error('the share has no room'); }
+        return copy(target, ...rest);
+    });
+    let rec;
+    try { rec = await finish(id); } finally { replaceExport(shareFs, 'copyInto', copy); }
+    assert.ok(beside, 'it was tried');
+    assert.equal(rec.segment_state, 'moving');
+    assert.match(rec.error, /went on in another format/);
+    assert.doesNotMatch(rec.error, /original is kept/);
+    await segments.moveOne(rec);
+    rec = recordings.getById(id);
+    assert.ok(kept(rec, pieces));
+    assert.match(rec.error, /\. The original is kept\.$/);
+    assert.equal(rec.error.match(/original is kept/g).length, 1);
+    await engine.deleteRecording(id);
+});
+
+test('the look at a capture\'s newest seconds ends at once when it is told to', { skip: skip || (process.platform === 'win32' && 'a shell script') }, async () => {
+    const stuck = path.join(sandbox, 'stuck-look'), real = media.tools.ffmpegPath, end = new AbortController();
+    fs.writeFileSync(stuck, '#!/bin/sh\nexec sleep 60\n', { mode: 0o755 });
+    media.tools.ffmpegPath = stuck;
+    try {
+        const at = Date.now();
+        const looked = parts.lacks(['a.ts'], 4, 5000, { signal: end.signal });
+        setTimeout(() => end.abort(), 100);
+        assert.equal(await looked, undefined);
+        assert.ok(Date.now() - at < 3000, `${Date.now() - at} ms`);
+    } finally { media.tools.ffmpegPath = real; }
 });

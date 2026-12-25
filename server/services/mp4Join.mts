@@ -88,6 +88,9 @@ function readFragment(moof: Buffer, gap: number, data: Buffer): Fragment {
 /** More than any fragment holds (one group of pictures, or a second of sound): a size over it is a damaged stream, and is not waited for. */
 const MOST_BYTES = 2 ** 30;
 
+/** More samples than any recording has (days of sound): a count over it is a damaged index. */
+const MOST_SAMPLES = 2 ** 25;
+
 /** The fragmented MP4 ffmpeg writes to a pipe: its head, then its fragments one by one (nothing more is read until one is asked for). */
 class Fragments {
     #chunks: AsyncIterator<Buffer>;
@@ -319,7 +322,10 @@ function cut(file: string, out: string, from: number, seconds: number, kind = 'v
         if (!head) return null;
         const stbl = child(head.trak, 'mdia', 'minf', 'stbl'), names = boxes(stbl).map(b => b.type);
         const table = (type: string): Buffer => child(stbl, type).subarray(4);
-        const count = table('stsz').readUInt32BE(4);
+        const sizes = table('stsz'), one = sizes.readUInt32BE(0), count = sizes.readUInt32BE(4);
+        // The counts are not taken on trust: a damaged one would have this allocate, or go round, for billions of samples.
+        const damaged = (): Error => new Error('the MP4\'s index is not readable');
+        if (count > MOST_SAMPLES || (one ? count * one > fs.fstatSync(fd).size : 8 + count * 4 > sizes.length)) throw damaged();
         /** A table of [how many, value] pairs as one value for each sample. */
         const each = (type: string): Int32Array => {
             const rows = table(type), values = new Int32Array(count);
@@ -327,7 +333,6 @@ function cut(file: string, out: string, from: number, seconds: number, kind = 'v
             return values;
         };
         const durations = each('stts'), shifts = names.includes('ctts') ? each('ctts') : new Int32Array(count);
-        const one = table('stsz').readUInt32BE(0), sizes = table('stsz');
         const sizeOf = (i: number): number => one || sizes.readUInt32BE(8 + i * 4);
         const keys = new Uint8Array(count).fill(names.includes('stss') ? 0 : 1);
         if (names.includes('stss')) for (let i = 0, rows = table('stss'); i < rows.readUInt32BE(0); i++) keys[rows.readUInt32BE(4 + i * 4) - 1] = 1;
@@ -341,7 +346,9 @@ function cut(file: string, out: string, from: number, seconds: number, kind = 'v
         for (let c = 0, i = 0, run = 0; c < chunks.readUInt32BE(0); c++) {
             if (run + 1 < starts.readUInt32BE(0) && starts.readUInt32BE(4 + (run + 1) * 12) === c + 1) run++;
             let at = far ? Number(chunks.readBigUInt64BE(4 + c * 8)) : chunks.readUInt32BE(4 + c * 4);
-            for (let k = 0; k < starts.readUInt32BE(8 + run * 12); k++, i++) { places[i] = at; kinds[i] = starts.readUInt32BE(12 + run * 12); at += sizeOf(i); }
+            const inChunk = starts.readUInt32BE(8 + run * 12);
+            if (inChunk > count - i) throw damaged();
+            for (let k = 0; k < inChunk; k++, i++) { places[i] = at; kinds[i] = starts.readUInt32BE(12 + run * 12); at += sizeOf(i); }
         }
         const shown = (i: number): number => (times[i]! + shifts[i]!) / head.ticks;
         // The part is the one the middle of the window is in: its first picture can come a moment after `from`, and what is before it is another's.

@@ -54,6 +54,26 @@ test('each answer is asked for once a day, oldest first, and one that failed aga
     assert.equal(season.nextPart(sources, NOW + DAY + H).dates, '2026');
 });
 
+test('a list that keeps failing waits twice as long each time, six hours at most, and an hour again once read', () => {
+    const sources = [['NBA', 'basketball/nba']];
+    const month = dates => season.partsOf('NBA', 'basketball/nba', NOW).find(p => p.dates === dates);
+    // every other month is read, so only December is left to ask for
+    for (const p of season.partsOf('NBA', 'basketball/nba', NOW)) if (p.dates !== '202612') season.save(p, { events: [] }, [], NOW, dashboard.store().nextRead());
+    const due = at => season.nextPart(sources, at)?.dates ?? null;
+    let at = NOW;
+    assert.equal(due(at), '202612');
+    for (const wait of [1, 2, 4, 6, 6]) {
+        assert.equal(due(at + wait * H - 1), null, `not before ${wait} h`);
+        at += wait * H;
+        assert.equal(due(at), '202612', `after ${wait} h`);
+    }
+    season.save(month('202612'), { events: [] }, [], at, dashboard.store().nextRead());
+    sqlite.getDb().prepare('UPDATE sport_season_reads SET read_at = 0').run();
+    for (const p of season.partsOf('NBA', 'basketball/nba', NOW)) if (p.dates !== '202612') season.save(p, { events: [] }, [], at, dashboard.store().nextRead());
+    assert.equal(due(at), '202612');
+    assert.equal(due(at + H), '202612', 'the wait starts again at an hour');
+});
+
 test('a time ESPN has not set is never booked from: flagged, a side not known, or a whole AFL round on one day', () => {
     const monday = Date.UTC(2027, 6, 5, 2);
     const round = Array.from({ length: 9 }, (_, i) => event(100 + i, monday + (i % 3) * H, { week: 17, a: `A${i}`, b: `B${i}` }));
