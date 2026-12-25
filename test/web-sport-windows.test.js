@@ -91,7 +91,7 @@ test('Record on the second channel opens the record page on it and records it th
     assert.deepEqual(plain(sent), { sourceId: 2, channelItemId: '505', stableId: 'k5', channelName: 'Kayo 5', title: 'Newcastle v Tottenham',
         programStart: g.start + H, programEnd: g.start + 3 * H, gameId: 'nxt' }, 'that channel, on its own airing, linked to the game (ESPN\'s end)');
     assert.equal(h.dialog(), null);
-    assert.match(h.b.context.toasts.at(-1)[0], /^Set to record on Kayo 5: Newcastle v Tottenham\.$/);
+    assert.equal(h.b.context.toasts.length, 0, '#682: a plain success says nothing');
 });
 
 test('the record page: one game only (every game of a team is Settings › Sport), its padding, and no rule made', async () => {

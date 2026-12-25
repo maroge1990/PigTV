@@ -444,7 +444,6 @@ Object.assign(SportsPage.prototype, {
         if (!await PopUp.askStop(g.title)) return;
         try {
             await API.recordings.cancelScheduled(rec.id);
-            UI.toast(`Recording of ${g.title} stopped.`);
         } catch (err) {
             if (API.recordings.nothingToCancel(err)) UI.toast(`${g.title} had already ended, so there was nothing to stop.`);
             else UI.toast(UI.errorText(err, 'The recording could not be stopped.'), { kind: 'error' });
@@ -498,16 +497,16 @@ Object.assign(SportsPage.prototype, {
             else st.error = err && err.plain ? err.message : UI.errorText(err, (err && err.failText) || 'The recording could not be scheduled.');
         }
         st.busy = false;
-        if (toast) {
+        if (toast != null) {
             if (this.window === w) this.closeWindow();
-            UI.toast(toast);
+            if (toast) UI.toast(toast);
             this.refresh();
         } else if (this.window === w) w.redraw();
         // Opus review of #327: the window was closed while it saved: its failure is still told
         else if (st.error) UI.toast(st.error, { kind: 'error' });
     },
 
-    /** What the primary button does; answers the notice to show, or null (the page says why); throws a failure. */
+    /** What the primary button does; answers the notice to show ('' for none: it worked), or null (the page says why); throws a failure. */
     async recordNow(st) {
         await this.settleCancels(st.g);
         const g = st.g, pad = { ...(st.pre != null ? { preBufferMin: st.pre } : {}), ...(st.post != null ? { postBufferMin: st.post } : {}) };
@@ -530,7 +529,7 @@ Object.assign(SportsPage.prototype, {
             if (wanted && wanted.preBufferMin != null && row.status === 'recording') throw plain('It has started recording, so only Finish late can change now. Nothing was changed.');
             if (!body) return null;
             await failing('The recording could not be changed.', () => API.recordings.updateScheduled(st.rec.id, body));
-            return 'Recording changed.';
+            return ''; // #682: a plain success says nothing
         }
         // #347 (Codex sign-off, high): the chosen airing first; only a schedule of THAT airing is this recording
         const a = st.airings[st.index];
@@ -555,7 +554,7 @@ Object.assign(SportsPage.prototype, {
         const already = SportsPage.already(made);
         if (already) return already;
         const clash = Array.isArray(made?.conflictsWith) && made.conflictsWith.length;
-        return clash ? `Set to record on ${c.name}. It clashes with ${made.conflictsWith.map(x => x.title || x).join(', ')}.` : `Set to record on ${c.name}: ${g.title}.`;
+        return clash ? `Set to record on ${c.name}. It clashes with ${made.conflictsWith.map(x => x.title || x).join(', ')}.` : '';
     }
 });
 
