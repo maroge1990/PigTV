@@ -14,7 +14,7 @@ class SourceManager {
         this.searchQuery = ''; // Search filter for content browser
         this.undoSnapshot = null; // #16: { sourceId, hidden } before the last save, for one-step Undo (#174: per provider)
         this.saving = false; // #175: one save at a time
-        this.recheck = null; // #661: the source whose saved state is not known (readSavedAgain)
+        this.recheck = null; // #661: { sourceId, hidden } when what is saved is not known (readSavedAgain); `hidden` as before that save
 
         this.init();
     }
@@ -46,17 +46,22 @@ class SourceManager {
      * order tells apart, so those go by their name, and by order only among lines of the same name.
      */
     static channelIds(channels) {
-        const shared = new Map(), seen = new Map(), ids = new Map();
+        const shared = new Map(), lines = new Map(), seen = new Map(), ids = new Map();
         const address = (ch) => `${ch.categoryId ?? ''}\n${ch.key.replace(/#\d+$/, '')}`;
-        for (const ch of channels) if (ch.key) shared.set(address(ch), (shared.get(address(ch)) || new Set()).add(ch.name));
+        for (const ch of channels) {
+            if (!ch.key) continue;
+            const at = address(ch);
+            lines.set(at, (lines.get(at) || 0) + 1);
+            shared.set(at, (shared.get(at) || new Set()).add(ch.name));
+        }
         for (const ch of channels) {
             if (!ch.key) { ids.set(ch, String(ch.id)); continue; }
-            if (shared.get(address(ch)).size === 1) { ids.set(ch, `${ch.categoryId ?? ''}\n${ch.key}`); continue; }
-            const named = `${address(ch)}\n${ch.name}`, n = seen.get(named) || 0;
+            const at = address(ch), named = `${at}\n${ch.name}`, n = seen.get(named) || 0;
             seen.set(named, n + 1);
-            ids.set(ch, `${named}\n${n}`);
+            ids.set(ch, shared.get(at).size === 1 ? `${ch.categoryId ?? ''}\n${ch.key}` : `${named}\n${n}`);
         }
-        return (ch) => ids.get(ch);
+        const count = (ch) => ch.key && lines.get(address(ch)) > 1 ? { lines: lines.get(address(ch)), copies: seen.get(`${address(ch)}\n${ch.name}`) } : {};
+        return { idOf: (ch) => ids.get(ch), count };
     }
 
     /**
@@ -83,9 +88,12 @@ class SourceManager {
         }
     }
 
-    /** What the hide and show requests name an item by: a channel also by its group, key and name (#656). */
+    /**
+     * What the hide and show requests name an item by: a channel also by its group, key and name (#656), and how many
+     * lines, and of that name, share its address in the group when it is not the only one (hiddenChannels.mts, finder).
+     */
     itemRequest(sourceId, item) {
-        return { sourceId, itemType: item.type, itemId: item.itemId, ...(item.key ? { categoryId: item.categoryId, key: item.key, name: item.name } : {}) };
+        return { sourceId, itemType: item.type, itemId: item.itemId, ...(item.key ? { categoryId: item.categoryId, key: item.key, name: item.name, ...item.seen } : {}) };
     }
 
     /** #16: the counts a save would apply: channels newly shown and newly hidden, and the total shown after. */
@@ -325,7 +333,7 @@ class SourceManager {
         try {
             const { categories = [], channels = [] } = read || await API.sources.catalogue(sourceId);
             this.recheck = null;
-            const idOf = SourceManager.channelIds(channels);
+            const { idOf, count } = SourceManager.channelIds(channels);
 
             // The saved state, keyed as the save and bulk routes expect it
             this.hiddenSet = new Set([
@@ -353,7 +361,7 @@ class SourceManager {
                 if (!groupMap.has(key)) {
                     groupMap.set(key, { id: key, name: key, categoryId: ch.categoryId ?? null, type: 'group', items: [] });
                 }
-                groupMap.get(key).items.push({ id: idOf(ch), itemId: String(ch.id), categoryId: ch.categoryId ?? null, key: ch.key, name: ch.name || 'Unknown', number: ch.number ?? null, type: 'channel' });
+                groupMap.get(key).items.push({ id: idOf(ch), itemId: String(ch.id), categoryId: ch.categoryId ?? null, key: ch.key, seen: count(ch), name: ch.name || 'Unknown', number: ch.number ?? null, type: 'channel' });
             }
             this.treeData.groups = [...groupMap.values()].filter(g => g.items.length > 0);
 
@@ -696,7 +704,8 @@ class SourceManager {
             return;
         }
         if (this.saving) return; // #175: one save at a time
-        if (this.recheck !== null && this.recheck === this.treeData.sourceId && !await this.readSavedAgain()) return;
+        const again = this.recheck?.sourceId === this.treeData.sourceId ? this.recheck : null;
+        if (again && !await this.readSavedAgain()) return;
         // #16: a large change says what it will do before it does it.
         const counts = this.pendingCounts();
         if (!confirmed && counts.show + counts.hide > 50) {
@@ -707,7 +716,7 @@ class SourceManager {
             const ok = window.confirm(`${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}? Each shown channel gets a number and appears in the guide on every device. You now show ${counts.before.toLocaleString()} channels; this makes ${counts.after.toLocaleString()}.`);
             if (!ok) return;
         }
-        const before = new Set(this.originalHiddenSet);
+        const before = again ? again.hidden : new Set(this.originalHiddenSet); // finishing a save: Undo goes to before it began
         // #175: the save sends, and afterwards records as saved, exactly the selection it started with; ticks made
         // while it runs stay unsaved for the next Save.
         const target = new Set(this.hiddenSet);
@@ -793,8 +802,8 @@ class SourceManager {
                 });
             });
 
-            // Check if there are any changes
-            if (itemsToShow.length === 0 && itemsToHide.length === 0) {
+            // Check if there are any changes (none after a save whose answer was lost: that one did it all)
+            if (!again && itemsToShow.length === 0 && itemsToHide.length === 0) {
                 if (saveBtn) {
                     saveBtn.textContent = 'No changes';
                     setTimeout(() => {
@@ -866,7 +875,7 @@ class SourceManager {
             const refused = err.status >= 400 && err.status < 500;
             if (this.treeData.sourceId !== savedSource) return;
             if (err.code === 'channel-list-changed') await this.loadContentTree(savedSource, sent ? this.allTicks() : this.unsavedTicks());
-            else if (sent || !refused) this.recheck = savedSource;
+            else if (again || sent || !refused) this.recheck = { sourceId: savedSource, hidden: before };
         } finally {
             this.saving = false;
         }

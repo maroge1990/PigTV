@@ -98,12 +98,13 @@ export function keysByRow(db: Db, sourceId: number): Map<string, string> {
  * any more. A page can be older than the list: a position it read may hold another channel since. Each source is read once.
  *
  * Lines of one group can share an address (heading lines with a made-up one), and only their order tells their keys apart.
- * So the `name` the page shows decides among them: another name at that key is a rename only when no other line shares it.
+ * So the `name` the page shows decides among them. Only the page knows what it saw at that address: another name at the key
+ * is a rename when it saw one line there (`lines`), and a name found elsewhere is the line when it saw one so named (`copies`).
  */
-export function finder(db: Db): (sourceId: number, categoryId: unknown, key: string, name?: unknown) => string | null {
+export function finder(db: Db): (sourceId: number, categoryId: unknown, key: string, seen?: { name?: unknown; lines?: unknown; copies?: unknown }) => string | null {
     const at = (category: unknown, key: string) => `${category ?? ''}\u0000${key}`;
     const lists = new Map<number, { byKey: Map<string, KeyedRow>; sharing: Map<string, KeyedRow[]> }>();
-    return (sourceId, categoryId, key, name) => {
+    return (sourceId, categoryId, key, { name, lines = 1, copies = 1 } = {}) => {
         let list = lists.get(sourceId);
         if (!list) {
             lists.set(sourceId, list = { byKey: new Map(), sharing: new Map() });
@@ -117,8 +118,8 @@ export function finder(db: Db): (sourceId: number, categoryId: unknown, key: str
         if (row && (typeof name !== 'string' || row.name === name)) return row.item_id;
         const rows = list.sharing.get(at(categoryId, row ? row.identity : key.replace(/#\d+$/, ''))) ?? [];
         const named = rows.filter(r => r.name === name);
-        if (named[0] && named.length === 1) return named[0].item_id;
-        return row && rows.length === 1 ? row.item_id : null;
+        if (named[0] && named.length === 1 && copies === 1) return named[0].item_id;
+        return row && rows.length === 1 && lines === 1 ? row.item_id : null;
     };
 }
 
