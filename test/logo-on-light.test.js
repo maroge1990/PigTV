@@ -77,6 +77,14 @@ test('a light version ESPN does not have is an error, never the dark one a clien
     assert.equal((await get(p)).status, 200);
 });
 
+test('a logo whose address was forgotten is an error on a light page: it may be the dark one', async () => {
+    const p = logoCache.registerLogo(`${ESPN}/nfl/500-dark/phi.png`);
+    assert.equal((await get(p)).status, 200);
+    sqlite.getDb().prepare("UPDATE logo_cache SET url = '' WHERE key = ?").run(p.split('/').pop());
+    assert.equal((await get(`${p}?on=light`)).status, 502);
+    assert.equal((await get(p)).status, 200, 'the plain path is still served from its file');
+});
+
 test('any other page is refused, and an unregistered key stays a 404 that asks nobody', async () => {
     const p = logoCache.registerLogo(`${ESPN}/nfl/500-dark/buf.png`);
     for (const q of ['?on=dark', '?on=', '?on=light&on=light']) assert.equal((await get(p + q)).status, 400, q);
