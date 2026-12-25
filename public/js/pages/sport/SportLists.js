@@ -176,7 +176,7 @@ Object.assign(SportsPage.prototype, {
         const V = SportView, e = UI.escape, look = V.lookOf(g, this.front || {}, this.labels), { sub, subStar } = look.teams ? { sub: '', subStar: false } : V.eventSub(g, this.front || {});
         const star = '<span class="star" aria-hidden="true">★</span>', mark = V.markOf(sessions);
         const title = look.teams ? look.teams.map((t, i) => `${e(t.name)}${look.followed.includes(i) ? star : ''}`).join(' v ') : e(g.title);
-        const art = look.teams ? look.teams.map(t => V.pageBadge(t.name, t.logo, 34, g.league)).join('') : look.image ? `<img src="${e(look.image)}" alt="" loading="lazy" data-hide-broken>` : '';
+        const art = look.teams ? look.teams.map(t => V.badge(t.name, t.logo, 34, g.league)).join('') : look.image ? `<img src="${e(look.image)}" alt="" loading="lazy" data-hide-broken>` : '';
         const time = g.timeValid === false || g.source === 'calendar' ? '' : V.lowClock(g.start);
         const words = [g.title, sub, look.from, UI.date(g.start), time, mark ? (mark === 'recording' ? 'recording' : 'set to record') : ''].filter(Boolean).join(', ');
         return `<li class="su-row"><button type="button" class="su-hit" data-action="game" data-id="${e(g.id)}" data-key="${e(`row:${g.id}`)}" aria-label="${e(words)}"></button>`
