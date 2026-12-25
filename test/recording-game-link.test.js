@@ -27,7 +27,7 @@ const prefs = load('services/sportPagePrefs.mts');
 const { scheduled, initSchema } = load('db/recordingsDb.mts');
 
 const MIN = 60000, H = 60 * MIN, NOW = Date.now();
-const T = Math.ceil(NOW / H) * H + 24 * H; // tomorrow, on the hour
+const T = Math.ceil((NOW + 24 * H - 5 * H) / (24 * H)) * 24 * H + 5 * H; // the first 05:00 UTC a day or more from now: at night in Australia an AFL listing with no teams is taken for a repeat (LIVE_HOURS)
 const realLog = console.log, realWarn = console.warn;
 let source, server, base, token;
 
