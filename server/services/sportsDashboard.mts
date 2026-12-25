@@ -353,7 +353,7 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
             const asked = clock(), read = store.nextRead();
             let json: Raw;
             try {
-                // #538: a season list that keeps failing must not stop the scores (it is asked again in an hour)
+                // #538: a season list that keeps failing must not stop the scores (it is asked again, less often each time: seasonStore.mts)
                 json = await fetchJson(seasonStore.urlOf(part), { signal: controller.signal, maxBytes: seasonStore.MAX_BYTES, own5xx: true,
                     onParsed: (bytes: number, ms: number) => cost.parsed(counting, bytes, ms) });
             } catch (error: Raw) {
