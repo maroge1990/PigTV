@@ -1205,7 +1205,7 @@ reviews.
 - **Choice:** Mark: the broadcast of the country the competition is played in comes first if it is HD or better, over a better picture from
   elsewhere, for rules and in the order channels are offered: "the same for both recording and live play", so one test says what is a home
   showing (`homeBroadcast.showsGame`). The country is read from a channel's name, its guide id, then its groups
-  (`homeBroadcast.mts`); not from broadcasters' names, which placed few and some wrongly. Claude: a British club's European games are at home
+  (`homeBroadcast.mts`), and is none for a channel said to be in another language than that country's (FOX Deportes); not from broadcasters' names, which placed few and some wrongly. Claude: a British club's European games are at home
   in the UK; competitions with no one home, or one not broadcast in English, stay as they were.
 - **Consequence:** an unknown country is no preference, never a refusal. Every game is booked as before first; its booking then moves to the home
   broadcast if that shows the game live and costs no booking, and back if a later one needs the room. One a viewer chose stays. Such recordings are longer, with the build-up.

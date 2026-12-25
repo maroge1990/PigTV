@@ -114,6 +114,18 @@ export function forGame<C extends Offered>(g: Played, channels: C[], now: number
     return all.sort((a, b) => place(a) - place(b)).map(a => a.ch);
 }
 
+// a channel in another language than its country's own: words that may be run together in a guide id ("FoxDeportes.us"), and those that must stand alone
+const OTHER_LANGUAGE = /deportes|telemundo|universo|univision|unimas|galavision|estrellatv|aztecaamerica|telexitos|tudn|espanol|spanish|francais|bbcalba/;
+const OTHER_LANGUAGE_WORD = / (sap|azteca|latin|latino|latina|rds ?[12]?|tva sports|french|s4c) /;
+/** Whether a channel's name or guide id says it is not in its country's own language (FOX Deportes is no home broadcast of the NFL). */
+export function otherLanguage(name: string, tvgId: string | null | undefined): boolean {
+    return [name, tvgId].some(s => {
+        if (!s) return false;
+        const said = plain(s);
+        return OTHER_LANGUAGE.test(said.replace(/ /g, '')) || OTHER_LANGUAGE_WORD.test(said) || /[([](esp?|spa)[)\]]|ñ($|[^\p{L}])/iu.test(s.normalize('NFC'));
+    });
+}
+
 /** A channel's country from its name or guide id, else from its groups where they agree (providers file one channel under several countries). */
 export function regionFrom(name: string, tvgId: string | null | undefined, groups: (string | null | undefined)[]): string | null {
     const own = regionOf({ name, tvgId });

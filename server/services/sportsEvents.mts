@@ -79,7 +79,8 @@ export interface EventChannel {
     sourceId: number; id: string; stableId: string | null; name: string; number: number | null; logo: string | null;
     quality: Quality | null;
     health?: string | null; measured?: Measured; nameKey?: string;
-    region?: string | null; // homeBroadcast.mts: its country, when known; never sent
+    region?: string | null; // homeBroadcast.mts: the country it may be a home broadcast of, when known; never sent
+    foreignIn?: string; // its country, when it is in another language than that country's own (so no home broadcast)
 }
 /** One cached sport item (all kinds). */
 export interface SportEvent {
@@ -618,7 +619,10 @@ function visibleChannels(db: Db, { regions = false } = {}): EventChannel[] {
         byKey.set(key, channel);
         groups.set(channel, [group]);
     }
-    if (regions) for (const [ch, of] of groups) ch.region = homeBroadcast.regionFrom(ch.name, ch.tvgId, of);
+    if (regions) for (const [ch, of] of groups) {
+        ch.region = homeBroadcast.regionFrom(ch.name, ch.tvgId, of);
+        if (ch.region && homeBroadcast.otherLanguage(ch.name, ch.tvgId)) { ch.foreignIn = ch.region; ch.region = null; }
+    }
     return [...byKey.values()];
 }
 
