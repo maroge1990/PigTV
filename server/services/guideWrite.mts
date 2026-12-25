@@ -4,6 +4,7 @@ import type { Db } from '../db/types.mts';
 import { sources } from '../db.mts';
 import type * as epgParser from './epgParser.mts';
 import * as feedCheck from './feedCheck.mts';
+import * as guideEntries from './guideEntries.mts';
 import * as guideReach from './guideReach.mts';
 import * as programmeSearch from './programmeSearch.mts';
 import * as epgMapping from './epgMapping.mts';
@@ -119,6 +120,7 @@ export async function dropGuide(sourceId: number, wanted: () => boolean = () => 
     db.prepare(`DELETE FROM sync_status WHERE source_id = ? AND type = 'epg'`).run(sourceId);
     feedCheck.forget(sourceId, 'guide');
     guideReach.forget(sourceId);
+    guideEntries.forgetClosed(sourceId);
     if (!had) { db.prepare('DELETE FROM epg_state WHERE source_id = ?').run(sourceId); return; }
     withGuideMatches(() => db.prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, -1)').run(sourceId)); // off the lists at once
     const removed = await purgeEpgRows(sourceId, '<>', -1, wanted);
@@ -192,6 +194,9 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
     let allChannels = [];
     let totalProgrammes = 0;
     let batchCount = 0;
+    let closed: boolean | undefined; // the file had its closing tag
+    let skippedChannels = 0, skippedProgrammes = 0; // #630: entries that cannot be stored
+    const endless: guideEntries.Endless[] = [];
     const lastEnds = new Map<string, number>(); // each guide channel's last programme end
     const newGen = activeGen + 1;
     let retired: number[] = []; // the backups whose guide this one replaces
@@ -203,13 +208,16 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
+    const endsAt = (channelId: string, end: number) => { if (end > (lastEnds.get(channelId) ?? -1)) lastEnds.set(channelId, end); };
+
     const insertProgrammes = db.transaction((progs: any[]) => {
         for (const p of progs) {
-            programmeStmt.run(
+            const start = p.start.getTime(), end = guideEntries.endOf(p);
+            const { lastInsertRowid } = programmeStmt.run(
                 p.channelId,
                 sourceId,
-                p.start ? p.start.getTime() : 0,
-                p.stop ? p.stop.getTime() : 0,
+                start,
+                end,
                 p.title,
                 p.description || p.desc,
                 newGen,
@@ -217,6 +225,8 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
                 p.flags || null, // 0152: <previously-shown/>, <premiere/>, <new/>, <live/> (epgParser.PROGRAMME_FLAGS)
                 programmeData(p) // R5: subtitle and episode number
             );
+            if (end) endsAt(p.channelId, end);
+            else endless.push({ row: lastInsertRowid, channelId: p.channelId, start });
         }
     });
 
@@ -227,17 +237,17 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
 
             // Collect channels from first batch
             if (batch.channels) {
-                allChannels = batch.channels;
+                allChannels = batch.channels.filter(guideEntries.usableChannel);
+                skippedChannels = batch.channels.length - allChannels.length;
             }
+            if (batch.isLast) closed = batch.closed;
 
             // Save this batch of programmes immediately
-            if (batch.programmes.length > 0) {
-                for (const p of batch.programmes) {
-                    const stop = p.stop ? p.stop.getTime() : 0;
-                    if (stop > (lastEnds.get(p.channelId) ?? -1)) lastEnds.set(p.channelId, stop);
-                }
-                insertProgrammes(batch.programmes);
-                totalProgrammes += batch.programmes.length;
+            const programmes = batch.programmes.filter(guideEntries.usableProgramme);
+            skippedProgrammes += batch.programmes.length - programmes.length;
+            if (programmes.length > 0) {
+                insertProgrammes(programmes);
+                totalProgrammes += programmes.length;
             }
 
             // Log progress every 10 batches
@@ -248,6 +258,12 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
 
             // Yield to event loop
             await new Promise(resolve => setImmediate(resolve));
+        }
+
+        const noEnd = await guideEntries.endProgrammes(sourceId, newGen, endless, endsAt);
+        totalProgrammes -= noEnd;
+        if (skippedProgrammes || skippedChannels || noEnd) {
+            console.warn(`[Sync] Guide entries left out: ${skippedProgrammes} programmes without a channel or a start time that can be read, ${noEnd} without an end, ${skippedChannels} channels without an id`);
         }
 
         console.log(`[Sync] EPG Parsed: ${allChannels.length} channels, ${totalProgrammes} programmes`);
@@ -261,6 +277,11 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
             console.warn('[Sync] EPG feed contained no programmes; keeping the existing guide');
             await purgeEpgRows(sourceId, '=', newGen);
             return false;
+        }
+
+        // #630: a file that stops part-way leaves out the channels after that point.
+        if (!acceptSmaller && guideEntries.cutOff(sourceId, closed)) {
+            throw heldError(`Held: the guide stops part-way, after ${totalProgrammes.toLocaleString('en-AU')} programmes; the last good guide is kept`);
         }
 
         // #42: a guide much smaller, or with much less to come (guideReach.mts), than the one on screen is held.
@@ -282,6 +303,7 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
         // the new one and never a mixture or an empty table.
         retired = guideGoesLive(sourceId, newGen);
         guideReach.remember(sourceId, newGen, ends);
+        guideEntries.rememberClosed(sourceId, closed);
 
         epgMapping.reset(); // which guide ids have programmes, before anything below reads the new guide
         // 0159: the Sport tab's event list is keyed on the guide version (among
