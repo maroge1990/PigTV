@@ -572,7 +572,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description One page of the visible channels. `revision` changes when what is listed, or its order, does: a client reading every page starts again when a page's differs from the first's. */
+        /** @description One page of the visible channels. `revision` changes when a provider update or an administrator's change alters what is listed or its order (not an account's own hidden categories): a client reading every page starts again when a page's differs from the first's. */
         get: operations["getLibraryChannels"];
         put?: never;
         post?: never;
