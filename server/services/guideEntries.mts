@@ -49,25 +49,30 @@ export async function endProgrammes(sourceId: number, gen: number, endless: Endl
     return dropped;
 }
 
-/** A guide without its closing tag that has this share of the time still to come lacks only the tag. */
+/** A guide without its closing tag that has this share of the channels and of the time still to come lacks only the tag. */
 const NEARLY_ALL = 0.99;
 const closedKey = (sourceId: number) => `guide_closed:${sourceId}`;
 const addressMark = (url: string) => crypto.createHash('sha256').update(url).digest('hex').slice(0, 16);
 
 /**
  * Whether a guide stops part-way: it has no closing tag, where the last one from this address had. A provider that never sends one
- * is not held for it, nor is one that lists as far ahead as the one on screen (`after` and `onScreen`: the channels' ends: only the
- * tag is missing), nor is any once that one runs out: part of one is better then.
+ * is not held for it, nor is one with as many channels listing as far ahead as the one on screen (`after` and `onScreen`: the
+ * channels' ends: only the tag is missing), nor is any once that one runs out: part of one is better then.
  * `closed` is undefined when the reader does not say.
  */
 export function cutOff(sourceId: number, url: string, closed: boolean | undefined, after: number[], onScreen: () => number[]): boolean {
     if (closed !== false || getDb().prepare<[string], { value: string }>('SELECT value FROM meta WHERE key = ?').get(closedKey(sourceId))?.value !== addressMark(url)) return false;
-    return lessThan(onScreen(), after, Date.now(), NEARLY_ALL);
+    const now = Date.now(), before = onScreen();
+    const channels = (ends: number[]) => ends.filter(end => end > now).length;
+    return lessThan(before, after, now, NEARLY_ALL) || (channels(after) < channels(before) * NEARLY_ALL && lessThan(before, [], now, 1));
 }
 
-/** The guide now on screen: where it came from, if it had its closing tag. */
-export function rememberClosed(sourceId: number, url: string, closed: boolean | undefined): void {
-    if (closed !== undefined) getDb().prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(closedKey(sourceId), closed ? addressMark(url) : '');
+/**
+ * The guide now on screen: where it came from, if it had its closing tag. One without it changes nothing, so the next is still judged,
+ * unless an admin `accepted` it.
+ */
+export function rememberClosed(sourceId: number, url: string, closed: boolean | undefined, accepted: boolean): void {
+    if (closed || (closed === false && accepted)) getDb().prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(closedKey(sourceId), closed ? addressMark(url) : '');
 }
 
 /** Its guide is taken away: nothing to hold the next one against. */

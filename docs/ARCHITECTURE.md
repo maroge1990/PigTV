@@ -186,7 +186,7 @@ The `channelNumbers` flag is always sent (its off switch went in 0204).
 - **What a guide gets wrong stays small** (#630, `guideEntries.mts`): an entry with no channel or a start that cannot be read is
   left out and counted in the log; a programme without an end takes the channel's next start (within 12 h, else it is left out);
   a file without its closing tag is held when the guide on screen had one and came from the same address (`meta` `guide_closed:<id>`),
-  unless it lists as far ahead, until that guide runs out (`lessThan`). A guide in which no programme can be read is an error, not an empty guide.
+  unless it has as many channels listing as far ahead, until that guide runs out (`lessThan`). A guide in which no programme can be read is an error, not an empty guide.
 - **Ingest-time changes only show after a sync:** a redeploy skips any source synced in the last 24 h (`syncIfStale`), so use
   Settings → Sources → the source's refresh button (⟳, "Refresh Data"), which these docs call **Sync now**.
 - Favourites store the bare channel id (`channelIds.js`); `GET /api/favorites` re-presents the composite form (the web no
