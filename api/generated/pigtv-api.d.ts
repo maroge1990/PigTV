@@ -5499,7 +5499,10 @@ export interface operations {
     };
     deleteRecordings: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description "true": refuse (409, code "recording") while the recording is in progress, leaving it as it is. Without it, a recording in progress is stopped and deleted. */
+                unlessRecording?: "true";
+            };
             header?: never;
             path: {
                 id: string;
@@ -5519,6 +5522,7 @@ export interface operations {
             };
             401: components["responses"]["EitherUnauthorized"];
             404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             500: components["responses"]["Error"];
         };
     };

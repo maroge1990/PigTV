@@ -2122,6 +2122,16 @@ paths:
           required: true
           schema:
             type: string
+        - name: unlessRecording
+          in: query
+          required: false
+          description: >-
+            "true": refuse (409, code "recording") while the recording is in progress, leaving it as it is. Without it, a
+            recording in progress is stopped and deleted.
+          schema:
+            type: string
+            enum:
+              - "true"
       responses:
         "200":
           description: OK
@@ -2132,6 +2142,8 @@ paths:
         "401":
           $ref: "#/components/responses/EitherUnauthorized"
         "404":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
         "500":
           $ref: "#/components/responses/Error"

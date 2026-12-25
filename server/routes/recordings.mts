@@ -711,13 +711,15 @@ router.delete('/rules/:ruleId', (req, res) => {
     }
 });
 
-// Delete a recording (stops it first if still in progress) and its file
+// Delete a recording (stops it first if still in progress) and its file. `unlessRecording=true` (#572, C-M): one that is
+// in progress is left as it is and the answer is 409 `{ error, code: "recording" }`.
 router.delete('/:id', async (req, res) => {
     try {
-        await recordingEngine.deleteRecording(parseInt(req.params.id));
+        await recordingEngine.deleteRecording(parseInt(req.params.id), { unlessRecording: req.query.unlessRecording === 'true' });
         res.json({ success: true });
     } catch (err) {
-        res.status((err as RouteError).status === 404 ? 404 : 500).json({ error: (err as Error).message });
+        const { status, code } = err as RouteError;
+        res.status(status === 404 || status === 409 ? status : 500).json({ error: (err as Error).message, ...(status === 409 ? { code } : {}) });
     }
 });
 

@@ -86,6 +86,31 @@ test('a failed recording whose file is already gone deletes cleanly', async () =
     assert.equal(recordings.getById(r.id), null);
 });
 
+// #572: an app whose list is out of date asks to delete a finished recording that is being recorded again.
+test('#572: a delete that says unlessRecording is refused while the recording is in progress; without it nothing changes', async () => {
+    const live = makeRecording({ status: 'recording' }), done = makeRecording();
+    const refused = await request('DELETE', `/api/recordings/${live.id}?unlessRecording=true`, tokenA);
+    assert.equal(refused.status, 409);
+    assert.deepEqual(refused.data, { error: 'That recording is being recorded now.', code: 'recording' });
+    assert.ok(recordings.getById(live.id), 'kept');
+    assert.ok(fs.existsSync(live.file), 'with its file');
+    assert.equal((await request('DELETE', `/api/recordings/${done.id}?unlessRecording=true`, tokenA)).status, 200);
+    assert.equal(recordings.getById(done.id), null, 'a finished one goes');
+    assert.equal((await request('DELETE', `/api/recordings/${live.id}`, tokenA)).status, 200);
+    assert.equal(recordings.getById(live.id), null, 'asked for plainly, it goes');
+});
+
+// #572: one request is refused while another, sent at the same time, asks for it plainly: that one still goes ahead.
+test('#572: a plain delete that arrives beside a refused one still deletes', async () => {
+    const live = makeRecording({ status: 'recording' });
+    const removal = load('services/recordingEngine.mts');
+    const guarded = removal.deleteRecording(live.id, { unlessRecording: true });
+    const plain = removal.deleteRecording(live.id);
+    await assert.rejects(guarded, { code: 'recording' });
+    await plain;
+    assert.equal(recordings.getById(live.id), null);
+});
+
 // 2-RECORDING F8
 test('a deleted recording leaves no ad breaks behind', async () => {
     const gone = makeRecording(), kept = makeRecording();

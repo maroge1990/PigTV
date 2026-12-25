@@ -702,6 +702,10 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
 - A recording's id can go in its first seconds (#549): one found on a stream with wrong sound within 20 s of its start begins again on another
   provider's copy, as a new recording of the same schedule. The old id is then unknown (404, a `DELETE` too, and an error for someone watching it in those seconds) while the schedule goes on recording
   under a new `recording_id`: read it from the schedule or the list again. To stop it, cancel the schedule.
+- **Delete unless it is recording (additive, #572).** `DELETE /api/recordings/:id?unlessRecording=true` on a recording that
+  is in progress answers **409** `{error, code: "recording"}` and changes nothing. A client whose list may be out of date
+  sends it for a delete nobody confirmed as "stop and delete", and shows the recording again on the 409. Without the
+  parameter a delete stops and removes as before. An older server ignores the parameter, so a client keeps its own checks.
 - The Apple client (124) treats a `DELETE` of `recordings/:id`, `recordings/scheduled/:id` or `recordings/rules/:id`
   that answers 404, or 500 with `error` exactly "Recording not found" / "Scheduled recording not found", as already
   done (it replays removals committed before the app was stopped). Keep those texts. Since 0453 (#220) a `DELETE` of
