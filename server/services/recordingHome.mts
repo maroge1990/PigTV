@@ -6,7 +6,7 @@
 import { getDb } from '../db/sqlite.mts';
 import { settings } from '../db.mts';
 import { scheduled as scheduledDb } from '../db/recordingsDb.mts';
-import { clashOutcome } from './recordingClash.mts';
+import { clashOutcome, CLASH_LIST_MAX } from './recordingClash.mts';
 import { recordingWindow } from './recordingWindow.mts';
 import { programmeImage, channelLogo } from './recordingRows.mts';
 import { forgetGone } from './recordingRoute.mts';
@@ -29,10 +29,30 @@ export function countryOf(s: ScheduledRow): string | null {
     return ch?.region ?? ch?.foreignIn ?? null;
 }
 
-/** The bookings that lose a clash: as they are seen by a viewer (to when each is thought to stop), and as they are held on. */
-function losers(rows: ScheduledRow[]): Set<number> {
+type Clash = ReturnType<typeof clashOutcome>;
+/** The clashes of these bookings, as they are seen by a viewer (to when each is thought to stop), and as they are held on. */
+function clashesOf(rows: ScheduledRow[]): Clash[] {
     const known = settings.getSync();
-    return new Set([false, true].flatMap(hard => [...clashOutcome(rows, known, { hard }).beatenBy.keys()]));
+    return [false, true].map(hard => clashOutcome(rows, known, { hard }));
+}
+const losersOf = (views: Clash[]): Set<number> => new Set(views.flatMap(v => [...v.beatenBy.keys()]));
+
+/**
+ * Does booking `id` record once moved (`then`), and take no other's recording that it does not take `now`? One listed as beaten can still
+ * record, when any of what beats it never begins (#575). So where the moved one is in a clash, each booking that loses there must be one
+ * it beats already, with none of its winners (this one too) listed as beaten: that one is lost as it is. (Leaving its old place can let one
+ * scheduled earlier record instead of a later one, as if it had never been there: D-42.)
+ */
+function isSafe(id: number, now: Clash[], then: Clash[]): boolean {
+    const before = losersOf(now), after = losersOf(then);
+    if (after.has(id) || [...after].some(x => !before.has(x))) return false;
+    return then.every(({ conflicts, beatenBy }, i) => {
+        const others = conflicts.get(id) ?? [];
+        return others.length < CLASH_LIST_MAX && others.every(x => {
+            const by = now[i]!.beatenBy.get(x);
+            return !beatenBy.has(x) || (!before.has(id) && !!by?.includes(id) && !by.some(w => before.has(w)));
+        });
+    });
 }
 const at = (s: ScheduledRow, a: Showing): ScheduledRow => ({ ...s, source_id: a.sourceId, channel_item_id: a.channelId, channel_stable_id: a.stableId, program_start: a.start, program_end: a.end, event_stop: null });
 
@@ -80,23 +100,22 @@ export async function settleHomes(asks: HomeAsk[], refused: number[], now: numbe
         const cuts = (early: number, late: number, some: number[]): boolean => some.some(end => early <= end && late > end);
         const costs = (early: number, late: number): boolean => cuts(early, late, waiting) || (early < late && running.some(end => early <= end));
         const due = begins(s, { start: s.program_start });
-        let known: Set<number> | null = null;
-        const before = (): Set<number> => known ??= losers(rows);
-        const after = (a: Showing): Set<number> => losers(rows.map(r => (r.id === id ? at(r, a) : r)));
-        const harmless = (lost: Set<number>): boolean => [...lost].every(x => before().has(x));
+        let known: Clash[] | null = null;
+        const before = (): Clash[] => known ??= clashesOf(rows);
+        const after = (a: Showing): Clash[] => clashesOf(rows.map(r => (r.id === id ? at(r, a) : r)));
         const alone = (from: number, to: number): boolean => rows.every(r => r.id === id || recordingWindow(r).startsAt >= to || recordingWindow(r).stopsAt <= from);
         const till = (a: Showing): number => a.end + s.post_buffer_min * 60e3;
         if (homes.some(a => isOn(s, a))) {
             if (!plain || isOn(s, plain) || begins(s, plain) <= now) continue;
             const room = costs(due, begins(s, plain));
             if (!room && alone(due, recordingWindow(s).stopsAt)) continue;
-            const lost = after(plain);
-            if (harmless(lost) && (room || lost.size < before().size) && move(s, plain, ruleId)) again ||= cuts(due, begins(s, plain), refused);
+            const then = after(plain);
+            if (isSafe(id, before(), then) && (room || losersOf(then).size < losersOf(before()).size) && move(s, plain, ruleId)) again ||= cuts(due, begins(s, plain), refused);
             continue;
         }
         for (const a of homes.filter(x => begins(s, x) > now).slice(0, TRIES)) {
             if (costs(begins(s, a), due)) continue;
-            if (!alone(begins(s, a), till(a)) && (before().has(id) || !harmless(after(a)))) continue;
+            if (!alone(begins(s, a), till(a)) && !isSafe(id, before(), after(a))) continue;
             if (move(s, a, ruleId)) break;
         }
     }

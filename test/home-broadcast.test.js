@@ -289,6 +289,103 @@ test('a home booking whose listing has begun, still waiting to start, is not tak
     assert.deepEqual(booked(G(37)), ['Sky Sports Football HD']);
 });
 
+/** Three providers of one connection each while `fn` runs; `link(key, i)`: that channel is on the first or second backup too. */
+async function threeProviders(fn) {
+    const backups = [];
+    for (const n of [1, 2]) backups.push(await db.sources.create({ type: 'm3u', name: `Backup ${n}`, url: `http://backup${n}.invalid/list.m3u`, role: 'backup', priority: n }));
+    for (const s of [source, ...backups]) d.prepare('INSERT INTO provider_accounts (source_id, max_connections, ok) VALUES (?, 1, 1) ON CONFLICT(source_id) DO UPDATE SET max_connections = 1').run(s.id);
+    try {
+        await fn((key, i) => d.prepare(`INSERT INTO channel_links (primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, score, updated_at)
+            VALUES (?, ?, ?, ?, 'exact', 'auto', 1, 100, 1)`).run(source.id, key, backups[i].id, `b${key}`));
+    } finally {
+        for (const table of ['channel_links', 'provider_accounts']) d.prepare(`DELETE FROM ${table}`).run();
+        for (const b of backups) await db.sources.delete(b.id);
+    }
+}
+
+test('a booking that loses a clash where it is goes to the home broadcast when both then record, and not when it would lose there too', async () => {
+    // as on the live server, 25 Dec 2026: the US channels on the first provider alone, Sky on all
+    await threeProviders(async (link) => {
+        for (const [n, linked] of [[80, false], [81, true]]) {
+            fresh();
+            const at = KICK + (n - 60) * H;
+            if (linked) for (const key of ['s2', 's3']) for (const i of [0, 1]) link(key, i);
+            game(n, at, 'Arsenal', 'Palace');
+            film(at - H, at + 2 * H, 5);
+            list('nbc.us', 'Arsenal v Palace', at, at + 2 * H);
+            await pass();
+            const { id } = row(n);
+            assert.deepEqual([booked(G(n)), lost().length], [['NBC 4'], 1], 'it loses to the one booked first');
+            list('skysportsmainevent.uk', 'Arsenal v Palace', at - 15 * M, at + 2 * H);
+            for (let i = 0; i < 2; i++) await pass();
+            assert.deepEqual([booked(G(n)), row(n).id, lost().length], linked ? [['Sky Sports Main Event UHD'], id, 0] : [['NBC 4'], id, 1], linked ? 'both record' : 'no gain: it stays');
+        }
+    });
+});
+
+test('a booking is not moved over one that is beaten by it only together with another that never records', async () => {
+    await threeProviders(async (link) => {
+        fresh();
+        const at = KICK + 22 * H, book = (title, item, from, to, created) => scheduled.create({ title, description: null, source_id: source.id, channel_item_id: `pos_${item}`, channel_stable_id: `s${item}`, channel_name: title,
+            channel_logo: null, program_start: at + from * M, program_end: at + to * M, pre_buffer_min: 0, post_buffer_min: 0, created_by: user.id, created_at: created });
+        game(88, at, 'Arsenal', 'Burnley');
+        for (const [key, i] of [['s1', 0], ['s5', 1], ['s4', 1]]) link(key, i);
+        list('nbc.us', 'Arsenal v Burnley', at, at + 2 * H);
+        await pass();
+        const later = Date.now() + H;
+        book('First', 5, -60, 60, 5);
+        book('Never', 4, -90, 110, later); // loses to the first
+        book('Last', 2, 60, 240, later + 1); // on the first provider alone, which the game's booking leaves free
+        list('skysportsfootball.uk', 'Arsenal v Burnley', at - 5 * M, at + 2 * H); // on that provider alone too
+        for (let i = 0; i < 2; i++) await pass();
+        assert.deepEqual(booked(G(88)), ['NBC 4']);
+    });
+});
+
+test('a booking moves neither home nor back when one that records only because another does not would then be lost', async () => {
+    // one connection; times from kick-off. The first show wins each clash it is in, so what it beats never begins and holds nobody (#575)
+    const cases = [
+        ['one the game itself beats', false, [['Before', -180, -15, 30, 5], ['After', 115, 240, 0, H]], [-15, 120]],
+        ['one beaten by another that loses', false, [['Before', -60, 5, 0, 5], ['Middle', -30, 180, 0, H], ['After', 125, 240, 0, 2 * H]], [10, 150]],
+        ['one that will lose, but holds the game until then', false, [['Winner', 240, 420, 0, 5], ['Loser', 150, 300, 0, 6]], [-30, 180]],
+        ['going back from the home broadcast', true, [['Before', -120, -10, 0, 5], ['After', 130, 240, 0, H]], [-30, 150]]
+    ];
+    for (const [i, [why, starts, shows, sky]] of cases.entries()) {
+        fresh();
+        const at = KICK + (25 + 8 * i) * H, n = 82 + i, t = m => at + m * M;
+        game(n, at, 'Arsenal', 'Reading');
+        const book = ([title, from, to, late, created], j) => scheduled.create({ title, description: null, source_id: source.id, channel_item_id: `pos_${[5, 4, 2][j]}`, channel_stable_id: `s${[5, 4, 2][j]}`, channel_name: title, channel_logo: null,
+            program_start: t(from), program_end: t(to), pre_buffer_min: 0, post_buffer_min: late, created_by: user.id, created_at: created < H ? created : Date.now() + created });
+        const home = () => list('skysportsfootball.uk', 'Arsenal v Reading', t(sky[0]), t(sky[1]));
+        if (starts) home(); else shows.forEach(book);
+        list('nbc.us', 'Arsenal v Reading', at, t(starts ? 150 : 120));
+        await pass();
+        const was = starts ? 'Sky Sports Football HD' : 'NBC 4';
+        assert.deepEqual(booked(G(n)), [was], why);
+        if (starts) shows.forEach(book); else home();
+        assert.ok(lost().length, `${why}: a clash`);
+        for (let k = 0; k < 3; k++) await pass();
+        assert.deepEqual(booked(G(n)), [was], why);
+    }
+});
+
+test('a booking is not moved over one that seems lost only to a booking whose own winner has recorded', async () => {
+    fresh();
+    const at = KICK + 20 * H, t = m => at + m * M;
+    game(87, at, 'Arsenal', 'Wrexham');
+    list('nbc.us', 'Arsenal v Wrexham', at, t(120));
+    await pass();
+    const book = (title, item, from, to, created) => scheduled.create({ title, description: null, source_id: source.id, channel_item_id: `pos_${item}`, channel_stable_id: `s${item}`, channel_name: title, channel_logo: null,
+        program_start: t(from), program_end: t(to), pre_buffer_min: 0, post_buffer_min: 0, created_by: user.id, created_at: created });
+    const later = Date.now() + H, won = book('Won', 5, -300, -240, 5), held = book('Held', 4, -270, -100, 6);
+    book('Next', 2, -150, -20, later);
+    d.prepare("UPDATE scheduled_recordings SET status = 'completed' WHERE id = ?").run(won.id ?? won);
+    d.prepare("UPDATE scheduled_recordings SET status = 'waiting', clash_winner = ? WHERE id = ?").run(won.id ?? won, held.id ?? held);
+    list('skysportsfootball.uk', 'Arsenal v Wrexham', t(-60), t(120));
+    for (let i = 0; i < 2; i++) await pass();
+    assert.deepEqual(booked(G(87)), ['NBC 4']);
+});
+
 test('a booking on a provider switched off since stays where it is (D-88)', async () => {
     fresh();
     const at = KICK + 50 * H, p2 = await db.sources.create({ type: 'm3u', name: 'Second', url: 'http://second.invalid/list.m3u' });

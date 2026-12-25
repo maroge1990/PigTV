@@ -1208,7 +1208,7 @@ reviews.
   (`homeBroadcast.mts`), and is none for a channel said to be in another language than that country's (FOX Deportes); not from broadcasters' names, which placed few and some wrongly. Claude: a British club's European games are at home
   in the UK; competitions with no one home, or one not broadcast in English, stay as they were.
 - **Consequence:** an unknown country is no preference, never a refusal. Every game is booked as before first; its booking then moves to the home
-  broadcast if that shows the game live and costs no booking, and back if a later one needs the room. One a viewer chose stays. Such recordings are longer, with the build-up.
+  broadcast if that shows the game live and costs no booking (one losing a clash where it is goes when it would record there), and back if a later one needs the room. One a viewer chose stays. Such recordings are longer, with the build-up.
 
 ### D-102. The web stays signed in until 7 days unused (25 Dec 2026; Mark)
 
