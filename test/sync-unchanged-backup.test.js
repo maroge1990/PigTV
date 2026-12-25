@@ -167,6 +167,23 @@ test('a backup list that shrinks past the threshold is held; acceptSmaller write
     assert.equal(c.runs(BACKUP_WRITES), 0);
 });
 
+test('#636: a backup whose own list cannot be read is held for that, not for a list that shrank', async () => {
+    const all = state.own.bk;
+    state.m3uIds = range(1, 20);
+    state.own.bk = null; // it answers, with nothing that is a list
+    try {
+        await sync.syncSource(backupM3u.id);
+        assert.equal(status(backupM3u.id).status, 'held');
+        assert.match(status(backupM3u.id).error, /^Held: the provider's full list could not be read \(no channel list\); its playlist alone has 20 of the usual 101 channels/);
+        assert.doesNotMatch(status(backupM3u.id).error, /https?:|pw/);
+        state.own.bk = all.slice(0, 25); // read, and really that much shorter
+        await sync.syncSource(backupM3u.id);
+        assert.match(status(backupM3u.id).error, /^Held: the provider's list had 25 of the usual 101/);
+    } finally { state.m3uIds = range(1, 100); state.own.bk = all; }
+    await sync.syncSource(backupM3u.id);
+    assert.equal(status(backupM3u.id).status, 'success');
+});
+
 // I-7 review: the fingerprint is remembered before the relink, and a scheduled sync of unchanged lists relinks nothing.
 // A relink that failed (or a restart before a global sync's deferred relink) must still be retried by the next sync:
 // a durable "relink owed" marker. The backup lists the primary's own names from here on, so the links can be counted.

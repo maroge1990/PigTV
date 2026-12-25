@@ -48,13 +48,13 @@ export function dropLibraryRows(sourceId: number) {
  * its get.php address), read the provider's whole Xtream list and append the channels the
  * playlist does not carry: name, category and guide id as the provider gives them, the
  * stream address built from the login. The playlist's own rows are left as they are (they
- * carry the EPGenius ids). Returns the raw rows for provider_raw_channels, or null when
- * there is no login or the provider could not be read (then the playlist alone is used).
+ * carry the EPGenius ids). Returns the raw rows for provider_raw_channels: null when there is
+ * no login, or the provider could not be read (`failed` says why; then the playlist alone is used).
  */
-export async function addUnlistedChannels(source: Source, rows: any[]) {
+export async function addUnlistedChannels(source: Source, rows: any[]): Promise<{ raw: any[] | null; failed?: string }> {
     const accounts = lazyRequire('./providerAccounts.mts');
     const login = accounts.deriveLogin(source) || rows.map((r: any) => accounts.loginFromStreamUrl(r.urlData)).find(Boolean);
-    if (!login) return null;
+    if (!login) return { raw: null };
     try {
         const api = new xtreamApi.XtreamApi(login.url, login.username, login.password);
         const cats = await api.getLiveCategories();
@@ -79,10 +79,11 @@ export async function addUnlistedChannels(source: Source, rows: any[]) {
             added++;
         }
         console.log(`[Sync] Backup ${source.name}: ${added} channels the playlist leaves out were added from the provider's own list`);
-        return rawChannels.toRows(cats, streams);
+        return { raw: rawChannels.toRows(cats, streams) };
     } catch (e) {
-        console.warn(`[Sync] The provider's own list for ${source.name} could not be read, using the playlist alone: ${stripUrls(e && (e as Error).message, [source.url])}`);
-        return null;
+        const failed = String(stripUrls(e && (e as Error).message, [source.url, login.url])).slice(0, 160);
+        console.warn(`[Sync] The provider's own list for ${source.name} could not be read, using the playlist alone: ${failed}`);
+        return { raw: null, failed };
     }
 }
 
