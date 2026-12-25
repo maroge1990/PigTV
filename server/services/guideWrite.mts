@@ -237,8 +237,7 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
 
             // Collect channels from first batch
             if (batch.channels) {
-                allChannels = batch.channels.filter(guideEntries.usableChannel);
-                skippedChannels = batch.channels.length - allChannels.length;
+                allChannels = batch.channels; // the reader's own list: it goes on adding those that come later
             }
             if (batch.isLast) closed = batch.closed;
 
@@ -260,6 +259,9 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
             await new Promise(resolve => setImmediate(resolve));
         }
 
+        const listedChannels = allChannels.length;
+        allChannels = allChannels.filter(guideEntries.usableChannel);
+        skippedChannels = listedChannels - allChannels.length;
         const noEnd = await guideEntries.endProgrammes(sourceId, newGen, endless, endsAt);
         totalProgrammes -= noEnd;
         if (skippedProgrammes || skippedChannels || noEnd) {
@@ -273,6 +275,7 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
 
         // A feed with no programmes at all is a broken feed, not a guide
         // that has genuinely become empty. Keep what we have.
+        if (totalProgrammes === 0 && skippedProgrammes + noEnd > 0) throw new Error('None of the programmes in the guide has a channel and times that can be read; the last guide is kept');
         if (totalProgrammes === 0) {
             console.warn('[Sync] EPG feed contained no programmes; keeping the existing guide');
             await purgeEpgRows(sourceId, '=', newGen);
@@ -280,7 +283,7 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
         }
 
         // #630: a file that stops part-way leaves out the channels after that point.
-        if (!acceptSmaller && guideEntries.cutOff(sourceId, closed)) {
+        if (!acceptSmaller && guideEntries.cutOff(sourceId, url, closed, () => guideReach.endsOf(sourceId, activeGen))) {
             throw heldError(`Held: the guide stops part-way, after ${totalProgrammes.toLocaleString('en-AU')} programmes; the last good guide is kept`);
         }
 
@@ -303,7 +306,7 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
         // the new one and never a mixture or an empty table.
         retired = guideGoesLive(sourceId, newGen);
         guideReach.remember(sourceId, newGen, ends);
-        guideEntries.rememberClosed(sourceId, closed);
+        guideEntries.rememberClosed(sourceId, url, closed);
 
         epgMapping.reset(); // which guide ids have programmes, before anything below reads the new guide
         // 0159: the Sport tab's event list is keyed on the guide version (among
