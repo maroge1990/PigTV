@@ -34,6 +34,9 @@ test('a name keeps its commas', () => {
     assert.equal(name('tvg-id="a" tvg-name="The "A, B" Show",The A Show, Again'), 'The A Show, Again');
     assert.equal(name("tvg-id='a' group-title='Kid's News, Sport',Plain"), 'Plain');
     assert.equal(name('tvg-id=a tvg-logo=http://x/w_200,h_100/a.png,Name, Too'), 'Name, Too');
+    assert.equal(name('tvg-id=a tvg-logo=http://x/w_200,h_100,c_fill/a.png,Name, Too'), 'Name, Too');
+    assert.equal(name('tvg-id=1,tvg-name=A,Name, Too'), 'Name, Too');
+    assert.equal(name('tvg-id="a",,Name, Too'), 'Name, Too');
     assert.equal(name("tvg-id=\"a\",Rock'n'Roll, Baby"), "Rock'n'Roll, Baby");
     assert.equal(name('tvg-name="Unclosed, group-title=G,Last'), 'Last');
     assert.equal(name('tvg-id="a" tvg-name="No comma"'), 'No comma');
