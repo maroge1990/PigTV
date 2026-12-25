@@ -8,7 +8,7 @@ A sync reads each provider's playlist and guide into SQLite; clients browse one 
 | Admin pages' addresses | `routes/channels.mts`, `routes/lineup.mts`, `routes/epg.mts` |
 | Syncing a playlist and guide | `services/syncService.mts` (its parts: `syncChecks`, `guideWrite`, `guideReach`, `guideEntries`, `channelWrite`, `channelRows`, `relinkDebt`), `m3uParser.mts`, `epgParser.mts`, `providerFetch.mts`, `feedCheck.mts` |
 | An id that survives a reshuffle | `services/stableIds.mts`, `services/channelIds.mts` |
-| Hidden channels | `services/hiddenChannels.mts`; a channel named by a settings page: `services/listedChannel.mts` |
+| Hidden channels | `services/hiddenChannels.mts`; shown groups gone from the provider's list (#679, for the alert): `services/goneGroups.mts`; a channel named by a settings page: `services/listedChannel.mts` |
 | Numbers, categories, picture quality | `services/channelNumbers.mts`, `guideCategories.mts`, `channelQuality.mts`, `channelMeasurements.mts` |
 | Which guide belongs to which channel | `services/epgMapping.mts`, `services/eventChannels.mts` |
 | Fast guide pages, "has it changed?" | `services/guideIndex.mts`, `services/libraryRev.mts` |

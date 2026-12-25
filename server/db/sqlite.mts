@@ -317,6 +317,7 @@ export function initSchema(): void {
         );
     `);
     addColumn(db, 'ALTER TABLE provider_accounts ADD COLUMN answered_at INTEGER');
+    addColumn(db, 'ALTER TABLE provider_accounts ADD COLUMN read_as TEXT'); // #667: a digest of the login its values were read with
 
     // A backup provider's live channels (0170, multi-provider brief 2.3). Never read by the
     // library, guide or numbers: those only see playlist_items. `stream_id` is the provider's
