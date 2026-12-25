@@ -93,3 +93,14 @@ test('a live game’s channel in the player’s list is found by its identity to
     await t.list.selectChannel({ sourceId: 1, channelId: delta.id, stableId: delta.stableId }, { channel: delta });
     assert.equal(t.played.at(-1).name, 'Delta');
 });
+
+test('the favourite of a channel shown by Search is that channel’s, not the one now at its place', async () => {
+    const t = await tab(); // pos_2 is Bravo
+    const old = { sourceId: 1, id: 'pos_2', stableId: 's-Delta', name: 'Delta' };
+    const asked = [];
+    t.list.isFavouriteKey = (key) => key;
+    t.list.favStore = () => ({ toggle: async (c) => asked.push(c.stableId) });
+    assert.equal(t.list.isFavorite(1, 'pos_2', old), t.list.favKey(old));
+    await t.list.toggleFavorite(1, 'pos_2', old);
+    assert.deepEqual(asked, ['s-Delta']);
+});

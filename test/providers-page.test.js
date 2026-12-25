@@ -695,3 +695,31 @@ test('#661: what is typed in one provider’s form stays when another card is op
     page.act('cancel', 'new'); // with no provider yet the card stays, empty
     assert.equal(field('new', 'url').value, '');
 });
+
+test('#661: a provider being tested is added once, though another card draws its form again meanwhile', async () => {
+    const list = { innerHTML: '', querySelectorAll: () => [] };
+    const context = vm.createContext({ console, setTimeout, clearTimeout, document: { getElementById: (id) => (id === 'providers-list' ? list : null) } });
+    context.window = context;
+    loadUi(context);
+    let answer, tests = 0, added = 0;
+    context.API = { sources: { testDetails: () => { tests++; return new Promise(r => { answer = r; }); }, create: async () => { added++; return {}; } } };
+    vm.runInContext(js('pages/ProvidersSettings.js'), context);
+    const page = new (vm.runInContext('ProvidersSettings', context))();
+    page.load = async () => page.render();
+    page.largePlaylistOk = async () => true;
+    page.refreshChannels = () => {};
+    page.readForm = () => ({ type: 'm3u', name: 'New', url: 'http://b.invalid/list.m3u', username: '', password: '', epgUrl: '', idOverlayUrl: '' });
+    const button = () => ({ disabled: false, closest: () => ({}) });
+    page.open.set('new', {});
+    const first = page.create(button());
+    page.render();
+    assert.match(list.innerHTML, /data-provider-action="save" data-id="new" disabled>/);
+    assert.match(list.innerHTML, /Testing the connection/);
+    await page.create(button());
+    answer({ success: true });
+    await first;
+    assert.deepEqual([tests, added], [1, 1]);
+    page.open.set('new', {});
+    page.render();
+    assert.doesNotMatch(list.innerHTML, /data-id="new" disabled/);
+});

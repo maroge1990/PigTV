@@ -62,7 +62,7 @@ function restoring(db: Db, sourceId: number): boolean {
 }
 
 /** A live row and the key its record uses. */
-interface KeyedRow { id: string; item_id: string; category_id: string | null; is_hidden: Flag; identity: string; key: string }
+interface KeyedRow { id: string; item_id: string; name: string | null; category_id: string | null; is_hidden: Flag; identity: string; key: string }
 
 /** What a source had before a sync wrote its rows: its groups, the channels on screen, and the groups an older server never imported. */
 export interface BeforeSync { groups: Set<string>; shown: Set<string>; neverImported: Set<string> }
@@ -76,7 +76,7 @@ export interface ListedGroup { categoryId: string; name: string; channels: numbe
  * (production lists some NBA League Pass channels twice; rehearsal, 30 Oct).
  */
 function keyedRows(db: Db, sourceId: number): KeyedRow[] {
-    const rows = db.prepare<[number], KeyedRow>(`SELECT p.id, p.item_id, p.category_id, p.is_hidden, ${IDENTITY} AS identity FROM playlist_items p
+    const rows = db.prepare<[number], KeyedRow>(`SELECT p.id, p.item_id, p.name, p.category_id, p.is_hidden, ${IDENTITY} AS identity FROM playlist_items p
         WHERE p.source_id = ? AND p.type = 'live' ORDER BY p.sort_order, p.id`).all(sourceId);
     const seen = new Map<string, number>();
     for (const r of rows) {
@@ -96,14 +96,29 @@ export function keysByRow(db: Db, sourceId: number): Map<string, string> {
 /**
  * #656: finds a channel by its group and key where the list has it now (its item id), or null when it is not listed there
  * any more. A page can be older than the list: a position it read may hold another channel since. Each source is read once.
+ *
+ * Lines of one group can share an address (heading lines with a made-up one), and only their order tells their keys apart.
+ * So the `name` the page shows decides among them: another name at that key is a rename only when no other line shares it.
  */
-export function finder(db: Db): (sourceId: number, categoryId: unknown, key: string) => string | null {
+export function finder(db: Db): (sourceId: number, categoryId: unknown, key: string, name?: unknown) => string | null {
     const at = (category: unknown, key: string) => `${category ?? ''}\u0000${key}`;
-    const lists = new Map<number, Map<string, string>>();
-    return (sourceId, categoryId, key) => {
+    const lists = new Map<number, { byKey: Map<string, KeyedRow>; sharing: Map<string, KeyedRow[]> }>();
+    return (sourceId, categoryId, key, name) => {
         let list = lists.get(sourceId);
-        if (!list) lists.set(sourceId, list = new Map(keyedRows(db, sourceId).map(r => [at(r.category_id, r.key), r.item_id])));
-        return list.get(at(categoryId, key)) ?? null;
+        if (!list) {
+            lists.set(sourceId, list = { byKey: new Map(), sharing: new Map() });
+            for (const r of keyedRows(db, sourceId)) {
+                list.byKey.set(at(r.category_id, r.key), r);
+                const same = at(r.category_id, r.identity), rows = list.sharing.get(same);
+                if (rows) rows.push(r); else list.sharing.set(same, [r]);
+            }
+        }
+        const row = list.byKey.get(at(categoryId, key));
+        if (row && (typeof name !== 'string' || row.name === name)) return row.item_id;
+        const rows = list.sharing.get(at(categoryId, row ? row.identity : key.replace(/#\d+$/, ''))) ?? [];
+        const named = rows.filter(r => r.name === name);
+        if (named[0] && named.length === 1) return named[0].item_id;
+        return row && rows.length === 1 ? row.item_id : null;
     };
 }
 

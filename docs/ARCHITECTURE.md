@@ -121,8 +121,8 @@ channels sit after each playlist sync (`after`, about 0.1 s on production's 19,0
 on 0347 is captured before its rows move. A group added by the provider after a source's first sync arrives hidden and is
 listed in `new_channel_groups` (`GET /api/channels/new-groups`, `POST …/new-groups/dismiss`; showing the group also takes it
 off), unless one of its channels was shown before (a renamed group).
-A settings page can be older than the list, so it names a channel by what lasts (#656): Manage content by group and `key` (the
-record's own, from the catalogue), Channel numbers and EPG matching by `stableId` (`listedChannel.mts`). One no longer listed is
+A settings page can be older than the list, so it names a channel by what lasts (#656): Manage content by group, `key` (the
+record's own, from the catalogue) and name (headings that share an address have keys only their order tells apart), Channel numbers and EPG matching by `stableId` (`listedChannel.mts`). One no longer listed is
 a 409 `channel-list-changed`, nothing is written, and the page reads the list again and keeps the other edits.
 
 ## Channel numbers

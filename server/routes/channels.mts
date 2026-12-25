@@ -14,10 +14,10 @@ const { getDb } = sqlite;
 const { bumpLibraryRev } = libraryRev;
 
 /** One thing to hide or show, as the web sends it (unchecked: a list may hold anything). */
-interface Item { sourceId: number | string; itemType: string; itemId: string; categoryId?: string | null; key?: string }
+interface Item { sourceId: number | string; itemType: string; itemId: string; categoryId?: string | null; key?: string; name?: string }
 
 /**
- * #656: the items as the list has them now. A channel sent with its group and `key` (GET /api/sources/:id/catalogue) is
+ * #656: the items as the list has them now. A channel sent with its group, `key` and name (GET /api/sources/:id/catalogue) is
  * found by those, wherever it sits; its item id is a list position that may hold another channel since the page was
  * read. Null when one is not listed there any more: nothing may be written then.
  */
@@ -26,7 +26,7 @@ function asListedNow(db: Db, items: Item[]): Item[] | null {
     const now: Item[] = [];
     for (const i of items) {
         if (i?.itemType !== 'channel' || typeof i.key !== 'string') { now.push(i); continue; }
-        const itemId = find(Number(i.sourceId), i.categoryId, i.key);
+        const itemId = find(Number(i.sourceId), i.categoryId, i.key, i.name);
         if (itemId === null) return null;
         now.push({ ...i, itemId });
     }
