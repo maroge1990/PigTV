@@ -303,7 +303,7 @@ class SportFollowSettings {
     async onChange(e) {
         const t = e.target;
         if (t.id === 'sport-follow-spoilers') { const on = t.checked; return this.save(s => ({ ...SportFollowModel.copy(s), spoilerFree: on })); }
-        if (t.dataset.addLeague !== undefined && t.value) { const sport = t.dataset.addLeague, league = t.value; return this.save(s => SportFollowModel.addLeague(s, sport, league)); }
+        if (t.dataset.addLeague !== undefined && t.value) { const sport = t.dataset.addLeague, league = t.value; return (this.removing = Promise.resolve(this.removing).catch(() => {}).then(() => this.save(s => SportFollowModel.addLeague(s, sport, league)))); } // after any removal still saving
         if (t.dataset.removeLeague !== undefined) return this.act({ act: 'league-remove', sport: t.dataset.removeLeague, league: t.value });
         if (t.dataset.act) return this.act(t.dataset);
         if (t.dataset.recordEvery !== undefined) return this.toggleRecording(t.dataset.sport, t.dataset.recordEvery, t.checked, t);

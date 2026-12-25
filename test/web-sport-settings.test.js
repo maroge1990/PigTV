@@ -640,3 +640,19 @@ test('#557: two competitions switched off at once: nothing is said to be removed
     await click({ act: 'league-remove', sport: 'Football', league: 'EPL' });
     assert.equal(ctx.toasts.length, said, 'already gone: nothing more is said');
 });
+
+test('#557: a league ticked again while removals are still saving ends followed', async () => {
+    let stored = { spoilerFree: false, sports: [{ sport: 'Football', leagues: ['EPL', 'Champions League', 'FA Cup'], teams: [] }] };
+    const pending = [];
+    const { settings, root } = panel({
+        'GET /sports/catalog': { sports: catalog }, 'GET /sports/follows': () => stored,
+        'PUT /sports/follows': (body) => new Promise(resolve => pending.push(() => resolve((stored = JSON.parse(JSON.stringify(body)))))),
+        'GET /recordings/rules': [], 'GET /sports/suggestions': { suggestions: [] }, 'GET /sports/names': { names: [] } });
+    await settings.load();
+    const change = (key, league) => root.listeners.change({ target: { dataset: { [key]: 'Football' }, value: league } });
+    const all = [change('removeLeague', 'Champions League'), change('removeLeague', 'FA Cup'), change('addLeague', 'FA Cup')];
+    for (let i = 0; i < 30; i++) { await settle(); pending.shift()?.(); }
+    await Promise.all(all);
+    assert.ok(stored.sports[0].leagues.includes('FA Cup'), 'ticked last');
+    assert.ok(!stored.sports[0].leagues.includes('Champions League'));
+});
