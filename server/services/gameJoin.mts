@@ -18,6 +18,8 @@ export interface GuideChannel {
 export interface GuideEvent {
     id: string; league: string; title: string; start: number; end: number; kind?: string | null | undefined;
     aliases?: string[] | undefined; channels?: GuideChannel[] | undefined;
+    /** Of one-day cricket, live on its reserve day (sportsClassify): the recording rules' reading only. */
+    resumed?: boolean | undefined;
 }
 type Side = NonNullable<ReturnType<typeof classify.parseSide>>;
 type Matchup = NonNullable<ReturnType<typeof classify.parseMatchup>>;
@@ -119,12 +121,15 @@ export function otherFormat({ game }: Prepared, { format }: ParsedEvent): boolea
     if (!format || !game.format) return false;
     return (({ t20i: 't20', 'first class': 'first-class', 'list a': 'list-a' } as Record<string, string>)[format] || format) !== game.format;
 }
+/** One-day cricket may go on the next day, its reserve day, and is over by this many hours after its start. */
+export const RESUMED_HOURS = 36;
+export const RESUMES = new Set(['t20', 'odi', 'list-a']);
 export function sameGame(prepared: Prepared, parsed: ParsedEvent): boolean {
     const { game } = prepared, { event } = parsed;
     if ((event.kind && event.kind !== 'event') || game.league !== event.league) return false;
     if (!Number.isFinite(event.start) || !Number.isFinite(event.end)) return false;
     if (isCricket(game.league)) {
-        const maximum = MATCH_HOURS[game.format!] || 12;
+        const maximum = event.resumed && RESUMES.has(game.format!) ? RESUMED_HOURS : MATCH_HOURS[game.format!] || 12; // #503
         const limit = game.start + maximum * H;
         const end = limit; // Cricket endDate is an envelope in the captures, not trusted match duration.
         if (event.end <= game.start || event.start >= end) return false;

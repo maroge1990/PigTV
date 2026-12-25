@@ -90,6 +90,8 @@ export interface SportEvent {
     airingTimes: Record<string, [number, number]>;
     /** Only the guide's flag calls it live, and ESPN lists no game of its competition at all (sportsClassify). */
     unlisted?: boolean;
+    /** A one-day cricket match going on the next day, its reserve day (sportsClassify). */
+    resumed?: boolean;
 }
 /** What a build makes; `rev`, `prep` and `overrun` are added on the serving thread. */
 export interface Built {
@@ -108,6 +110,7 @@ export interface ChannelOut {
 export interface EventOut {
     id: string; kind: Kind; title: string; aliases: string[]; league: string; start: number; end: number; live: boolean;
     channels: ChannelOut[]; rule?: Rule; match?: string; kindRule?: string;
+    resumed?: boolean; // the recording rules' own reading only (SportEvent.resumed)
 }
 export type Decorate = (channels: EventChannel[]) => void;
 export type UserId = number | string | null | undefined;
@@ -791,7 +794,8 @@ function finishEvent(item: MergedItem<EventAiring>, keywordOrder: Map<string, nu
         match: best.match,
         channels,
         airingTimes,
-        ...(item.airings.every(a => a.unlisted) ? { unlisted: true } : {})
+        ...(item.airings.every(a => a.unlisted) ? { unlisted: true } : {}),
+        ...(item.airings.some(a => a.resumed) ? { resumed: true } : {})
     };
 }
 
@@ -1345,6 +1349,7 @@ function eventOut(ev: SportEvent, now: number, isFav: FavTest, withRule = false,
         }))
     };
     if (withRule) { out.rule = ev.rule; out.match = ev.match; out.kindRule = ev.kindRule; }
+    if (forRules && ev.resumed) out.resumed = true;
     return out;
 }
 

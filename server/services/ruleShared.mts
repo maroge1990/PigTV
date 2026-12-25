@@ -58,7 +58,7 @@ export interface PriorHit { get(ruleId: number, identity: string): { schedule_id
 // What this module asks of modules not converted yet.
 export interface EventChannel { id: string | number; sourceId: number; stableId?: string | null; name: string; logo?: string | null; start?: number; end?: number;
     quality?: string | null; measured?: { label: string; fps?: number | null } | null; region?: string | null; homeFor?: string | null }
-export interface SportEvent { id: string; kind?: string; league?: string | null; title: string; aliases?: string[]; start: number; end: number; channels?: EventChannel[] }
+export interface SportEvent { id: string; kind?: string; league?: string | null; title: string; aliases?: string[]; start: number; end: number; channels?: EventChannel[]; resumed?: boolean }
 interface Dashboard {
     store(): ScoreStore;
 }

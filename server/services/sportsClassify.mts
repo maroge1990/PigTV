@@ -54,6 +54,8 @@ export interface Airing {
     channel?: { name?: string };
     /** Live by the guide's flag alone while ESPN lists no game of its competition at all (FixtureVerdict.unlisted). */
     unlisted?: boolean;
+    /** One-day cricket going on the next day, its reserve day (FixtureVerdict.resumed). */
+    resumed?: boolean;
 }
 /** An ESPN game or session (services/sportsFixtures.mts's snapshot); a team is each of its names, parsed. */
 export interface Fixture {
@@ -76,7 +78,7 @@ export interface LeagueFixtures {
     coverage?: { from: number; to: number; at: number | null } | null;
 }
 export type FixturesByLeague = ReadonlyMap<string, LeagueFixtures>;
-export interface FixtureVerdict { live: boolean; why: string; absence?: boolean; unlisted?: boolean }
+export interface FixtureVerdict { live: boolean; why: string; absence?: boolean; unlisted?: boolean; resumed?: boolean }
 /** Airings of one game, as mergeAirings groups them; `title`, `aliases` and `key` are set by finishItem. */
 export interface MergedItem<A extends Airing = Airing> {
     kind: Kind; why: string; league: string; start: number; end: number; airings: A[];
@@ -825,7 +827,7 @@ function resolveLive<A extends Airing>(airings: A[], fixturesByLeague?: Fixtures
                 // A "Live" title does not: a rebroadcast often copies it.
                 if (verdict?.unlisted && (flags & FLAGS.LIVE)) a.unlisted = true; // else it is a replay, and listed as one
                 if (verdict && !(verdict.absence && (flags & FLAGS.LIVE))) {
-                    if (verdict.live) { a.why = `${a.why}, ${verdict.why}`; first = a; } else { replay(a, verdict.why); }
+                    if (verdict.live) { a.why = `${a.why}, ${verdict.why}`; first = a; if (verdict.resumed) a.resumed = true; } else { replay(a, verdict.why); }
                     continue;
                 }
             }
@@ -1048,7 +1050,7 @@ function fixtureLiveVerdict(a: Airing, best: Fixture, kind: string): FixtureVerd
         && (a.flags! & FLAGS.LIVE) && !(a.flags! & FLAGS.PREVIOUSLY_SHOWN);
     const stillOn = oneDay && a.start < best.start + (best.hours || 0) * 60 * 60 * 1000;
     const resumed = oneDay && best.end && a.start >= best.start + DAY_MS / 2 && a.start < best.end;
-    if (!over && (near || multiDay || stillOn || resumed)) return { live: true, why: `ESPN: the ${kind} started ${espnWhen(best.start, tz)}` };
+    if (!over && (near || multiDay || stillOn || resumed)) return { live: true, why: `ESPN: the ${kind} started ${espnWhen(best.start, tz)}`, ...(resumed ? { resumed: true } : {}) };
     const deltaMs = a.start - best.start;
     // #528: ESPN has not set its time, only about the day: how far off the airing is says nothing, and the guide decides
     if (!over && best.unset && Math.abs(deltaMs) <= DAY_MS) return null;
