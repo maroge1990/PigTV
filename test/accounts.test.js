@@ -92,29 +92,72 @@ test('a deleted user takes along what only they had', async () => {
     }
 });
 
-test('sign-ins that come together are counted as they come, one password is checked at a time, and too many wait no longer', async () => {
-    let running = 0, most = 0, checks = 0;
-    const slow = async (password, hash) => {
+/** Sign in as each of `names` at once with the password check held until every one that will be refused has been. */
+async function together(names, refused) {
+    let running = 0, most = 0, checks = 0, left = refused, go;
+    const held = new Promise(r => { go = r; });
+    auth.configureLocalStrategy(db.users.getByUsername, async () => {
         checks++; most = Math.max(most, ++running);
-        await new Promise(r => setTimeout(r, 5));
-        running--; return auth.verifyPassword(password, hash);
-    };
-    auth.configureLocalStrategy(db.users.getByUsername, slow);
+        await held;
+        running--; return false;
+    });
+    const enough = setTimeout(go, 5000); // fewer were refused than should be: fail, don't hang
     try {
-        const all = await Promise.all(Array.from({ length: 40 }, () => call('POST', '/login', { username: 'owner', password: 'wrong' }, { as: null })));
-        assert.equal(all.filter(r => r.status === 401).length, 10);
-        assert.equal(all.filter(r => r.status === 429).length, 30);
-        assert.equal(checks, 10);
-        const names = await Promise.all(Array.from({ length: 40 }, (_, i) => call('POST', '/login', { username: `n${i}`, password: 'wrong' }, { as: null })));
-        assert.equal(names.filter(r => r.status === 401).length, 20);
-        assert.match(names.find(r => r.status === 429).body.error, /Too many sign-ins at once/);
-        assert.equal(checks, 30, 'a name nobody has goes the same way');
-        assert.equal(most, 1);
-        const again = await call('POST', '/login', { username: names[0].status === 429 ? 'n0' : 'n39', password: 'wrong' }, { as: null });
-        assert.equal(again.status, 401);
-    } finally { auth.configureLocalStrategy(db.users.getByUsername, auth.verifyPassword); }
+        const all = await Promise.all(names.map(async username => {
+            const r = await call('POST', '/login', { username, password: 'wrong' }, { as: null });
+            if (r.status === 429 && --left === 0) go();
+            return r;
+        }));
+        return { all, checks, most, wrong: all.filter(r => r.status === 401).length };
+    } finally { clearTimeout(enough); go(); auth.configureLocalStrategy(db.users.getByUsername, auth.verifyPassword); }
+}
+
+test('sign-ins that come together: one password is checked at a time, and one address has only a few waiting', async () => {
+    const names = Array.from({ length: 40 }, (_, i) => `n${i}`); // names nobody has go the same way
+    const got = await together(names, 35);
+    assert.deepEqual([got.wrong, got.checks, got.most], [5, 5, 1]);
+    const no = got.all.find(r => r.status === 429).body;
+    assert.deepEqual(no, { error: 'Too many sign-ins at once. Try again in a moment.', retryAfterSec: 5 });
+    assert.equal((await call('POST', '/login', { username: 'owner', password: 'secret1' }, { as: null })).status, 200, 'and then there is room again');
+});
+
+test('one address with many sign-ins waiting does not keep another out, and all of them together have a limit', async () => {
+    let go;
+    const held = new Promise(r => { go = r; });
+    auth.configureLocalStrategy(db.users.getByUsername, async () => { await held; return false; });
+    const ask = (from) => auth.authenticateCredentials({ username: 'x', password: 'y' }, from);
+    const enough = setTimeout(go, 5000);
+    try {
+        const first = Array.from({ length: 5 }, () => ask('a'));
+        assert.equal((await ask('a')).busy, true);
+        const rest = ['b', 'c', 'd'].flatMap(from => Array.from({ length: 5 }, () => ask(from)));
+        assert.equal((await ask('e')).busy, true, '20 in all');
+        go();
+        for (const r of await Promise.all([...first, ...rest])) assert.deepEqual(r, { user: false, message: 'Invalid credentials' });
+    } finally { clearTimeout(enough); go(); auth.configureLocalStrategy(db.users.getByUsername, auth.verifyPassword); }
+});
+
+test('failures and sign-ins still being checked count together, but only failures lock for the quarter hour', async () => {
+    for (let i = 0; i < 8; i++) assert.equal((await call('POST', '/login', { username: 'owner', password: 'wrong' }, { as: null })).status, 401);
+    const got = await together(Array(6).fill('owner'), 4);
+    assert.equal(got.wrong, 2);
+    assert.ok(got.all.filter(r => r.status === 429).every(r => r.body.retryAfterSec === 5), 'they may yet turn out right');
+    const locked = await call('POST', '/login', { username: ' owner ', password: 'secret1' }, { as: null });
+    assert.equal(locked.status, 429, 'spaces around the name give no further tries');
+    assert.ok(locked.body.retryAfterSec > 800);
     routes.loginFailures.clear('127.0.0.1|owner');
     for (let i = 0; i < 12; i++) assert.equal((await call('POST', '/login', { username: 'owner', password: 'secret1' }, { as: null })).status, 200, 'the right password is never held back');
+});
+
+test('a name from before the rules still signs in and can be edited; spaces typed around a new one do not matter', async () => {
+    const long = 'x'.repeat(80), passwordHash = await auth.hashPassword('secret1');
+    for (const username of [' old ', long]) {
+        const { id } = await db.users.create({ username, passwordHash, role: 'viewer' });
+        assert.equal((await call('POST', '/login', { username, password: 'secret1' }, { as: null })).status, 200);
+        assert.equal((await call('PUT', `/users/${id}`, { username, password: 'secret2', role: 'viewer' })).status, 200);
+        assert.equal((await db.users.getById(id)).username, username);
+    }
+    assert.equal((await call('POST', '/login', { username: 'owner ', password: 'secret1' }, { as: null })).status, 200);
 });
 
 test('a fault of the server\'s own is no failed sign-in', async () => {

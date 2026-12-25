@@ -6,7 +6,7 @@
  * counters is harmless. Nothing here needs a dependency or a database.
  *
  * Usage: check(key) says whether the key is over its limit right now; record(key)
- * counts one event; undo(key) takes the newest back; clear(key) forgets it (e.g. after a successful login).
+ * counts one event; count(key) says how many count now; clear(key) forgets it (e.g. after a successful login).
  * Splitting check from record lets a caller count only the events that matter,
  * such as failed logins, rather than every request.
  */
@@ -19,7 +19,7 @@ export interface Limiter {
     prune(key: string): number[] | null;
     check(key: string): { blocked: boolean; retryAfterSec: number };
     record(key: string): void;
-    undo(key: string): void;
+    count(key: string): number;
     clear(key: string): void;
     size(): number;
 }
@@ -60,11 +60,7 @@ export function createLimiter({ windowMs, max, now = Date.now, maxKeys = 10000 }
             list.push(now());
         },
 
-        /** Take back the newest one: it turned out not to count. */
-        undo(key) {
-            const list = events.get(key);
-            if (list && list.pop() !== undefined && !list.length) events.delete(key);
-        },
+        count(key) { return limiter.prune(key)?.length ?? 0; },
 
         clear(key) { events.delete(key); },
 

@@ -14,7 +14,9 @@ const router = express.Router();
 // one person's mistakes never block someone else, and never on X-Forwarded-For,
 // which a client can set to anything.
 const loginFailures = createLimiter({ windowMs: 15 * 60 * 1000, max: 10 });
-const loginKey = (req: Request): string => `${req.socket?.remoteAddress || 'unknown'}|${String(req.body?.username || '').toLowerCase()}`;
+const loginKey = (req: Request): string => `${req.socket?.remoteAddress || 'unknown'}|${String(req.body?.username || '').trim().toLowerCase()}`;
+const beingChecked = new Map<string, number>(); // key -> sign-ins whose answer is not known yet: they may all be failures
+const IN_A_MOMENT = 'Too many sign-ins at once. Try again in a moment.';
 
 // How sign-in and bearer tokens find users (server/auth.mts)
 auth.configureLocalStrategy(
@@ -115,13 +117,14 @@ router.post('/login', (req, res, next) => {
         return res.status(429).json({ error: 'Too many failed sign-in attempts. Try again later.', retryAfterSec });
     }
 
-    loginFailures.record(key); // counted as it comes in, and taken back when it was none
-    auth.authenticateCredentials(req.body).then(({ user, message, busy }) => {
-        if (busy) {
-            loginFailures.undo(key);
-            return res.set('Retry-After', '5').status(429).json({ error: message, retryAfterSec: 5 });
-        }
+    const checking = beingChecked.get(key) ?? 0;
+    if (loginFailures.count(key) + checking >= loginFailures.max) return void res.set('Retry-After', '5').status(429).json({ error: IN_A_MOMENT, retryAfterSec: 5 });
+
+    beingChecked.set(key, checking + 1);
+    auth.authenticateCredentials(req.body, req.socket?.remoteAddress).then(({ user, message, busy }) => {
+        if (busy) return res.set('Retry-After', '5').status(429).json({ error: IN_A_MOMENT, retryAfterSec: 5 });
         if (!user) {
+            loginFailures.record(key);
             return res.status(401).json({ error: message || 'Invalid credentials' });
         }
         loginFailures.clear(key);
@@ -138,9 +141,11 @@ router.post('/login', (req, res, next) => {
             }
         });
     }).catch((err) => {
-        loginFailures.undo(key);
         console.error('Login error:', err);
         res.status(500).json({ error: 'Server error' });
+    }).finally(() => {
+        const left = beingChecked.get(key)! - 1;
+        if (left) beingChecked.set(key, left); else beingChecked.delete(key);
     });
 });
 
@@ -244,7 +249,8 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, async (req, res) =
 
         const updates: Partial<User> = {};
 
-        if (asked) {
+        // the web's form sends the name whether or not it was changed: one from before these rules stays usable
+        if (asked && asked !== (await db.users.getById(id))?.username) {
             const username = nameOf(asked);
             if (!username) return res.status(400).json({ error: NO_NAME });
             updates.username = username;

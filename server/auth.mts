@@ -71,14 +71,22 @@ export function configureJwtStrategy(getUserById: ById): void {
 
 /**
  * Passwords are checked one at a time: each takes tens of milliseconds of the thread that also serves every stream. With
- * this many waiting, another is not taken on.
+ * this many waiting, or this many from one address, another is not taken on: one address never holds the others up.
  */
 const MAX_WAITING = 20;
+const MAX_WAITING_EACH = 5;
 let waiting = 0;
+const waitingFrom = new Map<string, number>();
 let last: Promise<unknown> = Promise.resolve();
-function inTurn<T>(check: () => Promise<T>): Promise<T> {
+const isFull = (from: string): boolean => waiting >= MAX_WAITING || (waitingFrom.get(from) ?? 0) >= MAX_WAITING_EACH;
+function inTurn<T>(from: string, check: () => Promise<T>): Promise<T> {
     waiting++;
-    const mine = last.then(check).finally(() => { waiting--; });
+    waitingFrom.set(from, (waitingFrom.get(from) ?? 0) + 1);
+    const mine = last.then(check).finally(() => {
+        waiting--;
+        const left = waitingFrom.get(from)! - 1;
+        if (left) waitingFrom.set(from, left); else waitingFrom.delete(from);
+    });
     last = mine.catch(() => {});
     return mine;
 }
@@ -90,14 +98,15 @@ const NO_HASH = '$2b$10$fG6IyQKU/MTd44gWeKKHsen6tsarzdCiD1eOZkYom8W2g5ZN55unq';
  * from the JSON body; either missing (or not text) is "Missing credentials", an unknown user
  * or a wrong password "Invalid credentials". Resolves { user } or
  * { user: false, message }, with `busy` when it was not looked at; a lookup or bcrypt failure rejects (a 500).
+ * `from`: the address it came from. A name is looked up as typed, then without spaces around it, as new names are kept.
  */
-export async function authenticateCredentials(body: { username?: unknown; password?: unknown } | null | undefined): Promise<{ user: User; message?: undefined; busy?: undefined } | { user: false; message: string; busy?: boolean }> {
+export async function authenticateCredentials(body: { username?: unknown; password?: unknown } | null | undefined, from = 'unknown'): Promise<{ user: User; message?: undefined; busy?: undefined } | { user: false; message: string; busy?: boolean }> {
     const username = body?.username;
     const password = body?.password;
     if (!username || !password || typeof username !== 'string' || typeof password !== 'string') return { user: false, message: 'Missing credentials' };
-    if (waiting >= MAX_WAITING) return { user: false, message: 'Too many sign-ins at once. Try again in a moment.', busy: true };
-    return inTurn(async () => {
-        const user = await lookupByUsername(username);
+    if (isFull(from)) return { user: false, message: 'Too many sign-ins at once. Try again in a moment.', busy: true };
+    return inTurn(from, async () => {
+        const user = await lookupByUsername(username) || (username.trim() !== username ? await lookupByUsername(username.trim()) : null);
         const isValid = await checkPassword(password, user?.passwordHash || NO_HASH);
         if (!user?.passwordHash || !isValid) return { user: false, message: 'Invalid credentials' };
         return { user };
