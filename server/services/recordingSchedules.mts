@@ -8,7 +8,8 @@ import { getDb } from '../db/sqlite.mts';
 import * as streamCoordinator from './streamCoordinator.mts';
 import { bareChannelId } from './channelIds.mts';
 import { recordingWindow, stopOf } from './recordingWindow.mts';
-import { noteAiring, followedFrom, wasAt, normTitle } from './recordingGuideStart.mts';
+import { noteAiring, followedFrom, wasAt, normTitle, tvgIdFor } from './recordingGuideStart.mts';
+import { isNoTitle } from './programmeFields.mts';
 import { clashOutcome, shutOut, waitsNow } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
 import * as recordingRows from './recordingRows.mts'; // R6, #217: rows as the API lists them
 import { programmeImage, channelLogo, withImage, withEndView, withTeams } from './recordingRows.mts';
@@ -177,6 +178,7 @@ async function scheduleFromProgram({
             // stamped afterwards (a later stamp could take a row it only found)
             rule_id: Number.isInteger(ruleId) ? ruleId : null
         }, joined);
+        if (ruleId === null && isNoTitle(title) && !isListedAs(created, title!)) scheduledDb.setUntitled(created.id); // #644
         // R6: the programme's artwork, when the guide has it.
         const image = programmeImage(sourceId, channelItemId, programStart);
         if (image) {
@@ -199,6 +201,12 @@ async function scheduleFromProgram({
         if (entry && !entry.stopRequested) armHardStop(lengthened, entry);
     }
     return answer;
+}
+
+/** Whether the guide has a programme really called this at the booking's time. */
+function isListedAs(s: ScheduledRow, title: string): boolean {
+    const guide = tvgIdFor(getDb(), s);
+    return Boolean(guide && getDb().prepare('SELECT 1 FROM epg_live WHERE channel_id = ? AND start_time = ? AND lower(trim(title)) = ?').get(guide, s.program_start, title.trim().toLowerCase()));
 }
 
 /** Two of the engine's ticks: what ends sooner may be over before one starts it. */

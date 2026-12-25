@@ -42,7 +42,8 @@ import type { Flag } from '../db/types.mts';
 import type { ScoreStore } from './recordingGuideEnd.mts';
 import { settleHomes, move, countryOf } from './recordingHome.mts';
 import type { HomeAsk } from './recordingHome.mts';
-import { NO_TITLE } from './programmeFields.mts';
+import { isNoTitle } from './programmeFields.mts';
+import { tvgIdFor } from './recordingGuideStart.mts';
 import { sportCandidates, recordingLeagues, gameCandidates, sharedIds, teamMatcher, teamLeagues, teamCandidates, seriesCandidates, joinRefused, isOfAnother, isLate } from './ruleCandidates.mts';
 import type { Pass } from './ruleCandidates.mts';
 import { priorHits, pairGames, pairSport, providerOff, notListed, pairEvents, resolveEpisodes, pairAirings, noteFixture } from './rulePairing.mts';
@@ -502,7 +503,6 @@ function validate(body: RuleBody = {}, { scheduled = null, now = Date.now() }: A
         const sourceId = Number(body.sourceId);
         const channelId = body.channelId === undefined || body.channelId === null ? '' : bareChannelId(body.channelId);
         if (!Number.isInteger(sourceId) || sourceId <= 0 || !channelId) return { error: 'a series rule needs sourceId and channelId' };
-        if (match.toLowerCase() === NO_TITLE.toLowerCase()) return { error: 'the guide has no title for this programme, so its other episodes cannot be found' }; // #638
         // `stableId` (optional): the channel's identity as the client listed it: it alone decides, never the position, which
         // may be another channel's since a sync
         if (body.stableId !== undefined && body.stableId !== null && !(typeof body.stableId === 'string' && body.stableId.trim())) return { error: 'stableId must be a channel id' };
@@ -512,10 +512,18 @@ function validate(body: RuleBody = {}, { scheduled = null, now = Date.now() }: A
             : db().prepare<unknown[], { item_id: string; stable_id: string | null; name: string }>(`SELECT item_id, stable_id, name FROM playlist_items WHERE source_id = ? AND type = 'live' AND (item_id = ? OR stable_id = ?) LIMIT 1`)
                 .get(sourceId, channelId, channelId);
         if (!row) return { error: 'that channel is not in the playlist' };
+        // #638, #644: unless one there is really called that
+        if (isNoTitle(match) && !isInGuide(sourceId, row, match)) return { error: 'the guide has no title for this programme, so its other episodes cannot be found' };
         Object.assign(rule, { source_id: sourceId, channel_item_id: row.item_id, channel_stable_id: row.stable_id || null,
             channel_name: typeof body.channelName === 'string' && body.channelName.trim() ? body.channelName.trim().slice(0, 200) : row.name });
     }
     return { rule };
+}
+
+/** Whether the guide has a programme of this title on the channel. */
+function isInGuide(sourceId: number, row: { item_id: string; stable_id: string | null }, title: string): boolean {
+    const guide = tvgIdFor(db(), { source_id: sourceId, channel_item_id: row.item_id, channel_stable_id: row.stable_id, guide_id: null });
+    return Boolean(guide && db().prepare('SELECT 1 FROM epg_live WHERE channel_id = ? AND lower(trim(title)) = ? LIMIT 1').get(guide, title.trim().toLowerCase()));
 }
 
 /** #272: a rule schedules from the sport event list and fixtures: if they sat idle, refresh them now. */

@@ -295,6 +295,10 @@ function initSchema() {
     db.exec('CREATE TABLE IF NOT EXISTS schedule_joined (schedule_id INTEGER PRIMARY KEY, cut INTEGER NOT NULL DEFAULT 0)');
     ifTables(db, `CREATE TRIGGER IF NOT EXISTS schedule_joined_gone AFTER DELETE ON scheduled_recordings
             BEGIN DELETE FROM schedule_joined WHERE schedule_id = OLD.id; END;`); /* a partial test db */
+    // #644: the bookings of a programme the guide has no title for, whose title is only the words it is shown by (NO_TITLE). Older builds ignore the table.
+    db.exec('CREATE TABLE IF NOT EXISTS schedule_untitled (schedule_id INTEGER PRIMARY KEY)');
+    ifTables(db, `CREATE TRIGGER IF NOT EXISTS schedule_untitled_gone AFTER DELETE ON scheduled_recordings
+            BEGIN DELETE FROM schedule_untitled WHERE schedule_id = OLD.id; END;`); /* a partial test db */
     // ... and whether a viewer has changed a rule's booking since (its start early or finish late): then no rule cancels it for its game's new date
     addColumn(db, 'ALTER TABLE schedule_rule_made ADD COLUMN changed INTEGER NOT NULL DEFAULT 0');
     ifTables(db, `CREATE TRIGGER IF NOT EXISTS schedule_fixture_gone AFTER DELETE ON scheduled_recordings
@@ -498,6 +502,14 @@ const scheduled = {
     /** Whether a booking is a join, over or not; not one that was cancelled: that was somebody's word on the game. */
     isJoin(id: number): boolean {
         return Boolean(getDb().prepare(`SELECT 1 FROM scheduled_recordings s WHERE s.id = ? AND ${JOINED}`).get(id));
+    },
+
+    /** #644: its programme has no title in the guide; what it is called is no programme's name. */
+    setUntitled(id: number): void {
+        getDb().prepare('INSERT OR IGNORE INTO schedule_untitled (schedule_id) VALUES (?)').run(id);
+    },
+    isUntitled(id: number): boolean {
+        return Boolean(getDb().prepare('SELECT 1 FROM schedule_untitled WHERE schedule_id = ?').get(id));
     },
 
     /** #598: whether the server ended it for lack of space. */

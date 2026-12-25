@@ -8,7 +8,8 @@
  *     a start within MATCH_WINDOW_MS of the schedule's start, and the same title once case,
  *     punctuation and "Live"/"(Live)" are ignored. With no title match, a programme that starts
  *     within SAME_START_MS is taken as the same slot renamed. Nothing else (an adjacent programme
- *     has a different start), and no match means no change.
+ *     has a different start), and no match means no change. #644: one without a title is matched by its slot alone: at its
+ *     start, else the only one without a title near it, when that is on for most of the booking's own time.
  *   - Never before the end the schedule was made with (`program_end_original`, set the first time
  *     an end moves): a guide that shortens a programme does not cut a recording short. A later
  *     correction back down returns it towards that original end.
@@ -44,7 +45,7 @@ export type { Competitor };
 export type Game = SourceGame;
 /** What the recorder reads of the score store. */
 export type ScoreStore = Pick<ReadStore, 'catalog' | 'latest' | 'game'>;
-interface Programme { title: string; start_time: number; end_time: number }
+interface Programme { title: string | null; start_time: number; end_time: number }
 export interface GuideMove { id: number; from: number; to: number; guideEnd: number | null; start?: number }
 /** How a listed schedule ends (C-M, #217). */
 export interface EndView { endsWith: 'event' | 'guide'; stopsAt: number; overrun?: boolean }
@@ -56,16 +57,19 @@ const MAX_EXTENSION_MS = 3 * 60 * 60 * 1000;
  * Pure: where `schedule` should end given the programmes on its channel around its start, or
  * null for no change. `schedule` has program_start, program_end, program_end_original, title.
  */
-function guideEndFor(schedule: ScheduledRow, programmes: Programme[]) {
+function guideEndFor(schedule: ScheduledRow, programmes: Programme[], untitled = false) {
     const original = schedule.program_end_original ?? schedule.program_end;
     const near = programmes.filter(p => Math.abs(p.start_time - schedule.program_start) <= MATCH_WINDOW_MS && p.end_time > p.start_time);
     const title = normTitle(schedule.title);
-    const byTitle = near.filter(p => normTitle(p.title) === title)
+    const byTitle = near.filter(p => !untitled && normTitle(p.title) === title)
         .sort((a, b) => Math.abs(a.start_time - schedule.program_start) - Math.abs(b.start_time - schedule.program_start));
-    const match = byTitle[0] || near.find(p => Math.abs(p.start_time - schedule.program_start) <= SAME_START_MS);
+    const nameless = untitled ? near.filter(p => !p.title?.trim()) : [];
+    const together = (p: Programme): number => Math.min(p.end_time, original) - Math.max(p.start_time, schedule.program_start);
+    const match = byTitle[0] || near.find(p => Math.abs(p.start_time - schedule.program_start) <= SAME_START_MS)
+        || (nameless.length === 1 && together(nameless[0]!) > (original - schedule.program_start) / 2 ? nameless[0] : undefined);
     if (!match) return null;
     const end = Math.min(Math.max(match.end_time, original), original + MAX_EXTENSION_MS);
-    return end === schedule.program_end ? null : { end, original, guideEnd: match.end_time, title: match.title };
+    return end === schedule.program_end ? null : { end, original, guideEnd: match.end_time };
 }
 
 /** Apply followStart, then guideEndFor, to every pending/running schedule. Returns [{ id, from, to, guideEnd }] (the end), with `start` when that moved. */
@@ -84,7 +88,7 @@ function apply({ now = Date.now(), db = getDb() }: { now?: number; db?: Db } = {
             SELECT title, start_time, end_time FROM epg_live
             WHERE channel_id = ? AND start_time BETWEEN ? AND ?
         `).all(tvg, s.program_start - MATCH_WINDOW_MS, s.program_start + MATCH_WINDOW_MS);
-        const next = guideEndFor(s, programmes);
+        const next = guideEndFor(s, programmes, scheduledDb.isUntitled(s.id));
         if (!next) {
             if (moved.start) changes.push({ id: s.id, from: booked.program_end, to: s.program_end, guideEnd: null, ...moved });
             continue;

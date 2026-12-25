@@ -67,7 +67,8 @@ export async function pairSport(rule: Rule, candidates: AiringCandidate[], now: 
 // Schedules a candidate may already be: not cancelled, or cancelled but made by a rule (what the
 // viewer cancelled must not come back - from any rule).
 const SCHEDULE_COLUMNS = `id, source_id, channel_item_id, channel_stable_id, title, program_start, program_end, status, rule_id, sport_game_id, (SELECT game_id FROM schedule_fixture f WHERE f.schedule_id = s.id) AS fixture_id, ${JOINED} AS joined, ${NO_ROOM} AS no_room`;
-const LIVE_OR_RULE = `(status <> 'cancelled' OR rule_id IS NOT NULL)`;
+// #644: never one of a programme without a title, whatever a rule's own is called.
+const LIVE_OR_RULE = `((status <> 'cancelled' OR rule_id IS NOT NULL) AND s.id NOT IN (SELECT schedule_id FROM schedule_untitled))`;
 
 // D-88: a disabled provider's channels are only out of the lists. What is booked on one stays as it is (the guide no longer
 // says anything about it: it has not moved to the channel that is still listed), and nothing new is booked there.
