@@ -92,6 +92,15 @@ export function planLinks(existing: LinkRow[], fresh: Pick<Candidate | SiblingCa
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
+/** #610: how long a relink works before it lets waiting requests in; a test makes it 0, a pause at every step. */
+export const tuning = { sliceMs: 20 };
+type Pace = () => Promise<void> | undefined;
+/** Asked between two steps of the work: a promise to await once the slice is used up, else nothing. */
+function pacer(): Pace {
+    let from = performance.now();
+    return () => performance.now() - from < tuning.sliceMs ? undefined : tick().then(() => { from = performance.now(); });
+}
+
 function providers(): { all: Provider[]; primaries: Provider[]; backups: Provider[] } {
     // I-4 (#273): the sources' one parsed, frozen list (db.sources.listParsed); read only.
     const all = (dbApi.sources.listParsed() as Provider[]).filter(s => s && s.type !== 'epg');
@@ -102,10 +111,10 @@ function providers(): { all: Provider[]; primaries: Provider[]; backups: Provide
     };
 }
 
-/** The listed live channels of a primary source (linked siblings included), one per identity, describe()'d. */
-export function visibleChannels(sourceId: number): PrimaryChannel[] {
+/** The listed live channel rows of a primary source. */
+function visibleRows(sourceId: number) {
     const db: Db = getDb();
-    const rows = db.prepare<[number], { source_id: number; item_id: string; stable_id: string | null; channel_key: string; name: string; tvg_id: string | null;
+    return db.prepare<[number], { source_id: number; item_id: string; stable_id: string | null; channel_key: string; name: string; tvg_id: string | null;
         category_id: string | null; category_name: string | null; number: number | null }>(`
         SELECT p.source_id, p.item_id, p.stable_id, COALESCE(p.stable_id, p.item_id) AS channel_key,
                p.name, p.tvg_id, p.category_id, c.name AS category_name, n.number
@@ -115,34 +124,52 @@ export function visibleChannels(sourceId: number): PrimaryChannel[] {
         WHERE ${LISTED_SQL} AND p.source_id = ?
         ORDER BY COALESCE(p.sort_order, 999999999), p.name, p.id
     `).all(sourceId);
-    const rawMap: Map<string | null, RawRow> = rawChannels.loadMap(sourceId);
+}
+
+type VisibleRow = ReturnType<typeof visibleRows>[number];
+
+/** One row of them into `byKey`, one channel per identity, describe()'d. */
+function addVisible(byKey: Map<string, PrimaryChannel>, r: VisibleRow, rawMap: Map<string | null, RawRow>): void {
+    const had = byKey.get(r.channel_key);
+    if (had) { had.categoryIds.add(r.category_id); return; }
+    const tvgId = epgMapping.effectiveTvgId(r.source_id, r.stable_id, r.item_id, r.tvg_id);
+    byKey.set(r.channel_key, {
+        ...describe({ name: r.name, group: r.category_name, tvgId, raw: rawMap.get(streamIdOf(r.stable_id)) }),
+        sourceId: r.source_id, key: r.channel_key, itemId: r.item_id, tvgId,
+        categoryId: r.category_id, categoryName: r.category_name, number: r.number ?? null,
+        categoryIds: new Set([r.category_id])
+    });
+}
+
+/** The listed live channels of a primary source (linked siblings included), one per identity, describe()'d. */
+export function visibleChannels(sourceId: number): PrimaryChannel[] {
+    const rows = visibleRows(sourceId), rawMap: Map<string | null, RawRow> = rawChannels.loadMap(sourceId);
     const byKey = new Map<string, PrimaryChannel>();
-    for (const r of rows) {
-        const had = byKey.get(r.channel_key);
-        if (had) { had.categoryIds.add(r.category_id); continue; }
-        const tvgId = epgMapping.effectiveTvgId(r.source_id, r.stable_id, r.item_id, r.tvg_id);
-        byKey.set(r.channel_key, {
-            ...describe({ name: r.name, group: r.category_name, tvgId, raw: rawMap.get(streamIdOf(r.stable_id)) }),
-            sourceId: r.source_id, key: r.channel_key, itemId: r.item_id, tvgId,
-            categoryId: r.category_id, categoryName: r.category_name, number: r.number ?? null,
-            categoryIds: new Set([r.category_id])
-        });
-    }
+    for (const r of rows) addVisible(byKey, r, rawMap);
     return [...byKey.values()];
 }
 
 type NewLink = Omit<LinkRow, 'id'> & { id: number | null };
 
-/** Rewrite every row of one provider (or one primary's siblings) in one transaction. */
-function writeRows(where: string, params: number[], rows: NewLink[]): void {
+const COLUMNS = ['primary_source_id', 'primary_key', 'backup_source_id', 'backup_stream_id', 'method', 'status', 'rank', 'score', 'updated_at', 'backup_identity'] as const;
+
+/** Make the rows of one provider (or one primary's siblings), now `existing`, these, in one transaction. #610: only those that differ are written. */
+function writeRows(existing: LinkRow[], rows: NewLink[]): void {
     const db: Db = getDb();
     const insert = db.prepare(`
         INSERT INTO channel_links (id, primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, score, updated_at, backup_identity)
         VALUES (@id, @primary_source_id, @primary_key, @backup_source_id, @backup_stream_id, @method, @status, @rank, @score, @updated_at, @backup_identity)
     `);
+    const had = new Map(existing.map(r => [r.id, r]));
+    const same = new Set<number>();
+    for (const r of rows) {
+        const was = r.id == null ? undefined : had.get(r.id);
+        if (was && COLUMNS.every(c => was[c] === r[c])) same.add(was.id);
+    }
+    const drop = db.prepare('DELETE FROM channel_links WHERE id = ?');
     db.transaction(() => {
-        db.prepare(`DELETE FROM channel_links WHERE ${where}`).run(...params);
-        for (const r of rows) insert.run(r);
+        for (const r of existing) if (!same.has(r.id)) drop.run(r.id);
+        for (const r of rows) if (r.id == null || !same.has(r.id)) insert.run(r);
     })();
     libraryRev.bumpLineupRev(); // 0894: siblings decide visibility
 }
@@ -224,12 +251,28 @@ function changedLinks(): Map<number, { backupSourceId: number; pending: boolean;
 const namesAgree = (p: PrimaryChannel, c: Candidate | SiblingCandidate): boolean => c.method === 'raw-name'
     || (!!plainName(p.name) && spelling(p.name) === spelling(c.row.f.name) && (!p.region || !c.row.f.region || p.region === c.row.f.region));
 
+const noCounts = (): StatusCounts => ({ auto: 0, pending: 0, approved: 0, manual: 0, rejected: 0, broken: 0 });
+
 /** Plan and write the links of one provider. `candidates(p)` gives a channel's fresh candidates. */
-function commit({ where, params, backupSourceId, channels, candidates, exists, identity = () => null, now }: {
-    where: string; params: number[]; backupSourceId: number; channels: PrimaryChannel[]; now: number;
+async function commit({ where, params, backupSourceId, channels, candidates, exists, identity = () => null, now, pace }: {
+    where: string; params: number[]; backupSourceId: number; channels: PrimaryChannel[]; now: number; pace: Pace;
     candidates: (p: PrimaryChannel) => (Candidate | SiblingCandidate)[]; exists: (streamId: string) => boolean;
     identity?: (streamId: string) => string | null;
-}): StatusCounts {
+}): Promise<StatusCounts> {
+    // #610: the matching, which takes long, in slices. The stored links are read only after it, and planned and written without
+    // a pause: what a person approves, rejects or links meanwhile is read, not overwritten.
+    const found: { p: PrimaryChannel; fresh: (Candidate | SiblingCandidate)[]; matched: Set<string> }[] = [];
+    for (const p of channels) {
+        await pace();
+        const fresh = candidates(p);
+        found.push({ p, fresh, matched: new Set(fresh.filter(c => c.status === 'auto' && namesAgree(p, c)).map(c => c.streamId)) });
+    }
+    await tick(); // what follows is one piece: it starts a slice of its own
+    // a provider deleted, or given the other role, during a pause: nothing is written for it
+    const stands = providers();
+    const primaries = new Set(stands.primaries.map(s => s.id));
+    if (params.length === 1 && !stands.backups.some(s => s.id === backupSourceId)) return noCounts();
+    if (!primaries.size) return noCounts();
     const db: Db = getDb();
     const existing = db.prepare<number[], LinkRow>(`SELECT * FROM channel_links WHERE ${where}`).all(...params);
     const byChannel = new Map<string, LinkRow[]>();
@@ -239,7 +282,7 @@ function commit({ where, params, backupSourceId, channels, candidates, exists, i
         byChannel.get(k)!.push(r);
     }
     const out: NewLink[] = [];
-    const counts: StatusCounts = { auto: 0, pending: 0, approved: 0, manual: 0, rejected: 0, broken: 0 };
+    const counts = noCounts();
     const emit = (primarySourceId: number, primaryKey: string, planned: PlannedLink[], said: (r: PlannedLink) => string | null): void => rankedOrder(planned).forEach(([r, rank]) => {
         counts[r.status] = (counts[r.status] || 0) + 1;
         out.push({
@@ -248,10 +291,9 @@ function commit({ where, params, backupSourceId, channels, candidates, exists, i
             score: r.score ?? null, updated_at: r.updated_at ?? now, backup_identity: said(r)
         });
     });
-    for (const p of channels) {
+    for (const { p, fresh, matched } of found) {
+        if (!primaries.has(p.sourceId)) continue;
         const k = `${p.sourceId}\u0000${p.key}`;
-        const fresh = candidates(p);
-        const matched = new Set(fresh.filter(c => c.status === 'auto' && namesAgree(p, c)).map(c => c.streamId));
         const rows = byChannel.get(k) || [];
         // What a stream was when it was linked stays noted, whatever it is now, unless it matches by its name too: a person's link
         // outlives the change, and (#581) a provider can give the number to another channel and leave the old guide id on it.
@@ -269,66 +311,92 @@ function commit({ where, params, backupSourceId, channels, candidates, exists, i
         emit(rows[0]!.primary_source_id, rows[0]!.primary_key, planLinks(rows, links as Candidate[], exists, now),
             p => rows.find(r => r.backup_stream_id === p.backup_stream_id)?.backup_identity ?? null);
     }
-    writeRows(where, params, out);
+    guardMembership(() => writeRows(existing, out)); // compared around the write alone: a person can change a sibling in a pause
     return counts;
 }
 
-const CHUNK = 5000;
+const CHUNK = 2000;
 
 interface StoredBackup {
     stream_id: string; name: string; category_name: string | null; tvg_id: string | null; overlay_tvg_id: string | null;
     region: string | null; quality: string | null; is_event: Flag; streamId: string; f: Features;
 }
 
-/** A backup's channels, describe()'d, with region/quality/is_event written back where they changed. */
-async function loadBackup(sourceId: number): Promise<StoredBackup[]> {
+/** A backup's channels, describe()'d, with region/quality/is_event written back where they changed. Read and described in slices. */
+async function loadBackup(sourceId: number, pace: Pace): Promise<StoredBackup[]> {
     const db: Db = getDb();
-    const rows = db.prepare<[number], StoredBackup>(`
+    const page = db.prepare<[number, string, number], StoredBackup>(`
         SELECT stream_id, name, category_name, tvg_id, overlay_tvg_id, region, quality, is_event
-        FROM backup_channels WHERE source_id = ?
-    `).all(sourceId);
-    const rawMap: Map<string | null, RawRow> = rawChannels.loadMap(sourceId);
+        FROM backup_channels WHERE source_id = ? AND stream_id > ? ORDER BY stream_id LIMIT ?
+    `);
+    const rawMap: Map<string | null, RawRow> = await rawChannels.loadMapInSlices(sourceId, pace);
     const update = db.prepare('UPDATE backup_channels SET region = ?, quality = ?, is_event = ? WHERE source_id = ? AND stream_id = ?');
-    for (let i = 0; i < rows.length; i += CHUNK) {
-        const changed: StoredBackup[] = [];
-        for (const r of rows.slice(i, i + CHUNK)) {
+    const rows: StoredBackup[] = [];
+    for (let after = ''; ;) {
+        await pace();
+        const some = page.all(sourceId, after, CHUNK), changed: StoredBackup[] = [];
+        for (const r of some) {
+            await pace();
             r.streamId = r.stream_id;
             r.f = describe({ name: r.name, group: r.category_name, tvgId: r.tvg_id, overlayTvgId: r.overlay_tvg_id, raw: rawMap.get(String(r.stream_id)) });
-            const ev = r.f.event ? 1 : 0;
-            if (r.region !== r.f.region || r.quality !== r.f.quality || r.is_event !== ev) changed.push(r);
+            if (r.region !== r.f.region || r.quality !== r.f.quality || r.is_event !== (r.f.event ? 1 : 0)) changed.push(r);
+            rows.push(r);
         }
         if (changed.length) {
             db.transaction(() => { for (const r of changed) update.run(r.f.region, r.f.quality, r.f.event ? 1 : 0, sourceId, r.stream_id); })();
         }
-        await tick();
+        if (some.length < CHUNK) return rows;
+        after = some.at(-1)!.stream_id;
     }
-    return rows;
 }
 
 function allVisible(primaries: Provider[]): PrimaryChannel[] {
     return primaries.flatMap(s => visibleChannels(s.id));
 }
 
-async function linkBackup(backup: Provider, channels: PrimaryChannel[], now: number): Promise<StatusCounts> {
-    const rows = await loadBackup(backup.id);
-    const idx = indexBackup(rows);
-    const listed = new Map(rows.map((r): [string, string] => [String(r.stream_id), identityOf(r)]));
+/** allVisible for a relink, in slices. */
+async function allVisibleInSlices(primaries: Provider[], pace: Pace): Promise<PrimaryChannel[]> {
+    const all: PrimaryChannel[] = [];
+    for (const s of primaries) {
+        await pace();
+        const rows = visibleRows(s.id), rawMap: Map<string | null, RawRow> = await rawChannels.loadMapInSlices(s.id, pace);
+        const byKey = new Map<string, PrimaryChannel>();
+        for (const r of rows) {
+            await pace();
+            addVisible(byKey, r, rawMap);
+        }
+        for (const c of byKey.values()) all.push(c);
+    }
+    return all;
+}
+
+async function linkBackup(backup: Provider, channels: PrimaryChannel[], now: number, pace: Pace): Promise<StatusCounts> {
+    const rows = await loadBackup(backup.id, pace);
+    const idx = indexBackup([]);
+    const listed = new Map<string, string>();
+    for (let i = 0; i < rows.length; i += 500) {
+        await pace();
+        const some = rows.slice(i, i + 500);
+        indexBackup(some, idx);
+        for (const r of some) listed.set(String(r.stream_id), identityOf(r));
+    }
     return commit({
-        where: 'backup_source_id = ?', params: [backup.id], backupSourceId: backup.id, channels, now,
+        where: 'backup_source_id = ?', params: [backup.id], backupSourceId: backup.id, channels, now, pace,
         candidates: p => candidatesFor(p, idx), exists: id => listed.has(String(id)), identity: id => listed.get(String(id)) ?? null
     });
 }
 
-function linkSiblings(primary: Provider, channels: PrimaryChannel[], now: number): StatusCounts {
+async function linkSiblings(primary: Provider, channels: PrimaryChannel[], now: number, pace: Pace): Promise<StatusCounts> {
     const db: Db = getDb();
     const rows = db.prepare<[number], { channel_key: string; name: string; tvg_id: string | null; category_id: string | null }>(`SELECT COALESCE(stable_id, item_id) AS channel_key, name, tvg_id, category_id FROM playlist_items WHERE source_id = ? AND type = 'live'`).all(primary.id);
     const keys = new Set(rows.map(r => r.channel_key));
     const groups = new Map(db.prepare<[number], { category_id: string | null; name: string }>(`SELECT category_id, name FROM categories WHERE source_id = ? AND type = 'live'`).all(primary.id)
         .map((c): [string | null, string] => [c.category_id, c.name]));
     const seen = new Set<string>();
-    const rawMap: Map<string | null, RawRow> = rawChannels.loadMap(primary.id);
+    const rawMap: Map<string | null, RawRow> = await rawChannels.loadMapInSlices(primary.id, pace);
     const pool: SiblingFeed[] = [];
     for (const r of rows) {
+        await pace();
         if (!/backup|bk|ᴮᴷ/i.test(r.name || '') || seen.has(r.channel_key)) continue;
         const f = describe({ name: r.name, group: groups.get(r.category_id), tvgId: r.tvg_id, raw: rawMap.get(streamIdOf(r.channel_key)) });
         if (!f.sibling || f.event) continue;
@@ -338,7 +406,7 @@ function linkSiblings(primary: Provider, channels: PrimaryChannel[], now: number
     const mine = channels.filter(c => c.sourceId === primary.id);
     return commit({
         where: 'backup_source_id = ? AND primary_source_id = ?', params: [primary.id, primary.id],
-        backupSourceId: primary.id, channels: mine, now,
+        backupSourceId: primary.id, channels: mine, now, pace,
         candidates: p => siblingCandidatesFor(p, pool), exists: id => keys.has(id)
     });
 }
@@ -395,27 +463,24 @@ function membershipChanged(before: string): void {
 
 async function relink(onlyBackupId: number | string | null): Promise<RelinkResult> {
     const started = Date.now();
-    const siblingsBefore = linkedSiblingsKey();
     const { all, primaries, backups } = providers();
-    dropStale(all);
+    guardMembership(() => dropStale(all));
     // With no backup provider nothing is linked: everything behaves as before (brief rule 4).
     const targets = backups.filter(b => b.enabled && (onlyBackupId == null || b.id === Number(onlyBackupId)));
     if (!backups.some(b => b.enabled) || (onlyBackupId != null && !targets.length)) return { skipped: true };
     const now = Date.now();
     // A disabled primary's channels too: they are only out of the lists, and what is booked on them still needs its backups.
-    const channels = allVisible(primaries);
+    const pace = pacer();
+    const channels = await allVisibleInSlices(primaries, pace);
     const result: Exclude<RelinkResult, { skipped: true }> = { channels: channels.length, siblings: {}, backups: {} };
-    for (const p of primaries) result.siblings[p.id] = linkSiblings(p, channels, now);
+    for (const p of primaries) result.siblings[p.id] = await linkSiblings(p, channels, now, pace);
     for (const b of targets) {
-        await tick();
-        result.backups[b.id] = await linkBackup(b, channels, now);
+        await pace();
+        result.backups[b.id] = await linkBackup(b, channels, now, pace);
     }
     result.ms = Date.now() - started;
     const summary = Object.entries(result.backups).map(([id, c]) => `${id}: ${c.auto} auto, ${c.pending} pending`).join('; ');
     console.log(`[Links] Relinked ${channels.length} channels (${summary || 'siblings only'}) in ${result.ms} ms`);
-    // A sibling linked or unlinked shows or hides a channel in the guide (channelNumbers'
-    // VISIBLE_SQL): only then a new revision, so the clients and the sport build look again.
-    membershipChanged(siblingsBefore);
     return result;
 }
 

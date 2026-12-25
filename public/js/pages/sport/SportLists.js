@@ -80,7 +80,7 @@ Object.assign(SportsPage.prototype, {
 
     openUpcoming() {
         const list = this.openList({ kind: 'upcoming', title: 'Upcoming', draw: (l) => this.drawUpcoming(l),
-            state: { scope: 'following', sport: 'all', league: 'all', team: 'all', items: [], cursor: null, loading: false, failed: false, partial: false, serial: 0 } });
+            state: { scope: 'following', auto: true, sport: 'all', league: 'all', team: 'all', items: [], cursor: null, loading: false, failed: false, partial: false, serial: 0 } });
         list.d.body.addEventListener('scroll', () => this.moreUpcoming(list));
         this.loadUpcoming(list, true);
         this.loadWaiting();
@@ -124,6 +124,11 @@ Object.assign(SportsPage.prototype, {
         }
         list.loading = false;
         list.draw();
+        // #584: opened on Following with nothing there (no team followed, say): All events, once, unless a choice was made
+        if (list.auto && !list.cursor && !list.failed && !UI.menu.isOpen()) {
+            list.auto = false;
+            if (!list.rows) return this.chooseUpcoming(list, 'scope', 'all');
+        }
         this.moreUpcoming(list);
     },
     /** More when the end is near, or while a filter leaves few on the screen. */
@@ -146,6 +151,7 @@ Object.assign(SportsPage.prototype, {
         ].filter(p => p.choices.length > 2 || p.value !== 'all');
     },
     chooseUpcoming(list, id, value) {
+        list.auto = false;
         list[id] = value;
         if (id === 'sport') { list.league = 'all'; list.team = 'all'; }
         if (id === 'league') list.team = 'all';

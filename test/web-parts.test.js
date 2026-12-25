@@ -105,7 +105,8 @@ test('no two scripts of the page declare the same name', () => {
 
 // Codex on the split (high): the app is many files, and one that does not arrive left the splash up for good.
 const compiled = new Map();
-function start(leftOut = null) {
+const HLS = 'js/vendor/hls-1.5.7.min.js';
+function start(leftOut = null, { nativeHls = false } = {}) {
     const { createDocument } = require('./helpers/fakeDom');
     const document = createDocument();
     const splash = document.createElement('div'), text = document.createElement('div');
@@ -119,6 +120,9 @@ function start(leftOut = null) {
         localStorage: { getItem: () => null }, matchMedia: () => ({ matches: false, addEventListener() {} }), addEventListener() {}, navigator: {},
         location: { hash: '', reload: () => { reloads++; } }, fetch: async () => ({ json: async () => ({}) }) });
     context.window = context;
+    if (leftOut !== HLS) context.Hls = {}; // hls.js itself is not run here
+    const make = document.createElement.bind(document);
+    document.createElement = (tag) => Object.assign(make(tag), tag === 'video' ? { canPlayType: () => (nativeHls ? 'maybe' : '') } : {});
     for (const f of scripts('index.html').filter(f => !f.startsWith('js/vendor/') && f !== leftOut)) {
         if (!compiled.has(f)) compiled.set(f, new vm.Script(html(f), { filename: f }));
         try { compiled.get(f).runInContext(context); } catch { /* as a browser does: the next script still runs */ }
@@ -146,6 +150,13 @@ test('a script that did not load: the splash says so, with a Reload button, and 
         assert.equal(reloads(), 1, f);
     }
     assert.match(live('index.html'), /<script src="\/js\/app\.js\?v=\d+" onerror="[^"]*PigTV didn’t load fully/);
+});
+
+test('#511: hls.js that did not load is named, unless the browser plays HLS itself', () => {
+    const missing = start(HLS);
+    assert.equal(missing.started, false);
+    assert.match(missing.text.querySelector('p').textContent, /^Missing: vendor\/hls/);
+    assert.equal(start(HLS, { nativeHls: true }).started, true);
 });
 
 test('a Settings panel that did not load: the rest of PigTV starts, and Settings says so with Reload', () => {

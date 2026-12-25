@@ -95,7 +95,7 @@ test('Record this game: the best channel\'s own airing, the usual padding, the g
     await page.record('nxt');
     assert.deepEqual(JSON.parse(JSON.stringify(sent)), [{ sourceId: 1, channelItemId: '102', stableId: 's2', channelName: 'Stan Sport 2', title: 'Newcastle v Tottenham',
         programStart: NOW + 7200000, programEnd: NOW + 14400000, gameId: 'nxt' }]);
-    assert.deepEqual(b.context.toasts.map(t => t[0]), ['Set to record: Newcastle v Tottenham.']);
+    assert.deepEqual(b.context.toasts.map(t => t[0]), [], '#682: a plain success says nothing');
 });
 
 test('the address: Sport is a page with places, so Back and the nav link reach its front page (app.js)', () => {

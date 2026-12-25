@@ -191,14 +191,34 @@ class StatusPage {
     async refresh() {
         const content = document.getElementById('status-content');
         const updated = document.getElementById('status-updated');
+        // #557: an answer older than the one drawn is dropped (a newer one still out drops nothing: every one may be slow)
+        const serial = this.asked = (this.asked || 0) + 1;
+        const older = () => serial < (this.drawn || 0);
         try {
             const status = await API.status.get({ details: this.showDetails });
+            if (older()) return;
+            this.drawn = serial;
             this.lastStatus = status;
             this.app?.pages?.settings?.menu?.fromStatus(status);
             this.draw(status);
             if (updated) updated.textContent = `Updated ${UI.clock(status.generatedAt || Date.now())} · every 5 s`;
         } catch (err) {
+            if (older()) return;
             console.error('Status refresh failed:', err);
+            // #557: refused (an admin made a viewer meanwhile): nothing of it stays on the screen, and it stops asking
+            if (err && err.status === 403) {
+                this.drawn = serial;
+                this.stopTimer();
+                this.lastStatus = null;
+                for (const id of Object.keys(this.rendered)) {
+                    this.rendered[id] = new Map();
+                    const el = document.getElementById(id);
+                    if (el) el.innerHTML = '';
+                }
+                if (updated) updated.textContent = '';
+                if (content) UI.setState(content, 'error', 'The server status could not be loaded.', { run: () => this.start() });
+                return;
+            }
             if (updated) updated.textContent = 'Could not refresh: trying again every 5 s.';
             if (content && !content.querySelector('.status-section')) {
                 this.rendered['status-content'] = new Map();

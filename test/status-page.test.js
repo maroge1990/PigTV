@@ -102,7 +102,8 @@ function pageHarness(opts = {}) {
     vm.runInContext(js('api.js'), context);
     loadUi(context);
     vm.runInContext(js('pages/StatusPage.js'), context);
-    return { page: new context.StatusPage({}), state, content, sections, status, html: () => content.innerHTML + more.innerHTML };
+    const setStatus = (get) => { context.answer = get; vm.runInContext('API.status.get = () => answer();', context); };
+    return { page: new context.StatusPage({}), state, content, sections, status, setStatus, html: () => content.innerHTML + more.innerHTML };
 }
 const tick = () => new Promise(r => setImmediate(r));
 
@@ -508,4 +509,28 @@ test('#45: "Download newest backup" warns about the logins, needs a confirm, and
     await yes.click({ backupDownload: '' });
     assert.deepEqual(yes.requests, [{ url: '/api/status/backup/latest', auth: 'Bearer tok-123' }], 'the header, never a token in the URL');
     assert.deepEqual(yes.clicked, [{ href: 'blob:x', download: 'content-2026-11-22T03-00-00Z-nightly.db.gz' }]);
+});
+
+test('#557: an answer older than the one drawn is dropped', async () => {
+    const h = pageHarness();
+    const held = [];
+    const answers = () => new Promise(r => held.push(r));
+    h.setStatus(answers);
+    const first = h.page.refresh(), second = h.page.refresh();
+    held[1]({ ...h.status, build: { display: 'fresh-build' } });
+    await second;
+    held[0]({ ...h.status, build: { display: 'stale-build' } });
+    await first;
+    assert.match(h.html(), /fresh-build/);
+    assert.doesNotMatch(h.html(), /stale-build/);
+});
+
+test('#557: a refused status (an admin made a viewer meanwhile) clears the page and stops asking', async () => {
+    const h = pageHarness();
+    h.page.show(); await tick(); await tick();
+    assert.match(h.html(), /status-part/);
+    h.setStatus(async () => { throw Object.assign(new Error('Admin access required'), { status: 403 }); });
+    await h.page.refresh();
+    assert.doesNotMatch(h.html(), /status-part/);
+    assert.equal(h.page.timer, null);
 });

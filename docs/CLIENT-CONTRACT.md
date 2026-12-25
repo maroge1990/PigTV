@@ -219,6 +219,9 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   The Apple client's `"PigTV tvOS"`/`"PigTV iOS"` and `"tvOS"`/`"iOS"` are kept as sent.
 - `GET /api/devices/pair/poll` hands a sign-in over once, when it is collected. A device the account removes after approving
   it and before it has collected answers `expired`, as a code past its ten minutes does: start again with a new code.
+  Every later poll answers `claimed`, with one exception (#655): the answer that carried the sign-in can be lost on the way, so
+  for two minutes the same asker (address and `X-PigTV-Client`) is handed the sign-in again, while the device has not used
+  it. So a poll that fails is worth asking again until the code expires.
 - **What accounts and settings accept (#655).** A new or changed user name is kept without spaces around it and has 1 to 64
   characters (one from before keeps working); a taken name is **409**, an unknown user **404**. `PUT /api/settings` saves nothing
   and answers **400** `{error}`, a sentence for the person, when a value is not one the setting can have.
@@ -1951,6 +1954,8 @@ anything a sync writes.
   clients filter Favourites from the same rows, and Favourites ignore hiding. The Apple app filters All itself from
   `?all=1`'s hidden set.
 - Search, Sport, Favourites, recent, recordings and recording rules ignore the hidden set.
+- `library/channels` answers also carry `revision` (string, additive, #490): it changes when a provider update or an
+  administrator's change alters what is listed or its order (not when an account's own hidden categories do). A client reading every page starts again when a page's `revision` differs from the first's.
 - `library/guide/version`: once an account has saved, its version gains `:c<rev>`, which moves with each of its saves,
   so its other devices reload the Guide (and should read `library/categories` again). Other accounts' versions do not
   move. The value stays opaque.
@@ -2051,6 +2056,7 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 | `recordingReady` | It can be played | who booked it | `RECORDING_READY` |
 | `recordingProblem` | It failed, was missed or was cut short | who booked it, and admins | `RECORDING_PROBLEM` |
 | `recordingClash` | Two do not both fit and nobody has chosen, while the later start is still to come | who booked either | `RECORDING_CLASH` |
+| `gameNoChannel` | 24 hours before (at 6 pm the day before, by the server's clock, for one that starts from 10 pm to 8 am) a game that a team's or a one-game recording rule wants, while no channel lists it and nothing is booked for it; once a game, again if it is put off to another day. Never for a whole-competition rule | who made the rule (admins, if nobody) | `GAME` |
 | `providerDown` | A provider has been down for 10 minutes; when it works again | admins, as all below | `SERVER` |
 | `diskLow` | Recordings will soon have no room, or have none; when there is room again | | `SERVER` |
 | `subscriptionEnding` | 7 days before a provider's subscription ends, and 1 day | | `SERVER` |

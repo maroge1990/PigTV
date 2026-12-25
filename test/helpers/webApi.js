@@ -8,7 +8,10 @@ const vm = require('node:vm');
 // gains the real authFetch.
 const SOURCE = fs.readFileSync(path.join(__dirname, '../../public/js/api.js'), 'utf8');
 
-const realApi = (context) => vm.runInContext(`(() => { const window = {};\n${SOURCE}\nreturn API; })()`, context);
+const realApi = (context) => {
+    context.TextEncoder ??= TextEncoder; // every browser has it
+    return vm.runInContext(`(() => { const window = {};\n${SOURCE}\nreturn API; })()`, context);
+};
 function loadApi(context) {
     const real = realApi(context);
     if (context.API) context.API.authFetch = real.authFetch;

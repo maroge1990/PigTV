@@ -36,7 +36,7 @@ async function watched(...args) {
     d.prepare = function (sql) {
         const stmt = real.call(this, sql);
         if (!/DELETE FROM epg_programs/.test(sql)) return stmt;
-        plans.push(real.call(this, `EXPLAIN QUERY PLAN ${sql}`).all(1, 1).map(r => r.detail).join(' | '));
+        plans.push(real.call(this, `EXPLAIN QUERY PLAN ${sql}`).all(1, 1, 1).map(r => r.detail).join(' | '));
         return { run: (...a) => { const r = stmt.run(...a); steps.push(r.changes); return r; } };
     };
     try { return { total: await purgeEpgRows(...args), steps, plans }; } finally { delete d.prepare; }
@@ -68,6 +68,27 @@ test('#595: other work runs between the steps', async () => {
     await purgeEpgRows(1, '<>', 4);
     on = false;
     assert.ok(turns >= 3, `${turns} turns`);
+});
+
+test('#665: where removing a programme is slow, the steps get shorter and each is followed by a pause', async () => {
+    fill();
+    const real = d.prepare, steps = [];
+    let paused = true, timer;
+    d.prepare = function (sql) {
+        const stmt = real.call(this, sql);
+        if (!/DELETE FROM epg_programs/.test(sql)) return stmt;
+        return { run: (...a) => {
+            if (steps.length) assert.ok(paused, `no pause after step ${steps.length}`);
+            const r = stmt.run(...a), from = performance.now();
+            while (performance.now() - from < r.changes * 0.06) { /* a slow disk: 3,000 programmes take 180 ms */ }
+            paused = false;
+            clearTimeout(timer);
+            if (r.changes) { steps.push(r.changes); timer = setTimeout(() => { paused = true; }, 1); } else paused = true;
+            return r;
+        } };
+    };
+    try { assert.equal(await purgeEpgRows(1, '<>', 4), 10500); } finally { delete d.prepare; clearTimeout(timer); }
+    assert.ok(Math.max(...steps.slice(1)) <= 800, `steps of ${steps}`);
 });
 
 test('#595: the index on the end time alone is gone, also from a database an older build made', () => {

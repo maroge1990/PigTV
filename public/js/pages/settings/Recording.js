@@ -19,10 +19,13 @@ class RecordingSettings {
         if (!path) return;
         const panel = document.getElementById('tab-recording');
         const state = document.getElementById('tab-recording-state');
+        // #501: opened twice before the first answer: only the latest load fills the form (the fields stay off till then)
+        const load = this.loads = (this.loads || 0) + 1;
         SettingsPage.lockPanel(panel, 'loading');
         UI.setState(state, 'loading', 'Loading the recording settings…');
         try {
             const s = await API.settings.get();
+            if (load !== this.loads) return;
             SettingsPage.lockPanel(panel, 'ready');
             if (state) state.innerHTML = '';
             path.value = s.recordingsPath || '/app/recordings';
@@ -31,6 +34,7 @@ class RecordingSettings {
             document.getElementById('dvr-setting-minfree').value = s.minFreeSpaceGB ?? 10;
             document.getElementById('dvr-setting-addetect').checked = s.adDetectionEnabled === true;
         } catch (err) {
+            if (load !== this.loads) return;
             console.error('Failed to load recording settings:', err);
             SettingsPage.lockPanel(panel, 'failed');
             UI.setState(state, 'error', 'The recording settings could not be loaded.', { run: () => this.loadRecordingSettings() });
