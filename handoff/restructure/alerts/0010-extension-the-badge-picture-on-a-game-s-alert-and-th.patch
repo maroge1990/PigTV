@@ -1,0 +1,484 @@
+From aca5fcfbbace8034f41312aa5bbb429db3ff789e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 07:32:17 +0000
+Subject: [PATCH 10/12] extension: the badge picture on a game's alert, and the
+ alerts' entitlements
+
+Refs maroge1990/PigTV#487
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVUDpyVMLczwKtYhur
+---
+ PigTV.xcodeproj/project.pbxproj              | 156 +++++++++++++++++++
+ PigTV/PigTV-iOS.entitlements                 |  14 ++
+ PigTVNotifications/Info.plist                |  13 ++
+ PigTVNotifications/NotificationService.swift | 118 ++++++++++++++
+ 4 files changed, 301 insertions(+)
+ create mode 100644 PigTV/PigTV-iOS.entitlements
+ create mode 100644 PigTVNotifications/Info.plist
+ create mode 100644 PigTVNotifications/NotificationService.swift
+
+diff --git a/PigTV.xcodeproj/project.pbxproj b/PigTV.xcodeproj/project.pbxproj
+index 22fae3a..06803c9 100644
+--- a/PigTV.xcodeproj/project.pbxproj
++++ b/PigTV.xcodeproj/project.pbxproj
+@@ -7,6 +7,7 @@
+ 	objects = {
+ 
+ /* Begin PBXBuildFile section */
++		A48700023056B8D20018450A /* PigTVNotifications.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A48700013056B8D20018450A /* PigTVNotifications.appex */; platformFilters = (ios, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+ 		D0A100063056B8D20018450A /* PigKit in Frameworks */ = {isa = PBXBuildFile; productRef = D0A100023056B8D20018450A /* PigKit */; };
+ 		D0A100073056B8D20018450A /* PigKit in Frameworks */ = {isa = PBXBuildFile; productRef = D0A100033056B8D20018450A /* PigKit */; };
+ 		B2FE9B0C3056B8D20018450A /* PigTVTopShelf.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B2FE9B013056B8D20018450A /* PigTVTopShelf.appex */; platformFilters = (tvos, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+@@ -14,6 +15,13 @@
+ /* End PBXBuildFile section */
+ 
+ /* Begin PBXContainerItemProxy section */
++		A48700093056B8D20018450A /* PBXContainerItemProxy */ = {
++			isa = PBXContainerItemProxy;
++			containerPortal = B2FE99E33056B8D00018450A /* Project object */;
++			proxyType = 1;
++			remoteGlobalIDString = A48700053056B8D20018450A;
++			remoteInfo = PigTVNotifications;
++		};
+ 		B2FE99F93056B8D20018450A /* PBXContainerItemProxy */ = {
+ 			isa = PBXContainerItemProxy;
+ 			containerPortal = B2FE99E33056B8D00018450A /* Project object */;
+@@ -45,6 +53,7 @@
+ 			dstSubfolderSpec = 13;
+ 			files = (
+ 				B2FE9B0C3056B8D20018450A /* PigTVTopShelf.appex in Embed Foundation Extensions */,
++				A48700023056B8D20018450A /* PigTVNotifications.appex in Embed Foundation Extensions */,
+ 			);
+ 			name = "Embed Foundation Extensions";
+ 			runOnlyForDeploymentPostprocessing = 0;
+@@ -63,6 +72,7 @@
+ /* End PBXCopyFilesBuildPhase section */
+ 
+ /* Begin PBXFileReference section */
++		A48700013056B8D20018450A /* PigTVNotifications.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PigTVNotifications.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+ 		B2FE99EB3056B8D00018450A /* PigTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PigTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+ 		B2FE99F83056B8D20018450A /* PigTVTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PigTVTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+ 		B2FE9A023056B8D20018450A /* PigTVUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PigTVUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+@@ -71,6 +81,13 @@
+ /* End PBXFileReference section */
+ 
+ /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
++		A48700033056B8D20018450A /* Exceptions for "PigTVNotifications" folder in "PigTVNotifications" target */ = {
++			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
++			membershipExceptions = (
++				Info.plist,
++			);
++			target = A48700053056B8D20018450A /* PigTVNotifications */;
++		};
+ 		B2FE9B043056B8D20018450A /* Exceptions for "PigTVTopShelf" folder in "PigTVTopShelf" target */ = {
+ 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+ 			membershipExceptions = (
+@@ -102,6 +119,14 @@
+ /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+ 
+ /* Begin PBXFileSystemSynchronizedRootGroup section */
++		A48700043056B8D20018450A /* PigTVNotifications */ = {
++			isa = PBXFileSystemSynchronizedRootGroup;
++			exceptions = (
++				A48700033056B8D20018450A /* Exceptions for "PigTVNotifications" folder in "PigTVNotifications" target */,
++			);
++			path = PigTVNotifications;
++			sourceTree = "<group>";
++		};
+ 		B2FE99ED3056B8D00018450A /* PigTV */ = {
+ 			isa = PBXFileSystemSynchronizedRootGroup;
+ 			path = PigTV;
+@@ -137,6 +162,13 @@
+ /* End PBXFileSystemSynchronizedRootGroup section */
+ 
+ /* Begin PBXFrameworksBuildPhase section */
++		A48700073056B8D20018450A /* Frameworks */ = {
++			isa = PBXFrameworksBuildPhase;
++			buildActionMask = 2147483647;
++			files = (
++			);
++			runOnlyForDeploymentPostprocessing = 0;
++		};
+ 		B2FE99E83056B8D00018450A /* Frameworks */ = {
+ 			isa = PBXFrameworksBuildPhase;
+ 			buildActionMask = 2147483647;
+@@ -179,6 +211,7 @@
+ 				B2FE9A053056B8D20018450A /* PigTVUITests */,
+ 				D0A100083056B8D20018450A /* PigKit */,
+ 				B2FE9B023056B8D20018450A /* PigTVTopShelf */,
++				A48700043056B8D20018450A /* PigTVNotifications */,
+ 				B2FE99EC3056B8D00018450A /* Products */,
+ 			);
+ 			sourceTree = "<group>";
+@@ -190,6 +223,7 @@
+ 				B2FE99F83056B8D20018450A /* PigTVTests.xctest */,
+ 				B2FE9A023056B8D20018450A /* PigTVUITests.xctest */,
+ 				B2FE9B013056B8D20018450A /* PigTVTopShelf.appex */,
++				A48700013056B8D20018450A /* PigTVNotifications.appex */,
+ 			);
+ 			name = Products;
+ 			sourceTree = "<group>";
+@@ -197,6 +231,28 @@
+ /* End PBXGroup section */
+ 
+ /* Begin PBXNativeTarget section */
++		A48700053056B8D20018450A /* PigTVNotifications */ = {
++			isa = PBXNativeTarget;
++			buildConfigurationList = A487000B3056B8D20018450A /* Build configuration list for PBXNativeTarget "PigTVNotifications" */;
++			buildPhases = (
++				A48700063056B8D20018450A /* Sources */,
++				A48700073056B8D20018450A /* Frameworks */,
++				A48700083056B8D20018450A /* Resources */,
++			);
++			buildRules = (
++			);
++			dependencies = (
++			);
++			fileSystemSynchronizedGroups = (
++				A48700043056B8D20018450A /* PigTVNotifications */,
++			);
++			name = PigTVNotifications;
++			packageProductDependencies = (
++			);
++			productName = PigTVNotifications;
++			productReference = A48700013056B8D20018450A /* PigTVNotifications.appex */;
++			productType = "com.apple.product-type.app-extension";
++		};
+ 		B2FE99EA3056B8D00018450A /* PigTV */ = {
+ 			isa = PBXNativeTarget;
+ 			buildConfigurationList = B2FE9A0C3056B8D20018450A /* Build configuration list for PBXNativeTarget "PigTV" */;
+@@ -211,6 +267,7 @@
+ 			);
+ 			dependencies = (
+ 				B2FE9B0A3056B8D20018450A /* PBXTargetDependency */,
++				A487000A3056B8D20018450A /* PBXTargetDependency */,
+ 			);
+ 			fileSystemSynchronizedGroups = (
+ 				B2FE99ED3056B8D00018450A /* PigTV */,
+@@ -318,6 +375,9 @@
+ 					B2FE9B083056B8D20018450A = {
+ 						CreatedOnToolsVersion = 27.0;
+ 					};
++					A48700053056B8D20018450A = {
++						CreatedOnToolsVersion = 27.0;
++					};
+ 				};
+ 			};
+ 			buildConfigurationList = B2FE99E63056B8D00018450A /* Build configuration list for PBXProject "PigTV" */;
+@@ -341,11 +401,19 @@
+ 				B2FE99F73056B8D20018450A /* PigTVTests */,
+ 				B2FE9A013056B8D20018450A /* PigTVUITests */,
+ 				B2FE9B083056B8D20018450A /* PigTVTopShelf */,
++				A48700053056B8D20018450A /* PigTVNotifications */,
+ 			);
+ 		};
+ /* End PBXProject section */
+ 
+ /* Begin PBXResourcesBuildPhase section */
++		A48700083056B8D20018450A /* Resources */ = {
++			isa = PBXResourcesBuildPhase;
++			buildActionMask = 2147483647;
++			files = (
++			);
++			runOnlyForDeploymentPostprocessing = 0;
++		};
+ 		B2FE99E93056B8D00018450A /* Resources */ = {
+ 			isa = PBXResourcesBuildPhase;
+ 			buildActionMask = 2147483647;
+@@ -399,6 +467,13 @@
+ /* End PBXShellScriptBuildPhase section */
+ 
+ /* Begin PBXSourcesBuildPhase section */
++		A48700063056B8D20018450A /* Sources */ = {
++			isa = PBXSourcesBuildPhase;
++			buildActionMask = 2147483647;
++			files = (
++			);
++			runOnlyForDeploymentPostprocessing = 0;
++		};
+ 		B2FE99E73056B8D00018450A /* Sources */ = {
+ 			isa = PBXSourcesBuildPhase;
+ 			buildActionMask = 2147483647;
+@@ -430,6 +505,14 @@
+ /* End PBXSourcesBuildPhase section */
+ 
+ /* Begin PBXTargetDependency section */
++		A487000A3056B8D20018450A /* PBXTargetDependency */ = {
++			isa = PBXTargetDependency;
++			platformFilters = (
++				ios,
++			);
++			target = A48700053056B8D20018450A /* PigTVNotifications */;
++			targetProxy = A48700093056B8D20018450A /* PBXContainerItemProxy */;
++		};
+ 		B2FE99FA3056B8D20018450A /* PBXTargetDependency */ = {
+ 			isa = PBXTargetDependency;
+ 			target = B2FE99EA3056B8D00018450A /* PigTV */;
+@@ -451,6 +534,66 @@
+ /* End PBXTargetDependency section */
+ 
+ /* Begin XCBuildConfiguration section */
++		A487000C3056B8D20018450A /* Debug */ = {
++			isa = XCBuildConfiguration;
++			buildSettings = {
++				CODE_SIGN_STYLE = Automatic;
++				CURRENT_PROJECT_VERSION = 865;
++				DEVELOPMENT_TEAM = 6CUZWP49QT;
++				GENERATE_INFOPLIST_FILE = YES;
++				INFOPLIST_FILE = PigTVNotifications/Info.plist;
++				INFOPLIST_KEY_CFBundleDisplayName = PigTV;
++				INFOPLIST_KEY_NSHumanReadableCopyright = "";
++				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
++				LD_RUNPATH_SEARCH_PATHS = (
++					"$(inherited)",
++					"@executable_path/Frameworks",
++					"@executable_path/../../Frameworks",
++				);
++				MARKETING_VERSION = 1.31.0;
++				PRODUCT_BUNDLE_IDENTIFIER = au.markrogers.PigTV.Notifications;
++				PRODUCT_NAME = "$(TARGET_NAME)";
++				SDKROOT = iphoneos;
++				SKIP_INSTALL = YES;
++				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
++				SWIFT_APPROACHABLE_CONCURRENCY = YES;
++				SWIFT_EMIT_LOC_STRINGS = YES;
++				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
++				SWIFT_VERSION = 6.0;
++				TARGETED_DEVICE_FAMILY = "1,2";
++			};
++			name = Debug;
++		};
++		A487000D3056B8D20018450A /* Release */ = {
++			isa = XCBuildConfiguration;
++			buildSettings = {
++				CODE_SIGN_STYLE = Automatic;
++				CURRENT_PROJECT_VERSION = 865;
++				DEVELOPMENT_TEAM = 6CUZWP49QT;
++				GENERATE_INFOPLIST_FILE = YES;
++				INFOPLIST_FILE = PigTVNotifications/Info.plist;
++				INFOPLIST_KEY_CFBundleDisplayName = PigTV;
++				INFOPLIST_KEY_NSHumanReadableCopyright = "";
++				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
++				LD_RUNPATH_SEARCH_PATHS = (
++					"$(inherited)",
++					"@executable_path/Frameworks",
++					"@executable_path/../../Frameworks",
++				);
++				MARKETING_VERSION = 1.31.0;
++				PRODUCT_BUNDLE_IDENTIFIER = au.markrogers.PigTV.Notifications;
++				PRODUCT_NAME = "$(TARGET_NAME)";
++				SDKROOT = iphoneos;
++				SKIP_INSTALL = YES;
++				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
++				SWIFT_APPROACHABLE_CONCURRENCY = YES;
++				SWIFT_EMIT_LOC_STRINGS = YES;
++				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
++				SWIFT_VERSION = 6.0;
++				TARGETED_DEVICE_FAMILY = "1,2";
++			};
++			name = Release;
++		};
+ 		B2FE9A0A3056B8D20018450A /* Debug */ = {
+ 			isa = XCBuildConfiguration;
+ 			buildSettings = {
+@@ -585,6 +728,8 @@
+ 				"ASSETCATALOG_COMPILER_APPICON_NAME[sdk=appletv*]" = "App Icon & Top Shelf Image";
+ 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+ 				CODE_SIGN_ENTITLEMENTS = PigTV/PigTV.entitlements;
++				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = "PigTV/PigTV-iOS.entitlements";
++				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = "PigTV/PigTV-iOS.entitlements";
+ 				CODE_SIGN_STYLE = Automatic;
+ 				CURRENT_PROJECT_VERSION = 865;
+ 				DEVELOPMENT_TEAM = 6CUZWP49QT;
+@@ -628,6 +773,8 @@
+ 				"ASSETCATALOG_COMPILER_APPICON_NAME[sdk=appletv*]" = "App Icon & Top Shelf Image";
+ 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+ 				CODE_SIGN_ENTITLEMENTS = PigTV/PigTV.entitlements;
++				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = "PigTV/PigTV-iOS.entitlements";
++				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = "PigTV/PigTV-iOS.entitlements";
+ 				CODE_SIGN_STYLE = Automatic;
+ 				CURRENT_PROJECT_VERSION = 865;
+ 				DEVELOPMENT_TEAM = 6CUZWP49QT;
+@@ -830,6 +977,15 @@
+ /* End XCBuildConfiguration section */
+ 
+ /* Begin XCConfigurationList section */
++		A487000B3056B8D20018450A /* Build configuration list for PBXNativeTarget "PigTVNotifications" */ = {
++			isa = XCConfigurationList;
++			buildConfigurations = (
++				A487000C3056B8D20018450A /* Debug */,
++				A487000D3056B8D20018450A /* Release */,
++			);
++			defaultConfigurationIsVisible = 0;
++			defaultConfigurationName = Release;
++		};
+ 		B2FE99E63056B8D00018450A /* Build configuration list for PBXProject "PigTV" */ = {
+ 			isa = XCConfigurationList;
+ 			buildConfigurations = (
+diff --git a/PigTV/PigTV-iOS.entitlements b/PigTV/PigTV-iOS.entitlements
+new file mode 100644
+index 0000000..6fd1e44
+--- /dev/null
++++ b/PigTV/PigTV-iOS.entitlements
+@@ -0,0 +1,14 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++	<key>aps-environment</key>
++	<string>development</string>
++	<key>com.apple.developer.usernotifications.time-sensitive</key>
++	<true/>
++	<key>com.apple.security.application-groups</key>
++	<array>
++		<string>group.au.markrogers.PigTV</string>
++	</array>
++</dict>
++</plist>
+diff --git a/PigTVNotifications/Info.plist b/PigTVNotifications/Info.plist
+new file mode 100644
+index 0000000..57421eb
+--- /dev/null
++++ b/PigTVNotifications/Info.plist
+@@ -0,0 +1,13 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++	<key>NSExtension</key>
++	<dict>
++		<key>NSExtensionPointIdentifier</key>
++		<string>com.apple.usernotifications.service</string>
++		<key>NSExtensionPrincipalClass</key>
++		<string>$(PRODUCT_MODULE_NAME).NotificationService</string>
++	</dict>
++</dict>
++</plist>
+diff --git a/PigTVNotifications/NotificationService.swift b/PigTVNotifications/NotificationService.swift
+new file mode 100644
+index 0000000..bbb10b1
+--- /dev/null
++++ b/PigTVNotifications/NotificationService.swift
+@@ -0,0 +1,118 @@
++import ImageIO
++import UIKit
++import UserNotifications
++
++/// C-AD: a game's alert arrives with both sides' crests (`pigtv.badges`, public ESPN addresses) and `mutable-content`;
++/// this draws them side by side as the alert's picture (design board 3, B). If they can't be had in time the words
++/// arrive alone. Only ESPN's own picture host is ever asked: nothing of the server or the account goes with the request.
++final class NotificationService: UNNotificationServiceExtension, @unchecked Sendable {
++    private let lock = NSLock()
++    private var handler: ((UNNotificationContent) -> Void)?
++    private var content: UNMutableNotificationContent?
++    private var task: Task<Void, Never>?
++
++    override func didReceive(_ request: UNNotificationRequest,
++                             withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
++        guard let content = request.content.mutableCopy() as? UNMutableNotificationContent else {
++            return contentHandler(request.content)
++        }
++        lock.withLock {
++            handler = contentHandler
++            self.content = content
++        }
++        let addresses = Self.badges(request.content.userInfo)
++        guard addresses.count == 2 else { return finish(nil) }
++        lock.withLock {
++            guard handler != nil else { return } // out of time already: nothing to fetch for
++            task = Task { [weak self] in
++                let picture = await Self.picture(addresses)
++                // Made before the lock is taken, so the expiry never waits on it.
++                let badges = picture.flatMap { try? UNNotificationAttachment(identifier: "badges", url: $0) }
++                if badges == nil, let picture { try? FileManager.default.removeItem(at: picture) }
++                self?.finish(badges)
++            }
++        }
++    }
++
++    override func serviceExtensionTimeWillExpire() {
++        finish(nil) // first, so a fetch not yet started never starts
++        lock.withLock { task }?.cancel()
++    }
++
++    /// Delivers once: whichever of the expiry and the picture comes first.
++    private func finish(_ badges: UNNotificationAttachment?) {
++        let (deliver, content) = lock.withLock {
++            defer { handler = nil; self.content = nil }
++            return (handler, self.content)
++        }
++        guard let deliver, let content else { return }
++        if let badges { content.attachments = [badges] }
++        deliver(content)
++    }
++
++    static func badges(_ userInfo: [AnyHashable: Any]) -> [URL] {
++        guard let pigtv = userInfo["pigtv"] as? [String: Any], let listed = pigtv["badges"] as? [String] else { return [] }
++        return listed.compactMap(URL.init(string:)).filter { $0.scheme == "https" && $0.host() == "a.espncdn.com" }
++    }
++
++    /// A crest is a few tens of kilobytes; anything near this is not one.
++    static let largest = 1_000_000
++
++    private static func picture(_ addresses: [URL]) async -> URL? {
++        let configuration = URLSessionConfiguration.ephemeral
++        configuration.timeoutIntervalForResource = 15
++        let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
++        defer { session.finishTasksAndInvalidate() }
++        async let first = image(addresses[0], session)
++        async let second = image(addresses[1], session)
++        guard let left = await first, let right = await second, let data = drawn(left, right) else { return nil }
++        let file = URL.temporaryDirectory.appending(path: "badges-\(UUID().uuidString).png")
++        return (try? data.write(to: file)) == nil ? nil : file
++    }
++
++    /// Stops reading at `largest`, and draws from a small copy, so a huge picture is never held whole.
++    private static func image(_ address: URL, _ session: URLSession) async -> UIImage? {
++        guard let (bytes, response) = try? await session.bytes(from: address),
++              (response as? HTTPURLResponse)?.statusCode == 200,
++              response.expectedContentLength <= Int64(largest) else { return nil }
++        var data = Data()
++        do {
++            for try await byte in bytes {
++                guard data.count < largest else { return nil }
++                data.append(byte)
++            }
++        } catch { return nil }
++        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
++                                        kCGImageSourceThumbnailMaxPixelSize: 240]
++        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
++              let small = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
++        return UIImage(cgImage: small)
++    }
++
++    /// Only ESPN's picture host is asked: an answer that sends elsewhere is not followed.
++    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
++        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
++                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
++            completionHandler(nil)
++        }
++    }
++
++    /// Square, since the alert's picture is shown square: the two crests beside each other, each in its own half.
++    static func drawn(_ left: UIImage, _ right: UIImage) -> Data? {
++        let side: CGFloat = 240
++        let format = UIGraphicsImageRendererFormat()
++        format.scale = 1
++        format.opaque = false
++        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).pngData { _ in
++            for (index, image) in [left, right].enumerated() {
++                let half = side / 2
++                let room = CGRect(x: CGFloat(index) * half + 3, y: 0, width: half - 6, height: side)
++                guard image.size.width > 0, image.size.height > 0 else { continue }
++                let scale = min(room.width / image.size.width, room.height / image.size.height)
++                let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
++                image.draw(in: CGRect(x: room.midX - size.width / 2, y: room.midY - size.height / 2,
++                                      width: size.width, height: size.height))
++            }
++        }
++    }
++}
+-- 
+2.43.0
+

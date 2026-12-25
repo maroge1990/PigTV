@@ -1,0 +1,304 @@
+From fc8d4141441646aa362c7a26e0e3f3daa479a510 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 07:32:17 +0000
+Subject: [PATCH 08/12] Settings: Notifications on the iPhone and iPad
+
+Refs maroge1990/PigTV#487
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVUDpyVMLczwKtYhur
+---
+ .../PigState/SettingsView+PigState.swift      |   5 +-
+ .../SettingsUI/NotificationsSettings.swift    | 167 ++++++++++++++++++
+ PigKit/Sources/SettingsUI/SettingsPad.swift   |   3 +
+ PigKit/Sources/SettingsUI/SettingsView.swift  |  18 +-
+ 4 files changed, 189 insertions(+), 4 deletions(-)
+ create mode 100644 PigKit/Sources/SettingsUI/NotificationsSettings.swift
+
+diff --git a/PigKit/Sources/PigState/SettingsView+PigState.swift b/PigKit/Sources/PigState/SettingsView+PigState.swift
+index e435b5f..d6114c4 100644
+--- a/PigKit/Sources/PigState/SettingsView+PigState.swift
++++ b/PigKit/Sources/PigState/SettingsView+PigState.swift
+@@ -10,13 +10,15 @@ import PigBase
+ nonisolated package enum SettingsPage: String, CaseIterable, Hashable, Identifiable, Sendable {
+     /// 1.16.0 (SPEC-sport-home.md, Mock 8): no Recording item; a team's Record all games is in Settings › Sport's team
+     /// pop-up.
+-    case sport, tvGuide, account, appearance, labs, diagnostics, about
++    /// C-AD: `notifications` on the iPhone and iPad, where the server can send alerts.
++    case sport, tvGuide, notifications, account, appearance, labs, diagnostics, about
+     package var id: String { rawValue }
+ 
+     package var title: String {
+         switch self {
+         case .sport: "Sport"
+         case .tvGuide: "TV Guide"
++        case .notifications: "Notifications"
+         case .account: "Account"
+         case .appearance: "Appearance"
+         case .labs: "Labs"
+@@ -29,6 +31,7 @@ nonisolated package enum SettingsPage: String, CaseIterable, Hashable, Identifia
+         switch self {
+         case .sport: "sportscourt"
+         case .tvGuide: "calendar"
++        case .notifications: "bell"
+         case .account: "person.crop.circle"
+         case .appearance: "circle.lefthalf.filled"
+         case .labs: "flask"
+diff --git a/PigKit/Sources/SettingsUI/NotificationsSettings.swift b/PigKit/Sources/SettingsUI/NotificationsSettings.swift
+new file mode 100644
+index 0000000..88d0d6a
+--- /dev/null
++++ b/PigKit/Sources/SettingsUI/NotificationsSettings.swift
+@@ -0,0 +1,167 @@
++import SwiftUI
++import UIKit
++import PigBase
++import PigState
++import SportUI
++
++// C-AD: Settings › Notifications (the alerts design board 2, A): this device's switch, then one switch for each kind of
++// alert the account can have, then quiet hours and a test. The iPhone and iPad only.
++
++/// The page's rows: the server's kinds under their headings, in words (pure, `AlertPageTests`).
++nonisolated enum AlertPageRows {
++    struct Row: Equatable, Identifiable {
++        let id: String
++        let title: String
++        /// The server's kinds this switch turns (the four server problems share one).
++        let kinds: [String]
++        let on: Bool
++    }
++
++    struct Section: Equatable, Identifiable {
++        let title: String
++        let rows: [Row]
++        var id: String { title }
++    }
++
++    /// The app's own alert, beside the server's recording kinds.
++    static let download = "downloadFinished"
++    static let problems = ["providerDown", "diskLow", "subscriptionEnding", "dataStale"]
++
++    private static let layout: [(title: String, rows: [(title: String, kinds: [String])])] = [
++        ("Sport", [("Game starting", ["gameStarting"]), ("Game moved or called off", ["gameChanged"]),
++                   ("Your sport this weekend", ["sportWeekend"])]),
++        ("Recordings", [("No channel for a recording", ["gameNoChannel"]), ("Ready to watch", ["recordingReady"]), ("Failed or missed", ["recordingProblem"]),
++                        ("Clashes", ["recordingClash"]), ("Download finished", [download])]),
++        ("Server", [("Problems", problems), ("Recorder stopped", ["recorderOff"]), ("New device signed in", ["newDevice"]), ("Backup failed", ["backupFailed"])]),
++    ]
++
++    /// A kind the app has no words for is left alone; a row shows only the kinds the server listed (admins' own are not
++    /// listed for others). A shared switch is on when any of its kinds is.
++    static func sections(_ kinds: [AlertSettings.Kind], downloadsOn: Bool) -> [Section] {
++        let states = Dictionary(kinds.map { ($0.id, $0.on) }, uniquingKeysWith: { first, _ in first })
++        return layout.compactMap { section in
++            let rows: [Row] = section.rows.compactMap { row in
++                if row.kinds == [download] { return Row(id: download, title: row.title, kinds: [download], on: downloadsOn) }
++                let listed = row.kinds.filter { states[$0] != nil }
++                guard !listed.isEmpty else { return nil }
++                return Row(id: row.kinds[0], title: row.title, kinds: listed, on: listed.contains { states[$0] == true })
++            }
++            return rows.isEmpty ? nil : Section(title: section.title, rows: rows)
++        }
++    }
++
++    /// "22:00" as today's time, and back.
++    static func time(_ text: String, calendar: Calendar = .current, now: Date = Date()) -> Date {
++        let parts = text.split(separator: ":").compactMap { Int($0) }
++        guard parts.count == 2 else { return now }
++        return calendar.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: now) ?? now
++    }
++
++    static func text(_ date: Date, calendar: Calendar = .current) -> String {
++        let parts = calendar.dateComponents([.hour, .minute], from: date)
++        return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
++    }
++}
++
++#if os(iOS)
++struct NotificationsSettingsPage: View {
++    var showsTitle = true
++    private var alerts: AlertCenter { AlertCenter.shared }
++    @Environment(\.openURL) private var openURL
++
++    private var deviceWord: String { PadIdiom.isPad ? "iPad" : "iPhone" }
++
++    var body: some View {
++        SettingsPageBody(title: "Notifications", showsTitle: showsTitle) {
++            Section {
++                row("Notifications on this \(deviceWord)", on: alerts.deviceOn, id: "device") {
++                    await alerts.setDevice(on: !alerts.deviceOn)
++                }
++                if alerts.permission == .denied {
++                    Button("Allow them in the Settings app") {
++                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
++                    }
++                    .listRowBackground(Color.pigRaised)
++                }
++            } footer: {
++                if let message = alerts.message { Text(message) }
++                else if alerts.deviceOn, !alerts.confirmed { Text("Not set up with your server yet.") }
++            }
++            if let settings = alerts.settings {
++                ForEach(AlertPageRows.sections(settings.kinds, downloadsOn: alerts.downloadsOn)) { section in
++                    Section(section.title) {
++                        ForEach(section.rows) { item in
++                            row(item.title, on: item.on, id: item.id) {
++                                if item.kinds == [AlertPageRows.download] { alerts.downloadsOn = !item.on }
++                                else { await alerts.set(kinds: item.kinds, on: !item.on) }
++                            }
++                        }
++                    }
++                }
++                quietHours(settings.quietHours)
++                if alerts.deviceOn {
++                    Section {
++                        Button("Send a test") { Task { await alerts.sendTest() } }
++                            .listRowBackground(Color.pigRaised)
++                            .accessibilityIdentifier("notifications.test")
++                    }
++                }
++            }
++        }
++        .task { await alerts.refresh() }
++    }
++
++    private func quietHours(_ quiet: AlertSettings.QuietHours) -> some View {
++        Section("Quiet hours") {
++            row("Quiet hours", on: quiet.on, id: "quiet") { await alerts.set(quiet: .init(on: !quiet.on)) }
++            if quiet.on {
++                time("From", quiet.from) { AlertSettingsUpdate.Quiet(from: $0) }
++                time("To", quiet.to) { AlertSettingsUpdate.Quiet(to: $0) }
++            }
++        }
++    }
++
++    private func time(_ title: String, _ value: String,
++                      update: @escaping (String) -> AlertSettingsUpdate.Quiet) -> some View {
++        QuietTimeRow(title: title, value: value) { new in Task { await alerts.set(quiet: update(new)) } }
++            .listRowBackground(Color.pigRaised)
++    }
++
++    private func row(_ title: String, on: Bool, id: String, action: @escaping () async -> Void) -> some View {
++        PigTouchSwitchRow(on: on, action: { Task { await action() } }) { Text(title) }
++            .listRowBackground(Color.pigRaised)
++            .pigSwitchAccessibility(title, on: on)
++            .accessibilityIdentifier("notifications.\(id)")
++    }
++}
++
++/// A quiet-hours time: sent once the picker has stopped moving, not for every minute it passes.
++private struct QuietTimeRow: View {
++    let title: String
++    let value: String
++    let changed: (String) -> Void
++    @State private var date: Date
++
++    init(title: String, value: String, changed: @escaping (String) -> Void) {
++        self.title = title
++        self.value = value
++        self.changed = changed
++        _date = State(initialValue: AlertPageRows.time(value))
++    }
++
++    var body: some View {
++        DatePicker(title, selection: $date, displayedComponents: .hourAndMinute)
++            .task(id: date) {
++                let text = AlertPageRows.text(date)
++                guard text != value else { return }
++                do { try await Task.sleep(for: .seconds(1)) } catch { return }
++                changed(text)
++            }
++            .onChange(of: value) { _, now in date = AlertPageRows.time(now) }
++            .onDisappear {
++                let text = AlertPageRows.text(date)
++                if text != value { changed(text) }
++            }
++    }
++}
++#endif
+diff --git a/PigKit/Sources/SettingsUI/SettingsPad.swift b/PigKit/Sources/SettingsUI/SettingsPad.swift
+index c3f2ca5..c7c5126 100644
+--- a/PigKit/Sources/SettingsUI/SettingsPad.swift
++++ b/PigKit/Sources/SettingsUI/SettingsPad.swift
+@@ -23,6 +23,8 @@ nonisolated struct SettingsMenuFacts {
+     var labsOn: Set<String> = []
+     var appBuild = ""
+     var serverInfo: ServerInfo?
++    /// C-AD: this device's own alerts switch.
++    var alertsOn = false
+ }
+ 
+ /// One row of the menu: the page's name and the value line under it (nil: not read yet; the line keeps its place).
+@@ -37,6 +39,7 @@ nonisolated extension SettingsMenu {
+         switch page {
+         case .sport: sportSummary(facts.sportFollows)
+         case .tvGuide: guideSummary(facts.guideShown, loaded: facts.guideLoaded)
++        case .notifications: facts.alertsOn ? "On" : "Off"
+         case .account: accountSummary(user: facts.user, server: facts.server)
+         case .appearance: appearanceSummary(facts.appearance)
+         case .labs: labsSummary(Labs.toggles) { facts.labsOn.contains($0) }
+diff --git a/PigKit/Sources/SettingsUI/SettingsView.swift b/PigKit/Sources/SettingsUI/SettingsView.swift
+index be81669..a7768d0 100644
+--- a/PigKit/Sources/SettingsUI/SettingsView.swift
++++ b/PigKit/Sources/SettingsUI/SettingsView.swift
+@@ -21,11 +21,13 @@ nonisolated enum SettingsMenu {
+     /// Sport only where the server keeps the account's sports (C-U `sportFollows`); TV Guide (its Categories)
+     /// where the server keeps the account's categories (C-AB `guideCategories`); Diagnostics only on the Apple TV.
+     /// 1.9.0 (iPad, SPEC-1.9.0 G3): on touch too (the Guide's Edit categories… opens it), drawn for touch.
+-    static func pages(sportFollows: Bool, guideCategories: Bool = false, isTV: Bool = isTV) -> [SettingsPage] {
++    static func pages(sportFollows: Bool, guideCategories: Bool = false, notifications: Bool = false,
++                      isTV: Bool = isTV) -> [SettingsPage] {
+         SettingsPage.allCases.filter { page in
+             switch page {
+             case .sport: sportFollows
+             case .tvGuide: guideCategories
++            case .notifications: notifications && !isTV
+             case .diagnostics: isTV
+             default: true
+             }
+@@ -195,7 +197,8 @@ package struct LibrarySettings: View {
+ 
+     private var pages: [SettingsPage] {
+         SettingsMenu.pages(sportFollows: model.browse?.sportFollowsEnabled == true,
+-                           guideCategories: model.browse?.guideCategoriesEnabled == true)
++                           guideCategories: model.browse?.guideCategoriesEnabled == true,
++                           notifications: AlertCenter.shared.available)
+     }
+ 
+     private var compact: Bool {
+@@ -544,6 +547,8 @@ package struct LibrarySettings: View {
+                 SettingsSummaryLine(label: toggle.title,
+                                     value: (toggle.key == Labs.streamInfo ? streamInfo : Labs.isOn(toggle.key)) ? "On" : "Off")
+             }
++        case .notifications:
++            return [] // not on the Apple TV
+         case .diagnostics:
+             return [SettingsSummaryLine(label: "Home screen row", value: "When PigTV last updated it"),
+                     SettingsSummaryLine(label: "Apple TV", value: "When it last asked for it")]
+@@ -563,7 +568,8 @@ package struct LibrarySettings: View {
+         SettingsMenuFacts(sportFollows: sportFollows, guideShown: model.categories.count, guideLoaded: model.categoriesLoaded,
+                           user: model.user?.username, server: model.serverText, appearance: appearance,
+                           labsOn: Set(Labs.toggles.map(\.key).filter { $0 == Labs.streamInfo ? streamInfo : Labs.isOn($0) }),
+-                          appBuild: Self.appBuild, serverInfo: model.serverInfo)
++                          appBuild: Self.appBuild, serverInfo: model.serverInfo,
++                          alertsOn: AlertCenter.shared.deviceOn)
+     }
+ 
+     package static var appBuild: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—" }
+@@ -588,6 +594,12 @@ package struct LibrarySettings: View {
+             // 1.9.0: the same list for touch (switches, and the shown ones dragged into their order).
+             if let browse = model.browse { GuideCategoriesTouchPage(model: browse.guideCategories, oneColumn: compact) }
+             #endif
++        case .notifications:
++            #if os(iOS)
++            NotificationsSettingsPage(showsTitle: !compact)
++            #else
++            EmptyView() // not on the Apple TV
++            #endif
+         case .account:
+             SettingsAccountPage(model: model, showsTitle: !compact) { if !isTab { dismiss() } }
+         case .appearance:
+-- 
+2.43.0
+

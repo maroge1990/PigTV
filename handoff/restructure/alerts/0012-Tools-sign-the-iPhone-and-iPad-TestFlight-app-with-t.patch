@@ -1,0 +1,41 @@
+From e72f9c1486a71e6c86dc122963e8797df0b15586 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 07:32:17 +0000
+Subject: [PATCH 12/12] Tools: sign the iPhone and iPad TestFlight app with the
+ alerts' permissions (needs Mark's OK)
+
+Refs maroge1990/PigTV#487
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVUDpyVMLczwKtYhur
+---
+ Tools/testflight.sh | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/Tools/testflight.sh b/Tools/testflight.sh
+index e7d6552..29be508 100644
+--- a/Tools/testflight.sh
++++ b/Tools/testflight.sh
+@@ -88,9 +88,17 @@ one() {
+     # replaces it with the cloud signature and keeps them. Extensions first, then the app that contains them.
+     app="$OUT/PigTV-$name.xcarchive/Products/Applications/PigTV.app"
+     for ext in "$app"/PlugIns/*.appex; do
+-        [ -d "$ext" ] && codesign --force --sign - --entitlements PigTVTopShelf/PigTVTopShelf.entitlements "$ext"
++        # Only the Top Shelf shares the App Group; the iOS alert extension has no entitlements of its own.
++        case "$ext" in
++            */PigTVTopShelf.appex) [ -d "$ext" ] && codesign --force --sign - --entitlements PigTVTopShelf/PigTVTopShelf.entitlements "$ext" ;;
++            *) if [ -d "$ext" ]; then codesign --force --sign - "$ext"; fi ;;
++        esac
+     done
+-    codesign --force --sign - --entitlements PigTV/PigTV.entitlements "$app"
++    # The iPhone and iPad app also has the alerts' entitlements (the export turns Apple's test service into the real one).
++    case "$platform" in
++        iOS) codesign --force --sign - --entitlements PigTV/PigTV-iOS.entitlements "$app" ;;
++        *) codesign --force --sign - --entitlements PigTV/PigTV.entitlements "$app" ;;
++    esac
+     if [ "$MODE" = "--archive" ]; then keep "PigTV-$name.xcarchive"; return 0; fi
+     passed
+     if [ "$MODE" = "--export" ]; then echo "== cloud-sign $name (no upload)"; else echo "== cloud-sign and upload $name"; fi
+-- 
+2.43.0
+

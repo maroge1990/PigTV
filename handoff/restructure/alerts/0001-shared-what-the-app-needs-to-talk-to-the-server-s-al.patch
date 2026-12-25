@@ -1,0 +1,241 @@
+From eefa0eac72ad7ade0f694994cc791fffa9591885 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 07:32:16 +0000
+Subject: [PATCH 01/12] shared: what the app needs to talk to the server's
+ alerts
+
+Refs maroge1990/PigTV#487
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVUDpyVMLczwKtYhur
+---
+ PigKit/Sources/PigBase/APIClient.swift |   3 +
+ PigKit/Sources/PigBase/Alerts.swift    | 188 +++++++++++++++++++++++++
+ PigKit/Sources/PigBase/Models.swift    |   2 +
+ 3 files changed, 193 insertions(+)
+ create mode 100644 PigKit/Sources/PigBase/Alerts.swift
+
+diff --git a/PigKit/Sources/PigBase/APIClient.swift b/PigKit/Sources/PigBase/APIClient.swift
+index 8b4b4d7..13583d2 100644
+--- a/PigKit/Sources/PigBase/APIClient.swift
++++ b/PigKit/Sources/PigBase/APIClient.swift
+@@ -236,6 +236,9 @@ final package class APIClient {
+         // C-L: "not watchable" says whether it has finished; recordingWatch reads it.
+         case 409 where path.hasPrefix("recordings/") && path.hasSuffix("/watch"):
+             return Response(status: 409, data: data, retryAfter: nil)
++        // C-AD: the registration's refusal says which in its `code`.
++        case 409 where method == "PUT" && path.hasPrefix("alerts/devices/"):
++            return Response(status: 409, data: data, retryAfter: nil)
+         default:
+             // Parse only known, actionable server errors. Never display raw
+             // upstream errors, which may contain subscription URLs/passwords.
+diff --git a/PigKit/Sources/PigBase/Alerts.swift b/PigKit/Sources/PigBase/Alerts.swift
+new file mode 100644
+index 0000000..424e24b
+--- /dev/null
++++ b/PigKit/Sources/PigBase/Alerts.swift
+@@ -0,0 +1,188 @@
++import Foundation
++
++// C-AD (server D-95, `/api/info` flag `alerts`): PigTV's own alerts on the iPhone and iPad, sent through Apple. The
++// account's switches and quiet hours, this device's registration, and what a tapped alert asks for. Pure models and the
++// calls; `AlertCenter` (PigState) drives them.
++
++/// `GET /api/alerts` (and the answer of each `PUT`).
++nonisolated package struct AlertSettings: Decodable, Equatable, Sendable {
++    package struct Kind: Decodable, Equatable, Sendable {
++        package let id: String
++        package var on: Bool
++        package init(id: String, on: Bool) { self.id = id; self.on = on }
++    }
++
++    /// `HH:MM` by the server's clock.
++    package struct QuietHours: Decodable, Equatable, Sendable {
++        package var on: Bool
++        package var from: String
++        package var to: String
++        package init(on: Bool, from: String, to: String) { self.on = on; self.from = from; self.to = to }
++    }
++
++    /// False: this server has no push key, so there is no page to show.
++    package var available: Bool
++    package var kinds: [Kind]
++    package var quietHours: QuietHours
++    /// The games with Remind me (C-R card ids), the account's on every device.
++    package var reminders: [String]
++
++    package init(available: Bool, kinds: [Kind], quietHours: QuietHours, reminders: [String] = []) {
++        self.available = available; self.kinds = kinds; self.quietHours = quietHours; self.reminders = reminders
++    }
++
++    private enum CodingKeys: String, CodingKey { case available, kinds, quietHours, reminders }
++
++    package init(from decoder: Decoder) throws {
++        let c = try decoder.container(keyedBy: CodingKeys.self)
++        available = try c.decode(Bool.self, forKey: .available)
++        kinds = try c.decodeIfPresent([Kind].self, forKey: .kinds) ?? []
++        quietHours = try c.decodeIfPresent(QuietHours.self, forKey: .quietHours) ?? QuietHours(on: false, from: "22:00", to: "07:00")
++        reminders = try c.decodeIfPresent([String].self, forKey: .reminders) ?? []
++    }
++}
++
++nonisolated package struct AlertSettingsUpdate: Encodable, Equatable, Sendable {
++    package struct Quiet: Encodable, Equatable, Sendable {
++        package var on: Bool?
++        package var from: String?
++        package var to: String?
++        package init(on: Bool? = nil, from: String? = nil, to: String? = nil) { self.on = on; self.from = from; self.to = to }
++    }
++    /// Only what is named changes.
++    package var kinds: [String: Bool]?
++    package var quietHours: Quiet?
++    package init(kinds: [String: Bool]? = nil, quietHours: Quiet? = nil) { self.kinds = kinds; self.quietHours = quietHours }
++}
++
++nonisolated package struct AlertDevice: Encodable, Equatable, Sendable {
++    package var token: String
++    package var platform: String
++    package var name: String
++    package var on: Bool
++    /// This write's number (`seq`): a later write's is higher.
++    package var number: Int?
++    package init(token: String, platform: String, name: String, on: Bool, number: Int? = nil) {
++        self.token = token; self.platform = platform; self.name = name; self.on = on; self.number = number
++    }
++
++    private enum CodingKeys: String, CodingKey { case token, platform, name, on, number = "seq" }
++
++    /// Apple's address as the server reads it.
++    package static func hex(_ token: Data) -> String { token.map { String(format: "%02x", $0) }.joined() }
++}
++
++nonisolated package struct AlertTestResult: Decodable, Equatable, Sendable {
++    package let sent: Bool
++    package var reason: String?
++}
++
++nonisolated package struct AlertReminderBody: Encodable, Equatable, Sendable {
++    package let gameId: String
++    package let on: Bool
++}
++
++/// What the server answered a registration.
++nonisolated package enum AlertRegistration: Sendable {
++    case registered(AlertSettings)
++    /// `newId`: another account's app has this `installId`.
++    case idTaken
++    /// `stale`: the server has seen this higher number, so this device's count is behind (its clock was put back).
++    case behind(Int)
++}
++
++private nonisolated struct AlertRefusal: Decodable {
++    let code: String?
++    var seq: Int?
++}
++
++extension APIClient {
++    /// The server has `/api/alerts` (its `available` says whether it can send).
++    package var alertsEnabled: Bool { info?.features.alerts == true }
++
++    package func alertSettings() async throws -> AlertSettings { try await request("alerts") }
++
++    package func updateAlertSettings(_ update: AlertSettingsUpdate) async throws -> AlertSettings {
++        try await request("alerts", method: "PUT", body: update)
++    }
++
++    package func registerAlertDevice(_ installID: String, _ device: AlertDevice) async throws -> AlertRegistration {
++        let answer = try await response("alerts/devices/\(installID)", method: "PUT", body: device)
++        if answer.status == 409 {
++            let refusal = try? JSONDecoder().decode(AlertRefusal.self, from: answer.data)
++            switch refusal?.code {
++            case "newId": return .idTaken
++            case "stale" where refusal?.seq != nil: return .behind(refusal?.seq ?? 0)
++            default: throw PigTVError.http(409)
++            }
++        }
++        do { return .registered(try JSONDecoder().decode(AlertSettings.self, from: answer.data)) }
++        catch { throw PigTVError.decoding }
++    }
++
++    package func deleteAlertDevice(_ installID: String, number: Int) async throws {
++        _ = try await response("alerts/devices/\(installID)", method: "DELETE",
++                               query: [URLQueryItem(name: "seq", value: String(number))])
++    }
++
++    package func testAlertDevice(_ installID: String) async throws -> AlertTestResult {
++        try await request("alerts/devices/\(installID)/test", method: "POST")
++    }
++
++    package func setAlertReminder(gameID: String, on: Bool) async throws -> AlertSettings {
++        try await request("alerts/reminders", method: "PUT", body: AlertReminderBody(gameId: gameID, on: on))
++    }
++}
++
++/// What a tapped alert (or one of its buttons) asks for. It reaches the app through `LinkGate`, as a Top Shelf link
++/// does, by an entrance of its own.
++nonisolated package struct AlertTap: Equatable, Sendable {
++    package enum Action: String, Sendable { case open, watch, record, play }
++    package var kind: String
++    package var gameID: String?
++    package var recordingID: Int?
++    /// Several in one alert.
++    package var count: Int
++    package var action: Action
++    /// The registration (`installId`) the server sent it to.
++    package var recipient: String?
++
++    package init(kind: String, gameID: String? = nil, recordingID: Int? = nil, count: Int = 1, action: Action = .open,
++                 recipient: String? = nil) {
++        self.kind = kind; self.gameID = gameID; self.recordingID = recordingID; self.count = count; self.action = action
++        self.recipient = recipient
++    }
++
++    /// The payload's `pigtv` object. Nil: not one of PigTV's alerts.
++    package init?(userInfo: [AnyHashable: Any], action: Action = .open) {
++        guard let pigtv = userInfo["pigtv"] as? [String: Any], let kind = pigtv["kind"] as? String, !kind.isEmpty else { return nil }
++        let game = (pigtv["gameId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
++        self.init(kind: kind, gameID: game, recordingID: pigtv["recordingId"] as? Int,
++                  count: pigtv["count"] as? Int ?? 1, action: action, recipient: pigtv["to"] as? String)
++    }
++
++    /// Where a tap lands.
++    package enum Destination: Equatable, Sendable {
++        case game(String)
++        case recording(Int)
++        case tab(String)
++        case nowhere
++    }
++
++    package var destination: Destination {
++        switch kind {
++        // A recording rule waiting for a channel: the Recordings tab lists it; Sport may not have the game at all.
++        case "gameNoChannel": return .tab("recordings")
++        case "gameStarting", "gameReminder", "gameChanged":
++            if count <= 1, let gameID { return .game(gameID) }
++            return .tab("sport")
++        case "sportWeekend": return .tab("sport")
++        case "recordingReady":
++            if count <= 1, let recordingID { return .recording(recordingID) }
++            return .tab("recordings")
++        case "recordingProblem", "recordingClash", "downloadFinished": return .tab("recordings")
++        case "providerDown", "diskLow", "subscriptionEnding", "dataStale", "newDevice", "backupFailed", "recorderOff": return .tab("settings")
++        default: return .nowhere
++        }
++    }
++}
+diff --git a/PigKit/Sources/PigBase/Models.swift b/PigKit/Sources/PigBase/Models.swift
+index 6ffb89b..ea0cb3b 100644
+--- a/PigKit/Sources/PigBase/Models.swift
++++ b/PigKit/Sources/PigBase/Models.swift
+@@ -65,6 +65,8 @@ package struct ServerInfo: Decodable {
+         // followed season, paged by cursor (Upcoming loads more as it scrolls). Without it Upcoming keeps `/front`'s
+         // near window.
+         package var sportUpcoming: Bool? = nil
++        // C-AD (server D-95): `/api/alerts`, PigTV's own alerts on the iPhone and iPad.
++        package var alerts: Bool? = nil
+     }
+ 
+     /// A flag sent as a list of names (`sportPageLeagues`); anything else reads as none, never failing `/api/info`.
+-- 
+2.43.0
+

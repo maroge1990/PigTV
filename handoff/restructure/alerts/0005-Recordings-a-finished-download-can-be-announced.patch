@@ -1,0 +1,37 @@
+From 6fbb38f9c2580973ebc61b4654e2f2c80acb4dfd Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 07:32:16 +0000
+Subject: [PATCH 05/12] Recordings: a finished download can be announced
+
+Refs maroge1990/PigTV#487
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVUDpyVMLczwKtYhur
+---
+ PigKit/Sources/RecordingsCore/RecordingDownloads.swift | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/PigKit/Sources/RecordingsCore/RecordingDownloads.swift b/PigKit/Sources/RecordingsCore/RecordingDownloads.swift
+index 56db74f..3dc281f 100644
+--- a/PigKit/Sources/RecordingsCore/RecordingDownloads.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingDownloads.swift
+@@ -394,6 +394,8 @@ nonisolated package struct RecordingDownloadStore: Sendable {
+ final package class RecordingDownloads {
+     package static let shared = RecordingDownloads()
+     package static let sessionIdentifier = "au.markrogers.PigTV.recording-downloads"
++    /// C-AD: told of each download as it finishes, by its key.
++    @ObservationIgnored package var onFinished: ((String) -> Void)?
+ 
+     /// By key (`RecordingDownloadRules.key`).
+     private(set) package var items: [String: RecordingDownload] = [:]
+@@ -979,6 +981,7 @@ final package class RecordingDownloads {
+         item.finished = Date()
+         items[key] = item
+         commit(key)
++        onFinished?(key)
+     }
+ 
+     package func refused(_ key: String, attempt: String, status: Int) {
+-- 
+2.43.0
+

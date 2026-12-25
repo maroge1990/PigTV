@@ -1,0 +1,30 @@
+From 753f1f9ebf6362775f3a30aabea36e3aff5e6efa Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 07:32:16 +0000
+Subject: [PATCH 02/12] shared: a hold menu closes when something is opened
+ from outside
+
+Refs maroge1990/PigTV#487
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVUDpyVMLczwKtYhur
+---
+ PigKit/Sources/PigBase/PigSheetRows.swift | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/PigKit/Sources/PigBase/PigSheetRows.swift b/PigKit/Sources/PigBase/PigSheetRows.swift
+index 05fd867..cb98fe4 100644
+--- a/PigKit/Sources/PigBase/PigSheetRows.swift
++++ b/PigKit/Sources/PigBase/PigSheetRows.swift
+@@ -113,6 +113,8 @@ private struct PigHoldSheet<Items: View>: ViewModifier {
+                 .accessibilityIdentifier("hold.menu")
+                 .pigPopUpPresentation(width: .narrow)
+             }
++            // Something opened from outside (a tapped alert) closes the menu with the other pop-ups.
++            .onReceive(NotificationCenter.default.publisher(for: .pigCloseCovers)) { _ in shown = false }
+     }
+ }
+ 
+-- 
+2.43.0
+

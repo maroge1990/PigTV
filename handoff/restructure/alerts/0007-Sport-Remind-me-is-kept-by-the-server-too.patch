@@ -1,0 +1,41 @@
+From 10e4b5ab13511e3594693b66895653017363a9b2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 07:32:17 +0000
+Subject: [PATCH 07/12] Sport: Remind me is kept by the server too
+
+Refs maroge1990/PigTV#487
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVUDpyVMLczwKtYhur
+---
+ PigKit/Sources/SportUI/SportGameCard.swift | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/PigKit/Sources/SportUI/SportGameCard.swift b/PigKit/Sources/SportUI/SportGameCard.swift
+index 0001184..c70d524 100644
+--- a/PigKit/Sources/SportUI/SportGameCard.swift
++++ b/PigKit/Sources/SportUI/SportGameCard.swift
+@@ -31,7 +31,10 @@ final package class SportRecordFlow: ObservableObject {
+     }
+ 
+     /// #345: the hold menu's Remind me: watch the preferred channel when it starts.
+-    package func remind(_ event: SportEvent) { app?.watchWhenStarts(event, now: Date()) }
++    package func remind(_ event: SportEvent, card: String? = nil) {
++        app?.tellServer(reminder: event, on: true, card: card) // C-AD: asked for by name, so the server keeps it too
++        app?.watchWhenStarts(event, now: Date())
++    }
+ 
+     /// The menu's RECORD items for a card: the same items as the Guide's (`ProgrammeMenu`), for its best channel.
+     /// `team`: the follow the menu is for (#49), so "Record every <team> game" is that team's.
+@@ -265,7 +268,7 @@ struct SportCardMenu: View {
+                 .accessibilityIdentifier("menu.\(row.id)")
+             }
+             if hold.remind {
+-                PigHoldButton("Remind me") { flow.remind(shown) }
++                PigHoldButton("Remind me") { flow.remind(shown, card: game?.id ?? card) }
+                     .accessibilityIdentifier("menu.remind")
+             }
+         } else if let game, hold.record {
+-- 
+2.43.0
+

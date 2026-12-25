@@ -1,0 +1,433 @@
+From b96ee0d1bfa6b65fafb834a2f5e8f4cb8db268f0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 07:32:17 +0000
+Subject: [PATCH 11/12] tests: alerts
+
+Refs maroge1990/PigTV#487
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVUDpyVMLczwKtYhur
+---
+ PigTVTests/AlertTests.swift        | 374 +++++++++++++++++++++++++++++
+ PigTVTests/RealPlaybackTests.swift |  24 ++
+ 2 files changed, 398 insertions(+)
+ create mode 100644 PigTVTests/AlertTests.swift
+
+diff --git a/PigTVTests/AlertTests.swift b/PigTVTests/AlertTests.swift
+new file mode 100644
+index 0000000..650305c
+--- /dev/null
++++ b/PigTVTests/AlertTests.swift
+@@ -0,0 +1,374 @@
++import XCTest
++@testable import PigBase
++@testable import PigState
++@testable import SettingsUI
++
++/// C-AD: the app's side of PigTV's alerts: the payload and where it lands, the page's rows, and registering this device.
++@MainActor
++final class AlertTests: XCTestCase {
++    private final class FakeSystem: AlertSystem {
++        var supported = true
++        var platform = "iPhone"
++        var deviceName = "iPhone"
++        var allow = true
++        private(set) var registrations = 0
++        private(set) var unregistrations = 0
++        private(set) var posted: [String] = []
++        func permission() async -> AlertPermission { allow ? .allowed : .denied }
++        func requestPermission() async -> Bool { allow }
++        func register() { registrations += 1 }
++        func unregister() { unregistrations += 1 }
++        private(set) var clears = 0
++        func clear() { clears += 1 }
++        func post(id: String, title: String, body: String, kind: String) { posted.append(body) }
++    }
++
++    private nonisolated static let settings = #"{"available":true,"kinds":[{"id":"gameStarting","group":"sport","on":true},{"id":"providerDown","group":"server","on":false},{"id":"diskLow","group":"server","on":true}],"quietHours":{"on":true,"from":"22:00","to":"07:00"},"devices":[],"reminders":[]}"#
++
++    private func server(deviceStatus: Locked<[Int]> = Locked([])) throws -> LocalHTTPServer {
++        try LocalHTTPServer { request in
++            if request.method == "PUT", request.path.hasPrefix("/api/alerts/devices/") {
++                var waiting = deviceStatus.value
++                if !waiting.isEmpty {
++                    let status = waiting.removeFirst()
++                    deviceStatus.value = waiting
++                    return .json(#"{"error":"no","code":"newId"}"#, status: status)
++                }
++            }
++            return .json(Self.settings)
++        }
++    }
++
++    private func client(_ server: LocalHTTPServer, alerts: Bool = true, account: Int = 1) throws -> APIClient {
++        let info = try JSONDecoder().decode(ServerInfo.self, from: Data(
++            #"{"name":"PigTV","version":"4.17.1","apiVersion":1,"features":{"library":true\#(alerts ? #","alerts":true"# : "")}}"#.utf8))
++        return APIClient(address: try ServerAddress(server.baseURL), token: "t", info: info, accountID: account)
++    }
++
++    private func defaults() -> UserDefaults {
++        let name = "AlertTests.\(UUID().uuidString)"
++        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
++        return UserDefaults(suiteName: name)!
++    }
++
++    private func devicePuts(_ server: LocalHTTPServer) -> [LocalHTTPServer.Request] {
++        server.requests.filter { $0.method == "PUT" && $0.path.hasPrefix("/api/alerts/devices/") }
++    }
++
++    func testAPayloadIsRead() {
++        let userInfo: [AnyHashable: Any] = ["pigtv": ["kind": "gameStarting", "gameId": "afl:1+2", "to": "abc"]]
++        let tap = AlertTap(userInfo: userInfo, action: .record)
++        XCTAssertEqual(tap?.destination, .game("afl:1+2"))
++        XCTAssertEqual(tap?.recipient, "abc")
++        XCTAssertEqual(tap?.action, .record)
++        XCTAssertNil(AlertTap(userInfo: ["aps": [:]]))
++    }
++
++    func testOnlyThisRegistrationsAndAccountsAlertsAct() async throws {
++        let server = try server()
++        defer { server.stop() }
++        let center = AlertCenter(system: FakeSystem(), defaults: defaults())
++        await center.signedIn(try client(server))
++        await center.setDevice(on: true)
++        let mine = center.installID
++        let account = AlertCenter.scope(server: try ServerAddress(server.baseURL).url, account: 1)
++        let other = AlertCenter.scope(server: try ServerAddress(server.baseURL).url, account: 2)
++        let tap = AlertTap(kind: "recordingReady", recordingID: 1, action: .play, recipient: mine)
++        XCTAssertEqual(center.admit(tap, account: account)?.action, .play)
++        XCTAssertNil(center.admit(tap, account: other))
++        XCTAssertNil(center.admit(AlertTap(kind: "recordingReady", recordingID: 1, action: .play, recipient: "another"), account: account))
++        XCTAssertEqual(center.admit(AlertTap(kind: "recordingReady", recordingID: 1, action: .play), account: account)?.action, .open)
++        await center.setDevice(on: false)
++        XCTAssertNil(center.admit(tap, account: account))
++    }
++
++    func testSwitchingOffOrChangingAccountRetiresTheId() async throws {
++        let server = try server()
++        defer { server.stop() }
++        let store = defaults()
++        let system = FakeSystem()
++        let center = AlertCenter(system: system, defaults: store)
++        await center.signedIn(try client(server))
++        await center.setDevice(on: true)
++        let first = center.installID
++        await center.setDevice(on: false)
++        XCTAssertNotEqual(center.installID, first)
++        XCTAssertTrue(server.requests.contains { $0.method == "DELETE" })
++
++        await center.setDevice(on: true)
++        let second = center.installID
++        await center.signedIn(try client(server, account: 2))
++        XCTAssertNotEqual(center.installID, second)
++        XCTAssertEqual(store.dictionary(forKey: AlertCenter.staleKey)?[second] as? String,
++                       AlertCenter.scope(server: try ServerAddress(server.baseURL).url, account: 1))
++    }
++
++    func testAFailedRegistrationLeavesTheDeviceUnreachable() async throws {
++        let server = try LocalHTTPServer { request in
++            request.method == "PUT" ? .json(#"{"error":"no"}"#, status: 500) : .json(Self.settings)
++        }
++        defer { server.stop() }
++        let system = FakeSystem()
++        let center = AlertCenter(system: system, defaults: defaults())
++        await center.signedIn(try client(server))
++        await center.setDevice(on: true)
++        await center.registered(token: Data([1]))
++        XCTAssertEqual(system.unregistrations, 1)
++        XCTAssertFalse(center.confirmed)
++    }
++
++    func testAFailureAfterAnAcceptedRegistrationKeepsItsAlerts() async throws {
++        let puts = Locked<[Int]>([200, 500])
++        let server = try LocalHTTPServer { request in
++            guard request.method == "PUT" else { return .json(Self.settings) }
++            var waiting = puts.value
++            let status = waiting.isEmpty ? 200 : waiting.removeFirst()
++            puts.value = waiting
++            return .json(Self.settings, status: status)
++        }
++        defer { server.stop() }
++        let system = FakeSystem()
++        let center = AlertCenter(system: system, defaults: defaults())
++        await center.signedIn(try client(server))
++        await center.setDevice(on: true)
++        await center.registered(token: Data([1]))
++        await center.registered(token: Data([1]))
++        XCTAssertFalse(center.confirmed)
++        XCTAssertEqual(system.unregistrations, 0)
++    }
++
++    func testSigningOutWhileSwitchingOffStillUnregisters() async throws {
++        let server = try server()
++        defer { server.stop() }
++        let system = FakeSystem()
++        let center = AlertCenter(system: system, defaults: defaults())
++        await center.signedIn(try client(server))
++        await center.setDevice(on: true)
++        let off = Task { await center.setDevice(on: false) }
++        await Task.yield()
++        center.signedOut()
++        XCTAssertGreaterThanOrEqual(system.unregistrations, 1)
++        await off.value
++    }
++
++    func testACountThatHasFallenBehindCarriesOnFromTheServers() async throws {
++        let puts = Locked<Int>(0)
++        let ahead = Int(Date().timeIntervalSince1970 * 1000) + 7 * 24 * 60 * 60 * 1000
++        let server = try LocalHTTPServer { request in
++            guard request.method == "PUT" else { return .json(Self.settings) }
++            puts.value += 1
++            return puts.value == 1 ? .json(#"{"error":"no","code":"stale","seq":\#(ahead)}"#, status: 409) : .json(Self.settings)
++        }
++        defer { server.stop() }
++        let store = defaults()
++        let center = AlertCenter(system: FakeSystem(), defaults: store)
++        await center.signedIn(try client(server))
++        await center.setDevice(on: true)
++        await center.registered(token: Data([1]))
++        XCTAssertTrue(center.confirmed)
++        XCTAssertEqual(devicePuts(server).count, 2)
++        XCTAssertGreaterThan(store.integer(forKey: AlertCenter.numberKey), ahead)
++    }
++
++    func testAnAbsurdCountIsIgnored() async throws {
++        let puts = Locked<Int>(0)
++        let server = try LocalHTTPServer { request in
++            guard request.method == "PUT" else { return .json(Self.settings) }
++            puts.value += 1
++            return puts.value == 1 ? .json(#"{"error":"no","code":"stale","seq":9000000000000000}"#, status: 409) : .json(Self.settings)
++        }
++        defer { server.stop() }
++        let store = defaults()
++        store.set(Int.max - 5, forKey: AlertCenter.numberKey) // left by an earlier wrong clock
++        let center = AlertCenter(system: FakeSystem(), defaults: store)
++        await center.signedIn(try client(server))
++        await center.setDevice(on: true)
++        await center.registered(token: Data([1]))
++        XCTAssertTrue(center.confirmed)
++        XCTAssertLessThan(store.integer(forKey: AlertCenter.numberKey), 9_000_000_000_000)
++    }
++
++    func testAHeldAlertWaitsForTheAppAndItsSession() {
++        var gate = LinkGate()
++        let tap = AlertTap(kind: "diskLow")
++        XCTAssertFalse(gate.arrived(tap, session: 1))
++        XCTAssertNil(gate.releaseTap(session: 1))
++        _ = gate.sceneChanged(active: true, session: 1)
++        XCTAssertEqual(gate.releaseTap(session: 1), tap)
++        _ = gate.sceneChanged(active: false, session: 1)
++        XCTAssertFalse(gate.arrived(tap, session: 1))
++        _ = gate.sceneChanged(active: true, session: 2)
++        XCTAssertNil(gate.releaseTap(session: 2))
++    }
++
++    func testNoRegistrationFollowsTheSignOut() async throws {
++        let server = try server()
++        defer { server.stop() }
++        let center = AlertCenter(system: FakeSystem(), defaults: defaults())
++        await center.signedIn(try client(server))
++        await center.setDevice(on: true)
++        let registering = Task { await center.registered(token: Data([1])) }
++        await Task.yield()
++        center.signedOut()
++        await registering.value
++        for _ in 0..<200 where !server.requests.contains(where: { $0.method == "DELETE" }) {
++            try await Task.sleep(for: .milliseconds(10))
++        }
++        let writes = server.requests.filter { $0.path.hasPrefix("/api/alerts/devices/") }.map(\.method)
++        XCTAssertEqual(writes.last, "DELETE")
++    }
++
++    func testSigningOutTakesTheAlertsDownAndChangesTheID() async throws {
++        let server = try server()
++        defer { server.stop() }
++        let system = FakeSystem()
++        let center = AlertCenter(system: system, defaults: defaults())
++        await center.signedIn(try client(server))
++        await center.setDevice(on: true)
++        let before = center.installID
++        center.signedOut()
++        XCTAssertEqual(system.clears, 1)
++        XCTAssertNotEqual(center.installID, before)
++    }
++
++    func testTheRefusedRegistrationsCodeDecides() async throws {
++        let server = try LocalHTTPServer { _ in .json(#"{"error":"no","code":"unavailable"}"#, status: 409) }
++        defer { server.stop() }
++        let client = try client(server)
++        do {
++            _ = try await client.registerAlertDevice(UUID().uuidString, AlertDevice(token: "00", platform: "iPhone", name: "i", on: true))
++            XCTFail("only `newId` asks for another id")
++        } catch {}
++        XCTAssertEqual(server.requests.count, 1)
++    }
++
++    func testADevelopersCopyIsToldApart() {
++        XCTAssertTrue(DeviceAlertSystem.namesTestService("<key>aps-environment</key>\n\t<string>development</string>"))
++        XCTAssertFalse(DeviceAlertSystem.namesTestService("<key>aps-environment</key>\n\t<string>production</string>"))
++        XCTAssertFalse(DeviceAlertSystem.namesTestService(""))
++    }
++
++    func testWhereEachKindLands() {
++        XCTAssertEqual(AlertTap(kind: "recordingReady", recordingID: 7).destination, .recording(7))
++        XCTAssertEqual(AlertTap(kind: "recordingReady", recordingID: 7, count: 2).destination, .tab("recordings"))
++        XCTAssertEqual(AlertTap(kind: "gameStarting", count: 3).destination, .tab("sport"))
++        XCTAssertEqual(AlertTap(kind: "diskLow").destination, .tab("settings"))
++        XCTAssertEqual(AlertTap(kind: "recorderOff").destination, .tab("settings"))
++        XCTAssertEqual(AlertTap(kind: "gameNoChannel", gameID: "g").destination, .tab("recordings"))
++        XCTAssertEqual(AlertTap(kind: "test").destination, .nowhere)
++    }
++
++    func testThePageShowsOnlyListedKindsAndOneSwitchForTheServersProblems() {
++        let sections = AlertPageRows.sections([.init(id: "gameStarting", on: true), .init(id: "providerDown", on: false),
++                                               .init(id: "diskLow", on: true), .init(id: "somethingNew", on: true)],
++                                              downloadsOn: false)
++        XCTAssertEqual(sections.map(\.title), ["Sport", "Recordings", "Server"])
++        XCTAssertEqual(sections[0].rows.map(\.title), ["Game starting"])
++        XCTAssertEqual(sections[1].rows.map(\.title), ["Download finished"])
++        XCTAssertEqual(sections[2].rows.map(\.kinds), [["providerDown", "diskLow"]])
++        XCTAssertEqual(sections[2].rows.map(\.on), [true])
++    }
++
++    func testQuietHoursKeepTheirTime() {
++        XCTAssertEqual(AlertPageRows.text(AlertPageRows.time("22:05")), "22:05")
++        XCTAssertEqual(AlertDevice.hex(Data([0, 15, 255])), "000fff")
++    }
++
++    func testNothingIsRegisteredUntilThisDeviceIsSwitchedOn() async throws {
++        let server = try server()
++        defer { server.stop() }
++        let system = FakeSystem()
++        let center = AlertCenter(system: system, defaults: defaults())
++        await center.signedIn(try client(server))
++        XCTAssertTrue(center.available)
++        XCTAssertFalse(center.deviceOn)
++        XCTAssertEqual(system.registrations, 0)
++
++        await center.setDevice(on: true)
++        XCTAssertEqual(system.registrations, 1)
++        await center.registered(token: Data([1, 2]))
++        XCTAssertEqual(devicePuts(server).count, 1)
++    }
++
++    func testARefusedPermissionLeavesTheSwitchOff() async throws {
++        let server = try server()
++        defer { server.stop() }
++        let system = FakeSystem()
++        system.allow = false
++        let center = AlertCenter(system: system, defaults: defaults())
++        await center.signedIn(try client(server))
++        await center.setDevice(on: true)
++        XCTAssertFalse(center.deviceOn)
++        XCTAssertEqual(center.permission, .denied)
++        XCTAssertEqual(system.registrations, 0)
++    }
++
++    func testAnIdTakenByAnotherAccountIsReplacedOnce() async throws {
++        let server = try server(deviceStatus: Locked([409]))
++        defer { server.stop() }
++        let center = AlertCenter(system: FakeSystem(), defaults: defaults())
++        await center.signedIn(try client(server))
++        await center.setDevice(on: true)
++        let first = center.installID
++        await center.registered(token: Data([1]))
++        XCTAssertNotEqual(center.installID, first)
++        XCTAssertEqual(devicePuts(server).count, 2)
++    }
++
++    func testTheNextLaunchRegistersAgainOnlyForTheSameAccount() async throws {
++        let server = try server()
++        defer { server.stop() }
++        let store = defaults()
++        let first = AlertCenter(system: FakeSystem(), defaults: store)
++        await first.signedIn(try client(server))
++        await first.setDevice(on: true)
++
++        let same = FakeSystem()
++        await AlertCenter(system: same, defaults: store).signedIn(try client(server))
++        XCTAssertEqual(same.registrations, 1)
++        let other = FakeSystem()
++        await AlertCenter(system: other, defaults: store).signedIn(try client(server, account: 2))
++        XCTAssertEqual(other.registrations, 0)
++    }
++
++    func testSigningOutStopsThisDevice() async throws {
++        let server = try server()
++        defer { server.stop() }
++        let system = FakeSystem()
++        let center = AlertCenter(system: system, defaults: defaults())
++        await center.signedIn(try client(server))
++        await center.setDevice(on: true)
++        center.signedOut()
++        XCTAssertEqual(system.unregistrations, 1)
++        XCTAssertNil(center.settings)
++        for _ in 0..<200 where !server.requests.contains(where: { $0.method == "DELETE" }) {
++            try await Task.sleep(for: .milliseconds(10))
++        }
++        XCTAssertTrue(server.requests.contains { $0.method == "DELETE" })
++    }
++
++    func testAServerWithoutAlertsIsNeverAsked() async throws {
++        let server = try server()
++        defer { server.stop() }
++        let center = AlertCenter(system: FakeSystem(), defaults: defaults())
++        await center.signedIn(try client(server, alerts: false))
++        await center.remind(gameID: "g", on: true)
++        XCTAssertFalse(center.available)
++        XCTAssertTrue(server.requests.isEmpty)
++    }
++
++    func testAFinishedDownloadIsToldOnlyBehindTheAppWithAlertsOn() async throws {
++        let server = try server()
++        defer { server.stop() }
++        let system = FakeSystem()
++        let center = AlertCenter(system: system, defaults: defaults())
++        center.downloadFinished("a", inFront: false)
++        await center.signedIn(try client(server))
++        await center.setDevice(on: true)
++        center.downloadFinished("b", inFront: true)
++        center.downloadFinished("c", inFront: false)
++        center.downloadsOn = false
++        center.downloadFinished("d", inFront: false)
++        XCTAssertEqual(system.posted, ["It’s ready to watch offline."])
++    }
++}
+diff --git a/PigTVTests/RealPlaybackTests.swift b/PigTVTests/RealPlaybackTests.swift
+index 151f106..4352599 100644
+--- a/PigTVTests/RealPlaybackTests.swift
++++ b/PigTVTests/RealPlaybackTests.swift
+@@ -1716,6 +1716,30 @@ final class RealPlaybackTests: XCTestCase {
+         XCTAssertFalse(app.playbackBusy, "and the next Watch works")
+     }
+ 
++    /// C-AD: a tapped alert does not wait for a closed play's release before it opens its page.
++    func testATappedAlertDoesNotWaitForAClosedPlaysRelease() async throws {
++        try requireFixture()
++        let server = try slowFirstServer(delay: 5)
++        defer { server.http.stop() }
++        let delay = AppModel.coverCloseDelay
++        AppModel.coverCloseDelay = .milliseconds(50)
++        defer { AppModel.coverCloseDelay = delay }
++        let app = AppModel()
++        let client = try server.client()
++        let browse = BrowseModel(client: client, accountID: 1)
++        app.configureClientForTesting(client, browse: browse)
++        app.beginPlayback(channel())
++        let first = try XCTUnwrap(app.playback)
++        showPlayer(app, first)
++        try await waitFor("the first resolve") { server.resolves.count == 1 }
++        let closed = closePlayer(app, first)
++        let asked = Date()
++        await app.arrive(AlertTap(kind: "providerDown"), in: browse, app.handoffGeneration)
++        XCTAssertLessThan(Date().timeIntervalSince(asked), 3)
++        XCTAssertEqual(app.requestedTab, "settings")
++        await closed.value
++    }
++
+     func testTheSameChannelChosenAgainWhileItsClosedPlayStillTunesPlays() async throws {
+         try requireFixture()
+         let server = try slowFirstServer()
+-- 
+2.43.0
+

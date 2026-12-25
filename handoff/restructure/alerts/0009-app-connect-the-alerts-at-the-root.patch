@@ -1,0 +1,61 @@
+From d51a4ac5253a5c0b3cdd8e82d3d6afeee0441446 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 07:32:17 +0000
+Subject: [PATCH 09/12] app: connect the alerts at the root
+
+Refs maroge1990/PigTV#487
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVUDpyVMLczwKtYhur
+---
+ PigKit/Sources/PigKit/AlertsRoot.swift  | 25 +++++++++++++++++++++++++
+ PigKit/Sources/PigKit/ContentView.swift |  1 +
+ 2 files changed, 26 insertions(+)
+ create mode 100644 PigKit/Sources/PigKit/AlertsRoot.swift
+
+diff --git a/PigKit/Sources/PigKit/AlertsRoot.swift b/PigKit/Sources/PigKit/AlertsRoot.swift
+new file mode 100644
+index 0000000..30cd4b5
+--- /dev/null
++++ b/PigKit/Sources/PigKit/AlertsRoot.swift
+@@ -0,0 +1,25 @@
++import SwiftUI
++import PigState
++
++/// C-AD: what the app's root does for alerts.
++struct AlertsRoot: ViewModifier {
++    let model: AppModel
++    @Binding var links: LinkGate
++    @Environment(\.scenePhase) private var scenePhase
++
++    func body(content: Content) -> some View {
++        content
++            // At each sign-in this device registers again (if its alerts are on) and reads the account's switches.
++            .task(id: model.browse.map(ObjectIdentifier.init)) {
++                guard let client = model.alertsClient, model.loggedIn else { return }
++                await AlertCenter.shared.signedIn(client)
++            }
++            .onChange(of: scenePhase) { _, phase in
++                if phase == .active { Task { await AlertCenter.shared.refresh() } }
++            }
++            // A tapped alert goes the way a link does (`LinkGate`).
++            .onChange(of: AlertCenter.shared.pendingTap, initial: true) {
++                if let tap = AlertCenter.shared.takeTap() { links.receive(tap, into: model) }
++            }
++    }
++}
+diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
+index ed3c422..79a8ae7 100644
+--- a/PigKit/Sources/PigKit/ContentView.swift
++++ b/PigKit/Sources/PigKit/ContentView.swift
+@@ -158,6 +158,7 @@ struct ContentView: View {
+             // launch frame, which waits for it; the passes after it wait for the splash to land.
+             await AppRootCover.keepFresh(browse, model: model, splash: splash)
+         }
++        .modifier(AlertsRoot(model: model, links: $links))
+         // A4.1: Top Shelf items open pigtv://play: at once while the scene is active; one that arrives before it is active
+         // waits for it and for the trip to the background's clean-up, which would otherwise cancel it (LinkGate).
+         .onOpenURL { url in links.receive(url, into: model) }
+-- 
+2.43.0
+
