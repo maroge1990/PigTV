@@ -181,3 +181,23 @@ test('#596: a copy that fails its check is refused and leaves nothing behind, ma
     assert.throws(() => dbBackup.backupSync(dbPath, { reason: 'manual' }), failed);
     assert.deepEqual(fs.readdirSync(path.join(path.dirname(dbPath), 'backups')), []);
 });
+
+test('#599: a nightly copy that never ends is shown as failed, and no other starts beside it', async (t) => {
+    const { dbPath } = fixture();
+    const real = dbBackup.steps.copy, now = Date.UTC(2026, 9, 20);
+    let copies = 0, end;
+    dbBackup.steps.copy = () => { copies++; return new Promise((resolve, reject) => { end = reject; }); };
+    dbBackup._resetState();
+    t.after(() => { dbBackup.steps.copy = real; dbBackup._resetState(); });
+    const first = dbBackup.nightlyCheck(dbPath, { now });
+    const within = dbBackup.nightlyCheck(dbPath, { now: now + 5 * 60e3 });
+    assert.equal(dbBackup.status().lastFailure, null, 'five minutes is no failure');
+    assert.equal(await dbBackup.nightlyCheck(dbPath, { now: now + 31 * 60e3 }), null);
+    assert.equal(dbBackup.status().lastRun.ok, false);
+    assert.equal(dbBackup.status().lastFailure.code, 'NOT_ENDED');
+    await dbBackup.nightlyCheck(dbPath, { now: now + 3 * DAY });
+    assert.equal(copies, 1);
+    end(new Error('the disk answered after all'));
+    assert.equal(await first, null);
+    await within;
+});
