@@ -35,14 +35,6 @@ Object.assign(VideoPlayer.prototype, {
             window.addEventListener('resize', updateIosUiBottom);
         }
 
-        // iOS: use custom --vh unit to avoid 100vh issues with dynamic toolbar
-        const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent);
-        if (isIOS && this.container) {
-            const vh = window.innerHeight * 0.01;
-            document.documentElement.style.setProperty('--vh', `${vh}px`);
-            this.container.style.height = 'calc(var(--vh) * 100)';
-        }
-
         const btnPlay = document.getElementById('btn-play');
         const btnMute = document.getElementById('btn-mute');
         const btnFullscreen = document.getElementById('btn-fullscreen');
