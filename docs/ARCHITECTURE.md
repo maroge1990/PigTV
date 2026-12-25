@@ -144,6 +144,8 @@ The `channelNumbers` flag is always sent (its off switch went in 0204).
   active generations' programmes not yet ended, rebuilt whole in the background at each guide swap (written as
   `epg_search_next` in slices, then renamed in), and on the first search when meta `epg_search_sig` (each source's active
   generation and newest id) no longer matches. Hits are joined back to `epg_live`, so a stale row never shows.
+- **What the search index holds** (#634): the programmes of the guide channels that shown channels have (meta `epg_search_ids`),
+  folded by `textFold.mts`. A channel shown later has its programmes added by the next search, without a rebuild.
 - **An unchanged feed is not rewritten** (#237, `feedCheck.mts`): the playlist (M3U) and guide are downloaded to a temp file
   and fingerprinted first (the host's ETag / Last-Modified, asked back as a conditional request, and a SHA-256), stored in
   `meta` `feed:<id>:<kind>` after a good write. The scheduled and start-up syncs skip a feed that matches, with one log line;
