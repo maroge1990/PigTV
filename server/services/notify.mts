@@ -17,7 +17,7 @@ import * as db from '../db.mts';
 import type { Settings } from '../db.mts';
 import type { Reminder } from './providerAccounts.mts';
 
-interface Notice { title?: string; message?: string; key?: string; force?: boolean; now?: number; fetchImpl?: typeof fetch }
+interface Notice { title?: string; message?: string; key?: string; force?: boolean; everyMs?: number; now?: number; fetchImpl?: typeof fetch }
 interface Sent { sent: boolean; status?: number; error?: string; skipped?: string }
 
 const DEDUPE_MS = 60 * 60 * 1000;
@@ -42,16 +42,18 @@ async function currentSettings(): Promise<Partial<Settings>> {
 }
 
 /**
- * Send `event` unless it was sent under the same `key` within DEDUPE_MS (`force` skips that,
- * for the Settings test). Resolves { sent, status?, error?, skipped? }; never rejects.
+ * Send `event` unless it was sent under the same `key` within `everyMs` (`force` skips that,
+ * for the Settings test). #655: one that did not arrive does not count as sent. Resolves { sent, status?, error?, skipped? }; never rejects.
  */
-async function send(event: string, { title, message, key = event, force = false, now = Date.now(), fetchImpl = fetch }: Notice = {}): Promise<Sent> {
+async function send(event: string, { title, message, key = event, force = false, everyMs = DEDUPE_MS, now = Date.now(), fetchImpl = fetch }: Notice = {}): Promise<Sent> {
     if (!EVENTS.includes(event)) return { sent: false, skipped: 'unknown event' };
     const settings = await currentSettings();
     const url = cleanUrl(settings.notifyWebhookUrl);
     if (!url) return { sent: false, skipped: 'no webhook' };
-    if (!force && lastSent.has(key) && now - lastSent.get(key)! < DEDUPE_MS) return { sent: false, skipped: 'duplicate' };
-    lastSent.set(key, now);
+    if (!force && lastSent.has(key) && now - lastSent.get(key)! < everyMs) return { sent: false, skipped: 'duplicate' };
+    const before = lastSent.get(key);
+    lastSent.set(key, now); // before it goes, so two at once are one
+    const notSent = (): void => { if (lastSent.get(key) !== now) return; if (before === undefined) lastSent.delete(key); else lastSent.set(key, before); };
     const safeTitle = redact(String(title || 'PigTV'));
     const safeMessage = redact(String(message || ''));
     const text = settings.notifyWebhookFormat === 'text';
@@ -67,11 +69,13 @@ async function send(event: string, { title, message, key = event, force = false,
             body: text ? safeMessage : JSON.stringify({ event, title: safeTitle, message: safeMessage, at: now, server: 'PigTV' })
         });
         if (!res.ok) {
+            notSent();
             console.warn(`[Notify] ${event}: the webhook answered HTTP ${res.status}`);
             return { sent: false, status: res.status };
         }
         return { sent: true, status: res.status };
     } catch (err) {
+        notSent();
         console.warn(`[Notify] ${event}: the webhook could not be reached (${(err as Error).name === 'AbortError' ? 'timed out' : 'network error'})`);
         return { sent: false, error: (err as Error).name === 'AbortError' ? 'timeout' : 'network' };
     } finally {
@@ -120,14 +124,15 @@ function recordingWaitsForDisk(title: string | null | undefined, why: string): v
     });
 }
 
-/** `reminders` from providerAccounts.reminders(): one message per provider per day count. */
+const ONCE_MS = 400 * 24 * 60 * 60 * 1000;
+/** `reminders` from providerAccounts.reminders(), read every few hours: one message per provider per day count, and one when it has ended. */
 function licencesExpiring(reminders: Reminder[] | null | undefined): void {
     for (const r of reminders || []) {
         const when = r.daysLeft <= 0 ? 'has expired' : r.daysLeft === 1 ? 'expires tomorrow' : `expires in ${r.daysLeft} days`;
         emit('licence-expiring', {
             title: `PigTV: ${r.name} ${when}`,
             message: `The ${r.name} subscription ${when}. Renew it with the provider.`,
-            key: `licence:${r.id}:${r.daysLeft}`
+            key: `licence:${r.id}:${r.expiresAt}:${Math.max(0, r.daysLeft)}`, everyMs: ONCE_MS
         });
     }
 }

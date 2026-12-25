@@ -114,3 +114,30 @@ test('a provider tripping its breaker sends "provider down"; recordings and lice
     const accounts = fs.readFileSync(path.join(sandbox, 'server/services/providerAccounts.mts'), 'utf8');
     assert.match(accounts.slice(accounts.indexOf('async function refreshAll')), /notify\.mts'\)\.licencesExpiring\(reminders\(/);
 });
+
+test('#655: a message that did not arrive is tried again at the next one, and does not count as sent', async () => {
+    await call('PUT', '/api/settings', adminToken, { notifyWebhookUrl: hookUrl, notifyWebhookFormat: 'json' });
+    const now = Date.now(), ask = (at) => notify.send('provider-down', { key: 'p', title: 't', message: 'm', now: at });
+    hookStatus = 500;
+    assert.equal((await ask(now)).sent, false);
+    hookStatus = 200;
+    assert.equal((await ask(now + 1000)).sent, true);
+    assert.equal((await ask(now + 2000)).skipped, 'duplicate');
+    const lost = await notify.send('provider-down', { key: 'q', title: 't', message: 'm', now, fetchImpl: async () => { throw new Error('no route'); } });
+    assert.equal(lost.error, 'network');
+    assert.equal((await notify.send('provider-down', { key: 'q', title: 't', message: 'm', now: now + 1 })).sent, true);
+});
+
+test('#655: a subscription\'s end is told once a day count, and once when it has ended, not at every look', async () => {
+    await call('PUT', '/api/settings', adminToken, { notifyWebhookUrl: hookUrl, notifyWebhookFormat: 'json' });
+    const real = Date.now, start = real(), end = start + 2.5 * 86400e3;
+    try {
+        for (let h = 0; h <= 6 * 24; h += 6) { // the check runs every 6 hours, for six days
+            Date.now = () => start + h * 3600e3;
+            notify.licencesExpiring([{ id: 1, name: 'Main', expiresAt: end, daysLeft: Math.ceil((end - Date.now()) / 86400e3) || 0 }]);
+            Date.now = real;
+            await new Promise(r => setTimeout(r, 25));
+        }
+    } finally { Date.now = real; }
+    assert.deepEqual(received.map(r => JSON.parse(r.body).title), ['PigTV: Main expires in 3 days', 'PigTV: Main expires in 2 days', 'PigTV: Main expires tomorrow', 'PigTV: Main has expired']);
+});
