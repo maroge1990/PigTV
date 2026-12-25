@@ -4675,6 +4675,8 @@ export interface operations {
                         ok: boolean;
                         db: boolean;
                         recordingsFolder: boolean | null;
+                        /** @description false while the recorder cannot start, so nothing records; null before it was tried */
+                        recorder: boolean | null;
                     };
                 };
             };
@@ -4688,6 +4690,8 @@ export interface operations {
                         ok?: boolean;
                         db?: boolean;
                         recordingsFolder?: boolean | null;
+                        /** @description false while the recorder cannot start, so nothing records; null before it was tried */
+                        recorder?: boolean | null;
                     };
                 };
             };

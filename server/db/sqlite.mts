@@ -18,6 +18,7 @@ if (!fs.existsSync(dataDir)) {
 }
 
 let db: Db;
+let unfinished: { build: string | null; failed: boolean } | null = null; // finishOpening has not got through yet
 let copied = false; // a verified copy of the database was taken by this start, before anything was changed (dropUnused)
 
 // R09: a worker thread that only reads (services/sportsEventsWorker.js builds the sport event
@@ -56,17 +57,38 @@ export function getDb(): Db {
         }
         console.log('[SQLite] Opening database at', dbPath);
         db = new Database(dbPath);
-        // Optimize performance
-        db.pragma('journal_mode = WAL');
-        db.pragma('synchronous = NORMAL');
-        initSchema();
-        relistLogos();
-        // 1162: not after a copy that failed: the next start then still sees a build change, and tries that copy again. A
-        // database no build ever marked (a first start cut short) is always marked: dbMinimum refuses one with data in it.
-        const marked = !!db.prepare(`SELECT 1 FROM meta WHERE key = 'schema_build' AND value IS NOT NULL`).get();
-        if (build && !(failed && marked)) { try { dbBackup.recordBuild(db, build); } catch (err) { console.warn('[Backup] Could not record the build:', (err as Error).message); } }
+        unfinished = { build, failed };
+        finishOpening();
     }
     return db;
+}
+
+/**
+ * What an opened database still needs before this build can use all of it. #653: a full disk, or another program holding the
+ * file, can stop this part-way. The database is then still used for what works, and recorderStart.mts calls this again until
+ * it is through (every step of it is safe to repeat, as at each start). Throws while it cannot be done.
+ */
+export function finishOpening(): void {
+    if (!db) { getDb(); return; }
+    if (!unfinished) return;
+    const { build, failed } = unfinished;
+    // Optimize performance
+    db.pragma('journal_mode = WAL');
+    db.pragma('synchronous = NORMAL');
+    initSchema();
+    relistLogos();
+    // 1162: not after a copy that failed: the next start then still sees a build change, and tries that copy again. A
+    // database no build ever marked (a first start cut short) is always marked: dbMinimum refuses one with data in it.
+    const marked = !!db.prepare(`SELECT 1 FROM meta WHERE key = 'schema_build' AND value IS NOT NULL`).get();
+    if (build && !(failed && marked)) { try { dbBackup.recordBuild(db, build); } catch (err) { console.warn('[Backup] Could not record the build:', (err as Error).message); } }
+    unfinished = null;
+}
+
+/** Run `fn` (nothing in it is waited for) with a busy database given up on after a moment instead of 5 s, which would hold up every stream. */
+export function withShortWait<T>(fn: () => T): T {
+    const open = getDb(), usual = open.pragma('busy_timeout', { simple: true }) as number;
+    open.pragma('busy_timeout = 200');
+    try { return fn(); } finally { open.pragma(`busy_timeout = ${usual}`); }
 }
 
 /**

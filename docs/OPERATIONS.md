@@ -111,10 +111,12 @@ template's own Icon URL field is set it wins; to set it by hand use
 
 ## Health check
 
-`GET /api/health` is unauthenticated and returns `{ "ok": true, "db": true, "recordingsFolder": true }`.
+`GET /api/health` is unauthenticated and returns `{ "ok": true, "db": true, "recordingsFolder": true, "recorder": true }`.
 `recordingsFolder` is the last periodic check held in memory (`null` before the first one), so a call
 never touches the share. A bad recordings folder does not fail the check (restarting would not fix a
-share); only an unusable database returns 503. The image `HEALTHCHECK` calls it every 30 s; Unraid shows
+share); only an unusable database returns 503. `recorder` is `false` while the recorder cannot start (a full disk
+or a busy database at the first start of a new build): nothing records, and it is tried again every 30 s until it runs
+(`services/recorderStart.mts`, #653); Status says why. The image `HEALTHCHECK` calls it every 30 s; Unraid shows
 the container as healthy/unhealthy.
 
 ## Logs

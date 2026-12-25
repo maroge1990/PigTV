@@ -32,6 +32,7 @@ import * as logFiles from './services/logFiles.mts';
 import * as loopDelay from './services/loopDelay.mts';
 import * as mediaToolVersions from './services/mediaToolVersions.mts';
 import * as providerAccounts from './services/providerAccounts.mts';
+import * as recorderStart from './services/recorderStart.mts';
 import * as recordingEngine from './services/recordingEngine.mts';
 import * as serverErrors from './services/serverErrors.mts';
 import { slowRequestLog } from './services/slowRequestLog.mts';
@@ -178,6 +179,7 @@ if (app.locals.mediaTools.mismatch) console.warn('[MediaTools] ffmpeg/ffprobe ve
 // share this handler, and the services map it was handed, went in 0122.)
 process.on('SIGTERM', async () => {
     console.log('SIGTERM received, stopping active recordings...');
+    recorderStart.stop();
     try { sportsEvents.shutdown(); } catch (err) { /* best-effort */ }
     try { sportsDashboard.stop(); } catch (err) { /* best-effort */ }
     try {
@@ -251,7 +253,7 @@ app.get('/api/health', (req, res) => {
         if (h && h.checkedAt) recordingsFolder = !!h.ok;
     } catch { /* leave it null */ }
     res.set('Cache-Control', 'no-store');
-    res.status(db ? 200 : 503).json({ ok: db, db, recordingsFolder });
+    res.status(db ? 200 : 503).json({ ok: db, db, recordingsFolder, recorder: recorderStart.state().running });
 });
 
 // An unknown /api path is an error, not the web app. Without this, a mistyped or
@@ -344,11 +346,7 @@ app.listen(PORT, async (err) => {
             console.warn('Hardware detection failed:', (err as Error).message);
         }
 
-        try {
-            recordingEngine.init({ ffmpegPath: app.locals.ffmpegPath, ffprobePath: app.locals.ffprobePath });
-        } catch (err) {
-            console.warn('Recording engine failed to start:', (err as Error).message);
-        }
+        recorderStart.start(() => recordingEngine.init({ ffmpegPath: app.locals.ffmpegPath, ffprobePath: app.locals.ffprobePath }));
     }, 2000);
 
     // R12: a database copy once a day (the first check 5 min after start). #43: not while a play (a viewer's session:
