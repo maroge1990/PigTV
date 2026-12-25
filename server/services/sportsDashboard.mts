@@ -371,6 +371,7 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
         function writeCoverage() {
             if (!store.putCoverage) return;
             const dayStart: (d: string) => number = d => Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8));
+            for (const league of coverageWritten.keys()) if (!wanted.has(league)) coverageWritten.delete(league); // wanted again: a first window again
             for (const league of wanted) {
                 const group = CRICKET_GROUPS.includes(league);
                 if (!(group || fixtures.ESPN_LEAGUE_PATHS[league]) || individual.has(league) || feeds.has(league)) continue;
