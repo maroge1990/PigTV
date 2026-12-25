@@ -166,6 +166,7 @@ const toInt = (v: unknown): number | null => { const n = Number(v); return v !==
 
 /** The fields of a player_api.php reply that we keep, or throws a plain sentence. */
 export function parseAccountReply(body: any) {
+    if (Array.isArray(body) && !body.length) throw new Refused('The provider answered with no account for this login');
     const info = body && typeof body === 'object' ? body.user_info : null;
     if (!info || typeof info !== 'object') throw new Error('The provider answered, but not with account information');
     if (info.auth !== undefined && Number(info.auth) === 0) throw new Refused('The provider rejected the login');
@@ -206,39 +207,46 @@ export function refresh(sourceId: number | string): Promise<AccountRow | null> {
     const id = Number(sourceId);
     if (inflight.has(id)) return inflight.get(id)!;
     const job = (async () => {
-        const db: Db = getDb();
-        const source = await sources.getById(id);
-        if (!source || source.type === 'epg') return null;
-        const now = Date.now();
-        const login = deriveLogin(source);
-        try {
-            if (!login) throw new Error('No login could be found for this provider (no Xtream address in its playlist)');
-            const a = await fetchAccount(login, getUserAgent(await settings.get()));
-            const after = await sources.getById(id);
-            if (!after) return null; // deleted meanwhile
-            if (!sameLogin(source, after)) return getAccount(id); // changed meanwhile: this is the old account
-            db.prepare(`INSERT INTO provider_accounts (source_id, status, exp_date, max_connections, active_cons, is_trial, checked_at, ok, error, answered_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, 1, NULL, ?)
-                        ON CONFLICT(source_id) DO UPDATE SET status = excluded.status, exp_date = excluded.exp_date,
-                            max_connections = excluded.max_connections, active_cons = excluded.active_cons,
-                            is_trial = excluded.is_trial, checked_at = excluded.checked_at, ok = 1, error = NULL,
-                            answered_at = excluded.answered_at`)
-                .run(id, a.status, a.exp_date, a.max_connections, a.active_cons, a.is_trial, now, now);
-        } catch (err) {
-            const after = await sources.getById(id);
-            if (!after) return null;
-            if (!sameLogin(source, after)) return getAccount(id);
-            const message = String(redact((err as Error).message)).slice(0, 200);
-            db.prepare(`INSERT INTO provider_accounts (source_id, checked_at, ok, error, answered_at) VALUES (?, ?, 0, ?, ?)
-                        ON CONFLICT(source_id) DO UPDATE SET checked_at = excluded.checked_at, ok = 0, error = excluded.error,
-                            answered_at = COALESCE(excluded.answered_at, CASE WHEN provider_accounts.ok = 1 THEN provider_accounts.checked_at END, answered_at)`)
-                .run(id, now, message, err instanceof Refused ? now : null);
-            console.warn(`[Providers] Account check failed for ${source.name}: ${message}`);
-        }
-        return getAccount(id);
+        let row: AccountRow | null | 'changed';
+        do row = await readOnce(id); while (row === 'changed');
+        return row;
     })().finally(() => inflight.delete(id));
     inflight.set(id, job);
     return job;
+}
+
+/** One read of refresh(). 'changed': the address or login was changed meanwhile, so what came back is the old account's. */
+async function readOnce(id: number): Promise<AccountRow | null | 'changed'> {
+    const db: Db = getDb();
+    const source = await sources.getById(id);
+    if (!source || source.type === 'epg') return null;
+    const now = Date.now();
+    const login = deriveLogin(source);
+    try {
+        if (!login) throw new Error('No login could be found for this provider (no Xtream address in its playlist)');
+        const a = await fetchAccount(login, getUserAgent(await settings.get()));
+        const after = await sources.getById(id);
+        if (!after) return null; // deleted meanwhile
+        if (!sameLogin(source, after)) return 'changed';
+        db.prepare(`INSERT INTO provider_accounts (source_id, status, exp_date, max_connections, active_cons, is_trial, checked_at, ok, error, answered_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 1, NULL, ?)
+                    ON CONFLICT(source_id) DO UPDATE SET status = excluded.status, exp_date = excluded.exp_date,
+                        max_connections = excluded.max_connections, active_cons = excluded.active_cons,
+                        is_trial = excluded.is_trial, checked_at = excluded.checked_at, ok = 1, error = NULL,
+                        answered_at = excluded.answered_at`)
+            .run(id, a.status, a.exp_date, a.max_connections, a.active_cons, a.is_trial, now, now);
+    } catch (err) {
+        const after = await sources.getById(id);
+        if (!after) return null;
+        if (!sameLogin(source, after)) return 'changed';
+        const message = String(redact((err as Error).message)).slice(0, 200);
+        db.prepare(`INSERT INTO provider_accounts (source_id, checked_at, ok, error, answered_at) VALUES (?, ?, 0, ?, ?)
+                    ON CONFLICT(source_id) DO UPDATE SET checked_at = excluded.checked_at, ok = 0, error = excluded.error,
+                        answered_at = COALESCE(excluded.answered_at, CASE WHEN provider_accounts.ok = 1 THEN provider_accounts.checked_at END, answered_at)`)
+            .run(id, now, message, err instanceof Refused ? now : null);
+        console.warn(`[Providers] Account check failed for ${source.name}: ${message}`);
+    }
+    return getAccount(id);
 }
 
 /** Refresh every enabled provider, one after another. */
