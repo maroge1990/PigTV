@@ -207,7 +207,9 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   tool output and paths are not returned. Linux image and device acceptance are pending; see `docs/architecture/playback.md` › Media toolchain.
   This does not establish an FR-22 A/V fix. No Apple-side shape or playback command-line flag changes.
 - Resolve failure `error` texts start with a C-B prefix and never contain a URL; the client shows only those.
-- A start stopped on request answers **499** `{error, superseded: true}` (0180); the client ignores it.
+- A start stopped on request answers **499** `{error, superseded: true}` (0180); the client ignores it. A start whose
+  connection another device or a recording took before it was running, with no other free, answers the usual **409**
+  conflict instead (#539), so the viewer is told. The client's own newer play, or one it gave up, still ends in 499.
 - `DELETE /api/playback/{id}` (and `DELETE /api/transcode/{id}`) ends a session for the account that started it, a device
   paired to that account, or an admin; anyone else gets **403** `{error}` and the session keeps running. An id that names
   no running session still answers `{success: true}`. A client stopping its own play is unaffected.
