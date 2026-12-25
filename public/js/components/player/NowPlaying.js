@@ -39,16 +39,19 @@ Object.assign(VideoPlayer.prototype, {
 
     /**
      * Now/next for the current channel: the guide's loaded window (0121:
-     * /api/library/guide), else the channel row's own now/next.
+     * /api/library/guide), else the channel row's own now/next. Said again when that ends or the next begins (#659).
      */
     async fetchEpgData(channel) {
+        clearTimeout(this._programmeTimer);
         if (!channel) return;
         try {
             const now = Date.now();
             const programmes = window.app?.epgGuide?.getProgrammesFor?.(channel) || [];
             const current = programmes.find(p => p.startMs <= now && p.stopMs > now)
-                || (channel.now && channel.now.startTime <= now && channel.now.endTime > now
-                    ? { title: channel.now.title, start: channel.now.startTime, stop: channel.now.endTime, description: '' } : null);
+                || [channel.now, channel.next].filter(p => p && p.startTime <= now && p.endTime > now)
+                    .map(p => ({ title: p.title, start: p.startTime, stop: p.endTime, description: '' }))[0];
+            const times = current ? [current.stopMs ?? current.stop] : [...programmes.map(p => p.startMs), channel.next?.startTime];
+            this.sayAgainAt(channel, Math.min(...times.filter(t => t > now)));
             if (!current) {
                 this.updateNowPlaying(channel, null);
                 return;
@@ -64,6 +67,15 @@ Object.assign(VideoPlayer.prototype, {
         } catch (err) {
             console.log('EPG data not available:', err.message);
         }
+    },
+
+    /** The next programme begins at `at` (ms; Infinity: not known): what is on is read again then, while this channel plays. */
+    sayAgainAt(channel, at) {
+        if (!Number.isFinite(at)) return;
+        // a moment later, so that it has begun; a day at most, as a timer cannot wait for ever
+        this._programmeTimer = setTimeout(() => {
+            if (this._playing && this.currentChannel === channel) this.fetchEpgData(channel);
+        }, Math.min(at - Date.now() + 500, 24 * 3600 * 1000));
     },
 
     /**
