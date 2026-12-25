@@ -1,0 +1,91 @@
+From 3ba7967c98f7636b825c9556ae9b246cfc444424 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:30:53 +0000
+Subject: [PATCH 11/18] Recording: a live recording's restarts are forgotten
+ once it plays well
+
+They were counted for as long as the player was open, so the fourth in a long match stopped it with an error.
+
+Refs maroge1990/PigTV#616
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ .../Sources/PlayerUI/RecordingPlayback.swift  | 11 ++++++++-
+ PigTVTests/RealPlaybackTests.swift            | 23 +++++++++++++++++++
+ 2 files changed, 33 insertions(+), 1 deletion(-)
+
+diff --git a/PigKit/Sources/PlayerUI/RecordingPlayback.swift b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+index 0a0cc74..8b20adc 100644
+--- a/PigKit/Sources/PlayerUI/RecordingPlayback.swift
++++ b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+@@ -109,7 +109,11 @@ final class RecordingPlayerModel: ObservableObject {
+     private var startChoice: Double?
+     /// PigTV #615: where it carries on if it stops now, once it has played.
+     private var place = RecordingPlace()
++    /// The live playlist's restarts since it last played well: `forgetsRestartsAfter` seconds of playing (PigTV #616: they
++    /// were counted for as long as the player was open, so the fourth in a long match stopped it).
+     private var liveRestarts = 0
++    var forgetsRestartsAfter = 60
++    private var playedSeconds = 0
+     /// The item's end notifications (it could not be played to its end).
+     private var endObservers: [NSObjectProtocol] = []
+     static let maxLiveRestarts = 3
+@@ -646,7 +650,11 @@ final class RecordingPlayerModel: ObservableObject {
+ 
+     private func tick(_ seconds: Double) {
+         guard seconds.isFinite else { return }
+-        if player.timeControlStatus == .playing { place.played(at: seconds) }
++        if player.timeControlStatus == .playing {
++            place.played(at: seconds)
++            playedSeconds += 1 // the clock's own step (`beginPlayback`)
++            if playedSeconds >= forgetsRestartsAfter { liveRestarts = 0 }
++        }
+         // Before the first picture the clock only says where a seek went, not what was watched (#541).
+         if hasPlayed, Int(seconds) % 5 == 0 { saveLocal(seconds) }
+         if hasPlayed, savesToServer, RecordingResume.dueForPeriodicSave(now: seconds, lastSaved: lastServerSave) {
+@@ -902,6 +910,7 @@ final class RecordingPlayerModel: ObservableObject {
+         resumePrompt = nil
+         lastServerSave = nil
+         place = RecordingPlace()
++        playedSeconds = 0
+         inBreak = nil
+         clearGoLiveUndo()
+         ready = false
+diff --git a/PigTVTests/RealPlaybackTests.swift b/PigTVTests/RealPlaybackTests.swift
+index 784ffc0..27e3069 100644
+--- a/PigTVTests/RealPlaybackTests.swift
++++ b/PigTVTests/RealPlaybackTests.swift
+@@ -1120,6 +1120,29 @@ final class RealPlaybackTests: XCTestCase {
+         server.http.stop()
+     }
+ 
++    /// PigTV #616: the live playlist may need starting again now and then in a long match: only restarts with no good
++    /// stretch of playing between them end it.
++    func testLiveRestartsAreForgottenOnceItPlaysWell() async throws {
++        try requireFixture()
++        let server = try growingLiveServer(repeats: Locked(15), delay: Locked(0), held: Locked(false)) // 90 s of it
++        defer { server.http.stop() }
++        UserDefaults.standard.removeObject(forKey: Self.resumeKey(server, 4243))
++        defer { UserDefaults.standard.removeObject(forKey: Self.resumeKey(server, 4243)) }
++        for playsWell in [true, false] {
++            let playback = RecordingPlayerModel(recording: try inProgressRecording(), client: try server.client(), fromStart: true)
++            playback.forgetsRestartsAfter = playsWell ? 1 : 60
++            playback.start()
++            for n in 0...RecordingPlayerModel.maxLiveRestarts {
++                try await waitFor("the live recording to play, start \(n)", timeout: 12) { playback.hasPlayed }
++                let from = playback.player.currentTime().seconds
++                try await waitFor("2 s of it") { playback.player.currentTime().seconds > from + 2 }
++                playback.handleLiveStreamEnded()
++            }
++            XCTAssertEqual(playback.error == nil, playsWell)
++            await playback.stop()
++        }
++    }
++
+     /// C-I: selecting a sport event plays its best channel (the first in
+     /// `channels`) with the event's channels as the zap list, for real.
+     func testSelectingASportEventPlaysItsBestChannel() async throws {
+-- 
+2.43.0
+

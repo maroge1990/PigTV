@@ -1,0 +1,1124 @@
+From f60a6f82326209363c760d007c608d8eec936e92 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:31:36 +0000
+Subject: [PATCH 13/18] Remove warming the next channel, which nothing uses
+
+The server starts nothing ahead since D-96 and says so (`warmingEnabled` always false), so the app never asked. A resolve
+that carries `warm` still decodes.
+
+Refs maroge1990/PigTV#616
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ AGENTS.md                                    |   2 +-
+ PigKit/Sources/GuideCore/GuideData.swift     |   2 +-
+ PigKit/Sources/GuideCore/GuideHeadings.swift |   2 +-
+ PigKit/Sources/PigBase/APIClient.swift       |  10 -
+ PigKit/Sources/PigBase/Models.swift          |  27 +-
+ PigKit/Sources/PigKit/ContentView.swift      |   1 -
+ PigKit/Sources/PigState/AppModel.swift       |  39 +--
+ PigKit/Sources/PigState/ChannelWarmer.swift  | 166 ----------
+ PigKit/Sources/PigState/PlaybackModel.swift  |  10 +-
+ PigTVTests/ChannelWarmerTests.swift          | 321 -------------------
+ PigTVTests/ContractChecks.swift              |  43 +--
+ PigTVTests/RealPlaybackTests.swift           |  57 ----
+ PigTVTests/Support/FakePigTVServer.swift     |  43 +--
+ TESTING.md                                   |   4 -
+ docs/ARCHITECTURE.md                         |   7 +-
+ docs/areas/player.md                         |   4 +-
+ 16 files changed, 24 insertions(+), 714 deletions(-)
+ delete mode 100644 PigKit/Sources/PigState/ChannelWarmer.swift
+ delete mode 100644 PigTVTests/ChannelWarmerTests.swift
+
+diff --git a/AGENTS.md b/AGENTS.md
+index 6425a7e..7039e6b 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -136,7 +136,7 @@ code and change what it does in one commit.
+   dependency and embed entries (the iOS build fails without it). Xcode also re-saves it with reordered lines after test runs:
+   restore it, but not over an uncommitted build bump (re-run `bump-build.sh <n>`).
+ - `PIGTV_SYNTHETIC_TESTS=1` is listed in the scheme but not applied (the Run action's environment overrides it), and the test plans set nothing: don't rely on it to stop the test host restoring a saved real-server session.
+-- The simulators can overload the MacBook (one simulator job at a time; clean build folders after each run); then timing tests (e.g. `ChannelWarmerTests`) fail spuriously: rerun them
++- The simulators can overload the MacBook (one simulator job at a time; clean build folders after each run); then timing tests (e.g. `RealPlaybackTests`) fail spuriously: rerun them
+   alone, shut simulators down after a run, and don't run the server suite at the same time. `xcodebuild` can sit idle
+   after a UI run while it collects diagnostics; the results are already in the log.
+ - In zsh, a `$VAR` holding several `-skip-testing:` arguments is not word-split.
+diff --git a/PigKit/Sources/GuideCore/GuideData.swift b/PigKit/Sources/GuideCore/GuideData.swift
+index 6c3fcc7..8d92f1c 100644
+--- a/PigKit/Sources/GuideCore/GuideData.swift
++++ b/PigKit/Sources/GuideCore/GuideData.swift
+@@ -535,7 +535,7 @@ final package class GuideData {
+             logo: logo(for: channel), category: channel.category, now: nil, next: nil, stableId: channel.stableId,
+             number: number(for: channel), measured: channel.measured?.known)
+     }
+-    /// #372: the player's channels from guide rows (channel up and down, its list, the warmer's guess): the rows in their
++    /// #372: the player's channels from guide rows (channel up and down, its list): the rows in their
+     /// order, without the divider channels the Guide draws as section headings (rows of the loaded guide, by id).
+     package func playableChannels(_ rows: [GuideChannel]) -> [Channel] {
+         let headings = guideHeadingIDs
+diff --git a/PigKit/Sources/GuideCore/GuideHeadings.swift b/PigKit/Sources/GuideCore/GuideHeadings.swift
+index 56ea228..1fe2a1f 100644
+--- a/PigKit/Sources/GuideCore/GuideHeadings.swift
++++ b/PigKit/Sources/GuideCore/GuideHeadings.swift
+@@ -69,7 +69,7 @@ nonisolated package enum GuideHeading {
+     }
+ 
+     /// `channels` without their headings: what a channel list built from the Guide's rows offers (the player's channel
+-    /// up and down, its list, the warmer's guess, Go to number, Search, the Top Shelf, the iPhone's On now list).
++    /// up and down, its list, Go to number, Search, the Top Shelf, the iPhone's On now list).
+     package static func playable(_ channels: [GuideChannel]) -> [GuideChannel] {
+         channels.filter { !isHeading($0) }
+     }
+diff --git a/PigKit/Sources/PigBase/APIClient.swift b/PigKit/Sources/PigBase/APIClient.swift
+index 8b4b4d7..9e7485a 100644
+--- a/PigKit/Sources/PigBase/APIClient.swift
++++ b/PigKit/Sources/PigBase/APIClient.swift
+@@ -462,16 +462,6 @@ final package class APIClient {
+         }
+     }
+ 
+-    /// R11: asks the server to start the stream for `body`'s channel ahead of
+-    /// a play (the same body resolve sends). Nil for 204 (setting off, nothing
+-    /// free, already watching it, any server-side failure: do nothing). The
+-    /// request may wait several seconds; callers run it in a cancellable task.
+-    package func warm(_ body: ResolveBody, timeout: TimeInterval = 25) async throws -> WarmResult? {
+-        let result = try await response("playback/warm", method: "POST", body: body, timeout: timeout)
+-        guard result.status == 200 else { return nil }
+-        return try? JSONDecoder().decode(WarmResult.self, from: result.data)
+-    }
+-
+     package func reportPlaybackEvent(_ event: PlaybackEvent) async {
+         var event = event
+         if let path = event.path { event.path = (try? playbackURL(path))?.path }
+diff --git a/PigKit/Sources/PigBase/Models.swift b/PigKit/Sources/PigBase/Models.swift
+index 6ffb89b..22caad4 100644
+--- a/PigKit/Sources/PigBase/Models.swift
++++ b/PigKit/Sources/PigBase/Models.swift
+@@ -10,12 +10,6 @@ package struct ServerInfo: Decodable {
+     package var identity: String { display ?? (version.map { "v\($0)" } ?? "PigTV") + (build.map { " · build \($0)" } ?? "") }
+     package let apiVersion: Int
+     package let features: Features
+-    /// Audit R11: the admin's "Warm the next channel" setting (absent reads as off).
+-    package var warmingEnabled: Bool? = nil
+-    /// Predictive warming runs only when the server's admin turned it on (it is off by default and costs a provider
+-    /// connection).
+-    package var warmingActive: Bool { warmingEnabled == true }
+-
+     /// The flags this app decodes. A flag that is `true` on every server from `minimumBuild` on is not asked for
+     /// (D-53); decoding ignores it.
+     package struct Features: Decodable {
+@@ -224,19 +218,14 @@ package struct PlaybackDecision: Decodable {
+     package var info: ResolveStreamInfo? = nil
+     /// C-J: which provider serves this play. Absent on an older server.
+     package var provider: ResolveProvider? = nil
+-    /// R11: this play adopted a stream the app warmed earlier. Absent (nil)
+-    /// on an older server or when nothing was warm.
+-    package var warm: Bool? = nil
+     /// #348: the requested channel was the provider's placeholder and the server played `to` instead. Absent on an
+     /// older server or an ordinary play; decoded tolerantly (a malformed one is absent).
+     package var fallback: ResolveFallback? = nil
+ 
+-    package enum CodingKeys: String, CodingKey { case strategy, url, container, sessionId, videoMode, info, provider, warm, fallback }
++    package enum CodingKeys: String, CodingKey { case strategy, url, container, sessionId, videoMode, info, provider, fallback }
+ 
+     package init(strategy: String, url: String, container: String? = nil, sessionId: String? = nil,
+-         videoMode: String? = nil, info: ResolveStreamInfo? = nil, provider: ResolveProvider? = nil,
+-         warm: Bool? = nil) {
+-        self.warm = warm
++         videoMode: String? = nil, info: ResolveStreamInfo? = nil, provider: ResolveProvider? = nil) {
+         self.provider = provider
+         self.strategy = strategy
+         self.url = url
+@@ -255,7 +244,6 @@ package struct PlaybackDecision: Decodable {
+         videoMode = try values.decodeIfPresent(String.self, forKey: .videoMode)
+         info = (try? values.decodeIfPresent(ResolveStreamInfo.self, forKey: .info)) ?? nil
+         provider = (try? values.decodeIfPresent(ResolveProvider.self, forKey: .provider)) ?? nil
+-        warm = (try? values.decodeIfPresent(Bool.self, forKey: .warm)) ?? nil
+         fallback = (try? values.decodeIfPresent(ResolveFallback.self, forKey: .fallback)) ?? nil
+     }
+ }
+@@ -494,12 +482,6 @@ package struct ResolveBody: Encodable {
+     }
+ }
+ 
+-/// R11: the 200 answer of `POST playback/warm` (a 204 means nothing was warmed).
+-nonisolated package struct WarmResult: Decodable, Equatable, Sendable {
+-    package let warm: Bool
+-    package var refreshed: Bool? = nil
+-}
+-
+ package enum PigTVError: LocalizedError, Equatable {
+     case invalidServerURL
+     case unauthorised
+@@ -667,9 +649,6 @@ package struct PlaybackEvent: Encodable {
+     // client-event route logs named fields and ignores others.
+     package var droppedFrames: Int?
+     package var observedBitrate: Double?
+-    // R11, play-start: true when the resolve adopted a warmed stream (absent
+-    // otherwise, so the server can compare warm and cold start times).
+-    package var warm: Bool?
+     // #6, start-timeout only: how long nothing played.
+     package var waitedSec: Double?
+     // D-39 (Apple 89): which tab the play was started from ("sport-front", "tv", "guide"); absent when unknown. The
+@@ -704,7 +683,6 @@ package struct PlaybackEvent: Encodable {
+         stalls: Int? = nil,
+         droppedFrames: Int? = nil,
+         observedBitrate: Double? = nil,
+-        warm: Bool? = nil,
+         waitedSec: Double? = nil,
+         origin: String? = nil,
+         phases: StartPhases? = nil,
+@@ -730,7 +708,6 @@ package struct PlaybackEvent: Encodable {
+         self.stalls = stalls
+         self.droppedFrames = droppedFrames
+         self.observedBitrate = observedBitrate
+-        self.warm = warm
+         self.waitedSec = waitedSec
+         self.origin = origin
+         self.phases = phases
+diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
+index 4887b23..1935148 100644
+--- a/PigKit/Sources/PigKit/ContentView.swift
++++ b/PigKit/Sources/PigKit/ContentView.swift
+@@ -644,7 +644,6 @@ struct AppRootCover: ViewModifier {
+     @discardableResult
+     static func sceneChanged(to phase: ScenePhase, model: AppModel,
+                              exportOnBackground: (BrowseModel) -> Void = { AppFreshness.exportOnBackground($0) }) -> Task<Void, Never>? {
+-        model.warmer.setActive(phase == .active) // R11: any other phase cancels warming
+         model.playback?.sceneActive = phase == .active // #239: the conflict poll rests while the app is not active
+         if phase == .background {
+             model.presenter.commitPendingUndo() // #49: an action waiting on its Undo is done before the app is suspended
+diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
+index b63b40f..bd4305d 100644
+--- a/PigKit/Sources/PigState/AppModel.swift
++++ b/PigKit/Sources/PigState/AppModel.swift
+@@ -31,10 +31,7 @@ final package class AppModel: ChangeSuppressing {
+     private(set) package var unreachable: OfflineNotice?
+     private(set) package var pairing: PairStart?
+     private(set) package var user: User?
+-    private(set) package var serverInfo: ServerInfo? {
+-        // R11: warming is on only while the server both supports and enables it.
+-        didSet { warmer.setEnabled(serverInfo?.warmingActive == true) }
+-    }
++    private(set) package var serverInfo: ServerInfo?
+     /// The Guide's categories: the account's shown ones in its order (C-AB; every one, the provider's order, before it).
+     private(set) package var categories: [PigBase.Category] = []
+     /// C-AB: the categories the account hides from its Guide; All leaves their channels out (Favourites, Search and Sport
+@@ -105,7 +102,7 @@ final package class AppModel: ChangeSuppressing {
+     /// (`sportPlay`); a play from Sport sets its own after its list.
+     package var zapList: [Channel] = [] { didSet { sportPlay = nil } }
+ 
+-    /// #372 (Codex review of 404): the channels channel up/down, the player's list, Go to number and the warmer go
++    /// #372 (Codex review of 404): the channels channel up/down, the player's list and Go to number go
+     /// through: the zap list in its order without the channels the guide now draws as section headings (a row saved
+     /// from the small first page can turn into one once the whole guide arrives), else the guide's own playable rows.
+     /// The heading ids are found once per change of the guide (`BrowseModel.guideHeadingIDs`), never per press.
+@@ -140,9 +137,6 @@ final package class AppModel: ChangeSuppressing {
+     private(set) package var pendingWatch: PendingWatch?
+     @ObservationIgnored private var pendingWatchTask: Task<Void, Never>?
+ 
+-    /// R11: predictive channel warming (the policy lives in `ChannelWarmer`).
+-    @ObservationIgnored private(set) lazy package var warmer = ChannelWarmer { [weak self] target in await self?.sendWarm(target) ?? false }
+-
+     @ObservationIgnored private var authRetry: (server: String, until: Date)?
+     @ObservationIgnored private var client: APIClient?
+     @ObservationIgnored private let keychain = KeychainStore()
+@@ -871,7 +865,6 @@ final package class AppModel: ChangeSuppressing {
+         playback = model
+         playbackBusy = true
+         playerPresented = true
+-        updateWarming(for: model, justSwitched: false)
+         // #14: a player that never appears (something still covering the screen) does not leave the app "playing"
+         // with no player, refusing every later Watch: the play is ended and the reason shown.
+         playerShown = false
+@@ -955,7 +948,6 @@ final package class AppModel: ChangeSuppressing {
+         model.replacing(old)
+         currentPlayback = model
+         playback = model
+-        updateWarming(for: model, justSwitched: true)
+         if !playerShown { armPlayerWatchdog(model) } // #179: still no player: the replacement is watched too
+         onSwitch?()
+         return true
+@@ -1010,31 +1002,6 @@ final package class AppModel: ChangeSuppressing {
+         return (channel, row?.programmes ?? [])
+     }
+ 
+-    /// R11: tells the warmer which channel the viewer is likely to go to from
+-    /// `model`'s: the one they just left (they often flip back), else the next
+-    /// up. The model's start holds warming off until its resolve answers.
+-    private func updateWarming(for model: PlaybackModel, justSwitched: Bool) {
+-        model.warmer = warmer
+-        warmer.beginStart(model.id)
+-        let list = playerZapList
+-        let likely = ChannelWarmer.likelyNext(current: model.channel, previous: previousChannel,
+-                                              justSwitched: justSwitched, list: list)
+-        warmer.setPlayerTarget(likely?.warmTarget)
+-    }
+-
+-    private func sendWarm(_ target: WarmTarget) async -> Bool {
+-        guard let client else { return false }
+-        // The same body resolve would send for this channel (the server matches
+-        // the later resolve on channel and capabilities).
+-        // #348: with the game's `eventId` when the channel is one of the Sport game's, as its resolve names it.
+-        let listed = zapList.first { $0.sourceId == target.sourceId && $0.rawID == target.channelId }
+-        let body = ResolveBody(sourceId: target.sourceId, channelId: target.channelId,
+-                               capabilities: PlaybackCapabilities.current(),
+-                               audioEncode: AudioEncodeMemory.contains(target.identityKey) ? true : nil,
+-                               eventId: listed.flatMap { Self.fallbackEventID(sportPlay: sportPlay, zapList: zapList, channel: $0) })
+-        return (try? await client.warm(body))?.warm == true
+-    }
+-
+     // A1.2: swap back to the channel switchPlayback(to:) last switched away
+     // from (the player's "Last channel" action / Select long-press).
+     package func returnToPreviousChannel() {
+@@ -1248,7 +1215,6 @@ final package class AppModel: ChangeSuppressing {
+             playbackBusy = false
+             playerPresented = false
+             forgetPlayLists()
+-            warmer.playerClosed()
+             // #54: decided now, not by the caller: a play of a refused session's teardown never shows its release's failure.
+             if let message, reportingFailure, !silencedPlaybacks.contains(where: { $0 === model }) {
+                 error = message
+@@ -1296,7 +1262,6 @@ final package class AppModel: ChangeSuppressing {
+     // keychain. Channel-switching tests need a client but not a real server.
+     package func configureClientForTesting(_ client: APIClient, browse: BrowseModel? = nil) {
+         self.client = client
+-        warmer.setEnabled(client.info?.warmingActive == true)
+         if let browse { self.browse = browse }
+     }
+ 
+diff --git a/PigKit/Sources/PigState/ChannelWarmer.swift b/PigKit/Sources/PigState/ChannelWarmer.swift
+deleted file mode 100644
+index 04cdd56..0000000
+--- a/PigKit/Sources/PigState/ChannelWarmer.swift
++++ /dev/null
+@@ -1,166 +0,0 @@
+-import Foundation
+-import OSLog
+-import SwiftUI
+-import PigBase
+-
+-/// Audit R11: predictive channel warming, client side. When the server's
+-/// admin turned "Warm the next channel" on (`warmingEnabled`), the player asks it to start the stream of the channel
+-/// its remote's up/down or "Last channel" is likely to go to next, so that
+-/// play's resolve adopts a stream that is already running. Browsing and focus
+-/// never warm anything. The owner chose a cautious policy:
+-///
+-/// - one warm channel at a time (a new target replaces, and cancels, the old);
+-/// - only while the app is active and no real play is mid-start;
+-/// - a target must hold for `dwell` first, so a quick run of switches sends nothing;
+-/// - while watching, the likely channel is re-requested every `refresh`
+-///   (the server's warm stream lives 90 s from its last request);
+-/// - fire-and-forget: no errors shown, no retry, failure is a debug log line.
+-///
+-/// Callers only report *what is likely* (`setPlayerTarget`)
+-/// and the app's state (`setActive`, `beginStart`, ...); this type owns the
+-/// single in-flight task and the policy. The clock and the request are
+-/// injected so the policy is testable without waiting.
+-package struct WarmTarget: Equatable, Sendable {
+-    package let sourceId: Int
+-    package let channelId: String
+-    /// The channel's durable key, for the audio-encode memory resolve also reads.
+-    package let identityKey: String
+-}
+-
+-extension Channel {
+-    package var warmTarget: WarmTarget { WarmTarget(sourceId: sourceId, channelId: rawID, identityKey: identityKey) }
+-}
+-
+-@MainActor
+-final package class ChannelWarmer {
+-    package typealias Sleep = @Sendable (Duration) async throws -> Void
+-    /// Sends one warm request; true when the server warmed it (a 200).
+-    package typealias Send = @MainActor (WarmTarget) async -> Bool
+-
+-    package static let defaultDwell: Duration = .milliseconds(1500)
+-    package static let defaultRefresh: Duration = .seconds(60)
+-    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "PigTV", category: "Warming")
+-
+-    private let dwell: Duration
+-    private let refresh: Duration
+-    private let sleep: Sleep
+-    private let send: Send
+-
+-    /// The server supports warming and its admin turned it on.
+-    private(set) package var enabled = false
+-    /// The scene is active (not inactive or backgrounded).
+-    private(set) package var active = true
+-    /// The player is on screen: only then is anything warmed.
+-    private(set) package var playerOpen = false
+-    private var starting = Set<UUID>()
+-    private var playerTarget: WarmTarget?
+-
+-    /// What the running task is for (nil: nothing scheduled).
+-    private(set) package var scheduled: WarmTarget?
+-    private var task: Task<Void, Never>?
+-
+-    package init(dwell: Duration = ChannelWarmer.defaultDwell, refresh: Duration = ChannelWarmer.defaultRefresh,
+-         sleep: @escaping Sleep = { try await Task.sleep(for: $0) }, send: @escaping Send) {
+-        self.dwell = dwell
+-        self.refresh = refresh
+-        self.sleep = sleep
+-        self.send = send
+-    }
+-
+-    /// A real play is resolving (a started play or a channel change).
+-    package var isStarting: Bool { !starting.isEmpty }
+-
+-    private var eligible: Bool { enabled && active && !isStarting }
+-    private var wanted: WarmTarget? { playerOpen ? playerTarget : nil }
+-
+-    // MARK: Inputs
+-
+-    package func setEnabled(_ value: Bool) {
+-        guard enabled != value else { return }
+-        enabled = value
+-        if !value { playerTarget = nil }
+-        reconcile()
+-    }
+-
+-    /// Backgrounding cancels everything and forgets the target: warming never
+-    /// starts again by itself.
+-    package func setActive(_ value: Bool) {
+-        guard active != value else { return }
+-        active = value
+-        if !value { playerTarget = nil }
+-        reconcile()
+-    }
+-
+-    /// The player opened (or changed channel); `target` is the channel the
+-    /// remote's up/down or "Last channel" is most likely to go to.
+-    package func setPlayerTarget(_ target: WarmTarget?) {
+-        playerOpen = true
+-        playerTarget = target
+-        reconcile()
+-    }
+-
+-    package func playerClosed() {
+-        playerOpen = false
+-        playerTarget = nil
+-        starting.removeAll()
+-        reconcile()
+-    }
+-
+-    /// A real play started resolving. Cancels any warm request at once: a warm
+-    /// must never get in a real play's way. `endStart` (or `playerClosed`) lifts it.
+-    package func beginStart(_ id: UUID) {
+-        starting.insert(id)
+-        reconcile()
+-    }
+-
+-    package func endStart(_ id: UUID) {
+-        guard starting.remove(id) != nil else { return }
+-        reconcile()
+-    }
+-
+-    // MARK: Policy
+-
+-    /// Brings the single task in line with the inputs. Unchanged target,
+-    /// unchanged task: callers may repeat themselves freely.
+-    private func reconcile() {
+-        let want = eligible ? wanted : nil
+-        if want == scheduled, task != nil || want == nil { return }
+-        task?.cancel()
+-        task = nil
+-        scheduled = want
+-        guard let want else { return }
+-        task = Task { [weak self] in await self?.run(want) }
+-    }
+-
+-    private func run(_ target: WarmTarget) async {
+-        do {
+-            try await sleep(dwell)
+-            while !Task.isCancelled {
+-                // Re-checked after every wait: the inputs may have moved on
+-                // in a way that cancel() has not reached yet.
+-                guard eligible, wanted == target else { return }
+-                let warmed = await send(target)
+-                guard warmed, !Task.isCancelled else {
+-                    if !warmed { Self.log.debug("warm: not warmed (nothing free, off, or failed)") }
+-                    return
+-                }
+-                try await sleep(refresh)
+-            }
+-        } catch {
+-            // Cancelled while waiting: superseded, backgrounded or a play began.
+-        }
+-    }
+-
+-    // MARK: The player's choice
+-
+-    /// The channel the player's remote is most likely to go to: the previous
+-    /// channel when the viewer has just switched (they often flip back),
+-    /// otherwise the next one up, as `AppModel.zap(1)` would pick it.
+-    package static func likelyNext(current: Channel, previous: Channel?, justSwitched: Bool, list: [Channel]) -> Channel? {
+-        if justSwitched, let previous, previous.id != current.id { return previous }
+-        guard !list.isEmpty else { return nil }
+-        let index = list.firstIndex { $0.id == current.id } ?? -1
+-        let next = list[(index + 1) % list.count]
+-        return next.id == current.id ? nil : next
+-    }
+-}
+diff --git a/PigKit/Sources/PigState/PlaybackModel.swift b/PigKit/Sources/PigState/PlaybackModel.swift
+index 42adfc0..7c544e7 100644
+--- a/PigKit/Sources/PigState/PlaybackModel.swift
++++ b/PigKit/Sources/PigState/PlaybackModel.swift
+@@ -85,10 +85,6 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         return true
+     }
+ 
+-    /// R11: told while this play is resolving, so no warm request runs then.
+-    weak package var warmer: ChannelWarmer?
+-    /// R11: the resolve adopted a stream the app warmed earlier.
+-    private(set) package var warmAdopted = false
+     @Published private(set) package var ready = false
+     /// The player screen can remain visible while the server releases its stream.
+     @Published private(set) package var stopping = false
+@@ -558,10 +554,9 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         viewerConflict = nil
+         let generation = UUID()
+         itemGeneration = generation
+-        warmer?.beginStart(id)
+         // Never cancel resolve: even a late result may own a session to release.
+         resolveTask = Task { [self] in
+-            defer { resolveTask = nil; warmer?.endStart(id) }
++            defer { resolveTask = nil }
+             await prerequisite?.value
+             if let old = replaced {
+                 replaced = nil
+@@ -623,8 +618,6 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+                         audioEncode: audioEncode ? true : nil, eventId: eventID))
+                 resolving = false
+                 PigTVSignpost.event("LiveResolveResponse")
+-                warmAdopted = decision.warm == true
+-                if warmAdopted { PigTVSignpost.event("LiveWarmAdopted") }
+                 sessionID = decision.sessionId
+                 provider = decision.provider
+                 guard !ended else { return }
+@@ -638,7 +631,6 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+                 context.strategy = ["direct", "transcode"].contains(decision.strategy) ? decision.strategy : "unknown"
+                 context.container = ["hls", "mp4", "fmp4", "mpegts"].contains(decision.container ?? "") ? decision.container : nil
+                 context.videoMode = ["copy", "encode"].contains(decision.videoMode ?? "") ? decision.videoMode : nil
+-                context.warm = warmAdopted ? true : nil
+                 context.origin = origin
+                 context.path = url.path // URL query (including token/provider URL) is never sent.
+                 context.resolveMs = Date().timeIntervalSince(resolveBegan) * 1000
+diff --git a/PigTVTests/ChannelWarmerTests.swift b/PigTVTests/ChannelWarmerTests.swift
+deleted file mode 100644
+index 1eb1972..0000000
+--- a/PigTVTests/ChannelWarmerTests.swift
++++ /dev/null
+@@ -1,321 +0,0 @@
+-import XCTest
+-@testable import PigBase
+-@testable import PigState
+-@testable import SportUI
+-
+-/// A clock the test moves by hand: `sleep` suspends until `advance` reaches
+-/// its deadline, and throws when the task is cancelled (as Task.sleep does).
+-nonisolated final class ManualClock: @unchecked Sendable {
+-    private let lock = NSLock()
+-    private var now = Duration.zero
+-    private var waiters: [UUID: (deadline: Duration, continuation: CheckedContinuation<Void, any Error>)] = [:]
+-
+-    func sleep(_ duration: Duration) async throws {
+-        let id = UUID()
+-        try await withTaskCancellationHandler {
+-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+-                lock.lock()
+-                if Task.isCancelled {
+-                    lock.unlock()
+-                    continuation.resume(throwing: CancellationError())
+-                    return
+-                }
+-                waiters[id] = (now + duration, continuation)
+-                lock.unlock()
+-            }
+-        } onCancel: {
+-            lock.lock()
+-            let waiter = waiters.removeValue(forKey: id)
+-            lock.unlock()
+-            waiter?.continuation.resume(throwing: CancellationError())
+-        }
+-    }
+-
+-    /// Moves time on and resumes every sleeper whose deadline has passed.
+-    func advance(_ duration: Duration) {
+-        lock.lock()
+-        now += duration
+-        let due = waiters.filter { $0.value.deadline <= now }
+-        for id in due.keys { waiters[id] = nil }
+-        lock.unlock()
+-        for waiter in due.values { waiter.continuation.resume() }
+-    }
+-
+-    var sleepers: Int { lock.withLock { waiters.count } }
+-}
+-
+-@MainActor
+-final class ChannelWarmerTests: XCTestCase {
+-    private let clock = ManualClock()
+-    private var sent: [WarmTarget] = []
+-    private var cancelled: [WarmTarget] = []
+-    /// When true a send stays in flight until it is cancelled.
+-    private var hold = false
+-    private var answer = true
+-
+-    private let a = WarmTarget(sourceId: 1, channelId: "a", identityKey: "1:a")
+-    private let b = WarmTarget(sourceId: 1, channelId: "b", identityKey: "1:b")
+-
+-    private func makeWarmer(enabled: Bool = true) -> ChannelWarmer {
+-        let clock = clock
+-        let warmer = ChannelWarmer(dwell: .milliseconds(1500), refresh: .seconds(60),
+-                                   sleep: { try await clock.sleep($0) }) { [unowned self] target in
+-            sent.append(target)
+-            if hold {
+-                do { try await Task.sleep(for: .seconds(60)) } catch { cancelled.append(target); return false }
+-            }
+-            return answer
+-        }
+-        warmer.setEnabled(enabled)
+-        return warmer
+-    }
+-
+-    /// Lets main-actor tasks run: continuations resume, sends begin and end.
+-    private func settle() async { for _ in 0..<30 { await Task.yield() } }
+-
+-    /// Waits until `count` held sends have seen their cancellation. A cancelled `Task.sleep` resumes on
+-    /// the cooperative pool and then hops back to the main actor, so a fixed number of yields is not
+-    /// always enough under load (a push run on 25 Oct). Bounded: a request that is never cancelled
+-    /// still fails the assertion that follows.
+-    private func untilCancelled(_ count: Int = 1) async {
+-        let deadline = ContinuousClock.now + .seconds(5)
+-        while cancelled.count < count, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(1)) }
+-        await settle()
+-    }
+-
+-    /// Waits until `count` sends have begun. The dwell's wake-up hops between the cooperative pool and the main actor, so
+-    /// a fixed number of yields after `advance` is not always enough under load (CI, 12 Nov): backgrounding before the
+-    /// send had begun left nothing to cancel. Bounded at 5 s: a send that never begins fails the assertion that follows.
+-    private func untilSent(_ count: Int = 1) async {
+-        let deadline = ContinuousClock.now + .seconds(5)
+-        while sent.count < count, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(1)) }
+-        await settle()
+-    }
+-
+-    /// Waits until the dwell's sleep has reached the clock (`count` sleepers). `advance` moves the manual clock at once, and
+-    /// a sleep that registers after it starts from the later time, so under load the dwell ran longer than the test said.
+-    /// Polls, bounded at 5 s: a dwell that never starts fails the assertion that follows.
+-    private func untilSleeping(_ count: Int) async {
+-        let deadline = ContinuousClock.now + .seconds(5)
+-        while clock.sleepers != count, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(1)) }
+-    }
+-
+-    private func advance(_ seconds: Double) async {
+-        clock.advance(.milliseconds(Int(seconds * 1000)))
+-        await settle()
+-    }
+-
+-    private func player(_ warmer: ChannelWarmer, _ target: WarmTarget?) async {
+-        warmer.setPlayerTarget(target)
+-        await settle()
+-    }
+-
+-    // MARK: Gates
+-
+-    func testNothingIsSentWhileTheFeatureOrSettingIsOff() async {
+-        let warmer = makeWarmer(enabled: false)
+-        await player(warmer, a)
+-        await advance(10)
+-        XCTAssertTrue(sent.isEmpty)
+-        XCTAssertEqual(clock.sleepers, 0, "not even a dwell is started")
+-    }
+-
+-    func testServerInfoDecidesWhetherWarmingIsOn() throws {
+-        XCTAssertTrue(try FakePigTVServer.info(warmingEnabled: true).warmingActive)
+-        XCTAssertFalse(try FakePigTVServer.info(warmingEnabled: false).warmingActive)
+-        XCTAssertFalse(try FakePigTVServer.info().warmingActive, "no setting: off")
+-    }
+-
+-    // MARK: Dwell
+-
+-    func testDwellIsRespectedAndARunOfSwitchesSendsNothing() async {
+-        let warmer = makeWarmer()
+-        await player(warmer, a)
+-        await untilSleeping(1)
+-        await advance(1.0)
+-        await player(warmer, b)
+-        await untilSleeping(1)
+-        await advance(1.0)
+-        XCTAssertTrue(sent.isEmpty, "a moved before its dwell ended; b has only had 1 s")
+-        await player(warmer, a)
+-        await untilSleeping(1)
+-        await advance(1.0)
+-        await player(warmer, nil)
+-        await untilSleeping(0)
+-        await advance(5)
+-        XCTAssertTrue(sent.isEmpty, "the target went before anything settled")
+-        await player(warmer, b)
+-        await untilSleeping(1)
+-        await advance(1.4)
+-        XCTAssertTrue(sent.isEmpty)
+-        await advance(0.2)
+-        await untilSent()
+-        XCTAssertEqual(sent, [b])
+-    }
+-
+-    func testTheSameTargetReportedAgainDoesNotRestartTheDwell() async {
+-        let warmer = makeWarmer()
+-        await player(warmer, a)
+-        await advance(1.0)
+-        await player(warmer, a)
+-        await advance(0.6)
+-        XCTAssertEqual(sent, [a])
+-    }
+-
+-    // MARK: One at a time, cancellation
+-
+-    func testANewTargetCancelsTheRequestInFlight() async {
+-        hold = true
+-        let warmer = makeWarmer()
+-        await player(warmer, a)
+-        await advance(1.6)
+-        XCTAssertEqual(sent, [a])
+-        XCTAssertTrue(cancelled.isEmpty)
+-        await player(warmer, b)
+-        await untilCancelled()
+-        XCTAssertEqual(cancelled, [a], "the old request is cancelled, not left running")
+-        await advance(1.6)
+-        XCTAssertEqual(sent, [a, b])
+-        XCTAssertEqual(warmer.scheduled, b)
+-    }
+-
+-    func testClearingTheTargetCancelsTheRequestInFlight() async {
+-        hold = true
+-        let warmer = makeWarmer()
+-        await player(warmer, a)
+-        await advance(1.6)
+-        await player(warmer, nil)
+-        await untilCancelled()
+-        XCTAssertEqual(cancelled, [a])
+-        XCTAssertNil(warmer.scheduled)
+-    }
+-
+-    func testBackgroundingCancelsAndForgetsTheTarget() async {
+-        hold = true
+-        let warmer = makeWarmer()
+-        await player(warmer, a)
+-        await advance(1.6)
+-        await untilSent()
+-        XCTAssertEqual(sent, [a], "control: the warm is in flight before the app goes to the background")
+-        warmer.setActive(false)
+-        await untilCancelled()
+-        XCTAssertEqual(cancelled, [a])
+-        warmer.setActive(true)
+-        await advance(10)
+-        XCTAssertEqual(sent, [a], "coming back does not warm the target from before")
+-    }
+-
+-    func testBackgroundingDuringTheDwellSendsNothing() async {
+-        let warmer = makeWarmer()
+-        await player(warmer, a)
+-        await advance(1.0)
+-        warmer.setActive(false)
+-        await advance(5)
+-        XCTAssertTrue(sent.isEmpty)
+-    }
+-
+-    func testAFailedWarmIsNotRetried() async {
+-        answer = false
+-        let warmer = makeWarmer()
+-        warmer.setPlayerTarget(a)
+-        await settle()
+-        await advance(1.6)
+-        await advance(600)
+-        XCTAssertEqual(sent, [a], "a 204 or an error ends the series quietly")
+-    }
+-
+-    // MARK: A real play
+-
+-    func testNoWarmWhileARealPlayStartsAndItCancelsOneInFlight() async {
+-        hold = true
+-        let warmer = makeWarmer()
+-        await player(warmer, a)
+-        await advance(1.6)
+-        let play = UUID()
+-        warmer.beginStart(play)
+-        await untilCancelled()
+-        XCTAssertEqual(cancelled, [a], "a warm never gets in a real play's way")
+-        warmer.setPlayerTarget(b)
+-        await advance(10)
+-        XCTAssertEqual(sent, [a], "nothing during the start")
+-        warmer.endStart(play)
+-        await settle()
+-        await advance(1.6)
+-        XCTAssertEqual(sent, [a, b], "after the resolve answers, the dwell starts afresh")
+-    }
+-
+-    func testClosingThePlayerLiftsAStartThatNeverFinished() async {
+-        let warmer = makeWarmer()
+-        warmer.beginStart(UUID())
+-        warmer.setPlayerTarget(a)
+-        await advance(5)
+-        XCTAssertTrue(sent.isEmpty)
+-        warmer.playerClosed()
+-        await settle()
+-        await advance(5)
+-        XCTAssertTrue(sent.isEmpty, "a closed player warms nothing")
+-        await player(warmer, b)
+-        await advance(1.6)
+-        XCTAssertEqual(sent, [b], "the next player is not held back by the old start")
+-    }
+-
+-    // MARK: While watching
+-
+-    func testThePlayerRefreshesEverySixtySecondsAndStopsWhenItCloses() async {
+-        let warmer = makeWarmer()
+-        warmer.setPlayerTarget(a)
+-        await settle()
+-        await advance(1.6)
+-        XCTAssertEqual(sent, [a])
+-        await advance(59)
+-        XCTAssertEqual(sent.count, 1)
+-        await advance(1.5)
+-        XCTAssertEqual(sent, [a, a], "keeps the 90 s lifetime alive")
+-        await advance(60)
+-        XCTAssertEqual(sent.count, 3)
+-        warmer.playerClosed()
+-        await settle()
+-        await advance(300)
+-        XCTAssertEqual(sent.count, 3)
+-    }
+-
+-    func testAChangeOfLikelyChannelReplacesTheOldAndRestartsTheDwell() async {
+-        let warmer = makeWarmer()
+-        warmer.setPlayerTarget(a)
+-        await settle()
+-        await advance(1.6)
+-        warmer.setPlayerTarget(b)
+-        await settle()
+-        await advance(1.0)
+-        XCTAssertEqual(sent, [a])
+-        await advance(0.6)
+-        XCTAssertEqual(sent, [a, b])
+-    }
+-
+-    // MARK: The player's choice
+-
+-    private func channel(_ id: String) -> Channel {
+-        Channel(rawID: id, sourceId: 1, name: id, logo: nil, category: nil, now: nil, next: nil)
+-    }
+-
+-    func testPreviousChannelAfterASwitchElseTheNextUp() {
+-        let list = ["1", "2", "3", "4"].map(channel)
+-        // Just switched 2 -> 3: they often flip back.
+-        XCTAssertEqual(ChannelWarmer.likelyNext(current: list[2], previous: list[1], justSwitched: true, list: list)?.id, "1:2")
+-        // Opened the player on 3 (a remembered previous from long ago is not a switch): next up.
+-        XCTAssertEqual(ChannelWarmer.likelyNext(current: list[2], previous: list[0], justSwitched: false, list: list)?.id, "1:4")
+-        // Wraps like zap(1).
+-        XCTAssertEqual(ChannelWarmer.likelyNext(current: list[3], previous: nil, justSwitched: false, list: list)?.id, "1:1")
+-        // A switch with no usable previous falls back to next up.
+-        XCTAssertEqual(ChannelWarmer.likelyNext(current: list[0], previous: nil, justSwitched: true, list: list)?.id, "1:2")
+-        XCTAssertEqual(ChannelWarmer.likelyNext(current: list[0], previous: list[0], justSwitched: true, list: list)?.id, "1:2")
+-    }
+-
+-    func testNoChoiceWhenThereIsNowhereToGo() {
+-        let only = [channel("1")]
+-        XCTAssertNil(ChannelWarmer.likelyNext(current: only[0], previous: nil, justSwitched: false, list: only))
+-        XCTAssertNil(ChannelWarmer.likelyNext(current: only[0], previous: nil, justSwitched: false, list: []))
+-        // A current channel outside the list steps to the list's first, as zap does.
+-        XCTAssertEqual(ChannelWarmer.likelyNext(current: channel("9"), previous: nil, justSwitched: false, list: only)?.id, "1:1")
+-    }
+-}
+diff --git a/PigTVTests/ContractChecks.swift b/PigTVTests/ContractChecks.swift
+index 7ce2402..1cc79a9 100644
+--- a/PigTVTests/ContractChecks.swift
++++ b/PigTVTests/ContractChecks.swift
+@@ -617,24 +617,11 @@ enum ContractChecks {
+         try expect(!schedule.shownToday(now: noon.addingTimeInterval(86_400), timeZone: utc), "C-K: back the next local day")
+         reminderDefaults.removePersistentDomain(forName: "pigtv.contract.reminders")
+ 
+-        // R11: predictive warming runs only when the admin's setting is present and true.
+-        let warmOn = try JSONDecoder().decode(ServerInfo.self, from: Data(#"{"name":"PigTV","version":"4.1.0","apiVersion":1,"warmingEnabled":true,"features":{"library":true,"playbackResolve":true,"warming":true}}"#.utf8))
+-        try expect(warmOn.warmingEnabled == true && warmOn.warmingActive, "R11: the setting decodes and switches it on")
+-        let warmSettingOff = try JSONDecoder().decode(ServerInfo.self, from: Data(#"{"name":"PigTV","version":"4.1.0","apiVersion":1,"warmingEnabled":false,"features":{"library":true,"playbackResolve":true,"warming":true}}"#.utf8))
+-        try expect(!warmSettingOff.warmingActive, "R11: switched off in the admin: off")
+-        try expect(old.warmingEnabled == nil && !old.warmingActive, "R11: no setting reads as warming off")
+-        let cold = try JSONDecoder().decode(PlaybackDecision.self, from: Data(#"{"strategy":"transcode","url":"/api/transcode/s1/master.m3u8","sessionId":"s1","info":{"fps":"25/1"}}"#.utf8))
+-        try expect(cold.warm == nil, "R11: a resolve without warm is a cold start")
+-        let warmed = try JSONDecoder().decode(PlaybackDecision.self, from: Data(#"{"strategy":"transcode","url":"/api/transcode/s1/master.m3u8","sessionId":"s1","warm":true,"info":{"fps":"25/1","warm":true}}"#.utf8))
+-        try expect(warmed.warm == true && warmed.info?.fps != nil, "R11: a resolve that adopted a warm stream says so")
+-        let oddWarm = try JSONDecoder().decode(PlaybackDecision.self, from: Data(#"{"strategy":"direct","url":"/x","warm":"yes"}"#.utf8))
+-        try expect(oddWarm.warm == nil, "R11: an odd warm value never fails a resolve")
+-        var warmEvent = PlaybackEvent(event: "play-start")
+-        let coldJSON = String(decoding: try JSONEncoder().encode(warmEvent), as: UTF8.self)
+-        try expect(!coldJSON.contains("warm"), "R11: no warm key unless a play adopted one")
+-        warmEvent.warm = true
+-        let warmJSON = String(decoding: try JSONEncoder().encode(warmEvent), as: UTF8.self)
+-        try expect(warmJSON.contains(#""warm":true"#), "R11: the play-start event carries warm")
++        // The server's answers keep `warm` (D-96: always false now); it never fails a resolve, whatever it is.
++        for warm in ["true", "false", #""yes""#] {
++            let decision = try JSONDecoder().decode(PlaybackDecision.self, from: Data(#"{"strategy":"direct","url":"/x","sessionId":"s1","warm":\#(warm),"info":{"fps":"25/1","warm":\#(warm)}}"#.utf8))
++            try expect(decision.sessionId == "s1" && decision.info?.fps != nil, "D-96: a resolve decodes with warm \(warm)")
++        }
+ 
+         // D-39 (Apple 89): the play-start event says which tab the play came from; no key when unknown.
+         var originEvent = PlaybackEvent(event: "play-start")
+@@ -779,26 +766,6 @@ enum ContractChecks {
+         try expect(SportFollowLogic.ruleFor(teamRules, sport: "Football", name: "arsenal")?.id == 3 && SportFollowLogic.ruleFor(teamRules, sport: "Cricket", name: "Arsenal") == nil,
+                    "C-M 0414: a team's rule is found by kind, sport and name (any case)")
+ 
+-        // R11: POST playback/warm sends resolve's body; a 204 means nothing was warmed.
+-        let warmBody = ResolveBody(sourceId: 3, channelId: "c9", capabilities: ["hevc": true], audioEncode: true)
+-        FixtureProtocol.responseStatus = 204
+-        FixtureProtocol.responseData = Data()
+-        let nothing = try await modern.warm(warmBody)
+-        try expect(nothing == nil, "R11: 204 warms nothing")
+-        try expect(FixtureProtocol.capturedRequest?.url?.path == "/api/playback/warm" && FixtureProtocol.capturedRequest?.httpMethod == "POST", "R11: the documented endpoint")
+-        try expect(FixtureProtocol.capturedRequest?.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-token", "R11: signed in like resolve")
+-        let warmSent = try JSONSerialization.jsonObject(with: FixtureProtocol.capturedBody) as? [String: Any]
+-        try expect(warmSent?["sourceId"] as? Int == 3 && warmSent?["channelId"] as? String == "c9" && warmSent?["audioEncode"] as? Bool == true
+-                   && warmSent?["force"] as? Bool == false && (warmSent?["capabilities"] as? [String: Bool])?["hevc"] == true, "R11: warm sends exactly what resolve sends")
+-        FixtureProtocol.responseStatus = 200
+-        FixtureProtocol.responseData = Data(#"{"warm":true,"ttlSec":90,"refreshed":false}"#.utf8)
+-        let did = try await modern.warm(warmBody)
+-        try expect(did == WarmResult(warm: true, refreshed: false), "R11: 200 decodes")
+-        FixtureProtocol.responseStatus = 500
+-        do { _ = try await modern.warm(warmBody); throw CheckFailure(description: "A failed warm must throw (callers ignore it)") }
+-        catch PigTVError.http(500) { count += 1 }
+-        FixtureProtocol.responseStatus = 200
+-
+         // #52: the server's golden answers decode with these models (skipped with a note when they are not beside us).
+         count += try GoldenChecks.run()
+ 
+diff --git a/PigTVTests/RealPlaybackTests.swift b/PigTVTests/RealPlaybackTests.swift
+index 27e3069..f1887e4 100644
+--- a/PigTVTests/RealPlaybackTests.swift
++++ b/PigTVTests/RealPlaybackTests.swift
+@@ -1591,63 +1591,6 @@ final class RealPlaybackTests: XCTestCase {
+         server.http.stop()
+     }
+ 
+-    /// R11: with warming on, the player warms the channel its remote is most
+-    /// likely to go to (the next one up) with exactly the body resolve sends,
+-    /// once its own start is over; zapping there then adopts the warm stream,
+-    /// and that play-start event carries `warm`.
+-    func testThePlayersNextChannelIsWarmedThenAZapAdoptsIt() async throws {
+-        try requireFixture()
+-        let server = try FakePigTVServer(warm: .json(#"{"warm":true,"ttlSec":90,"refreshed":false}"#))
+-        let client = try server.client(warmingEnabled: true)
+-        let browse = BrowseModel(client: client)
+-        let app = AppModel()
+-        app.configureClientForTesting(client, browse: browse)
+-        await browse.sport.load()
+-        let event = try XCTUnwrap(browse.sport.live.first)
+-        channelKeys += event.channels.map { browse.playable($0).identityKey }
+-
+-        app.playSportEvent(event)
+-        let first = try XCTUnwrap(app.playback)
+-        first.start()
+-        try await waitFor("the best channel playing") { isPlaying(first) }
+-        XCTAssertEqual(first.channel.id, "1:701")
+-
+-        // Watching 701: the next one up (702) is warmed after the dwell, once the start is over.
+-        try await waitFor("the next channel warmed") { server.warms.count == 1 }
+-        let warmBody = try XCTUnwrap(server.warmBodies().first)
+-        XCTAssertEqual(warmBody["channelId"] as? String, "702")
+-        XCTAssertEqual(warmBody["sourceId"] as? Int, 1)
+-        XCTAssertEqual(warmBody["force"] as? Bool, false)
+-        XCTAssertNil(warmBody["audioEncode"])
+-        XCTAssertEqual(server.resolves.count, 1, "warming is not resolving")
+-
+-        app.zap(1)
+-        let second = try XCTUnwrap(app.playback)
+-        XCTAssertEqual(second.channel.id, "1:702")
+-        second.start()
+-        try await waitFor("the next channel playing") { isPlaying(second) }
+-        let resolveBody = try XCTUnwrap(server.resolveBodies().last)
+-        XCTAssertEqual(NSDictionary(dictionary: resolveBody), NSDictionary(dictionary: warmBody),
+-                       "the warm request is the body resolve would send")
+-        XCTAssertTrue(second.warmAdopted, "the decision was marked warm")
+-        try await waitFor("play-start") { server.clientEventBodies("play-start").count >= 2 }
+-        XCTAssertEqual(server.clientEventBodies("play-start").last?["warm"] as? Bool, true)
+-        await app.endPlayback(second)
+-        server.http.stop()
+-    }
+-
+-    /// R11: the setting off (or an older server) means no warm request, ever.
+-    func testNothingIsWarmedWithTheSettingOff() async throws {
+-        let server = try FakePigTVServer(warm: .json(#"{"warm":true}"#))
+-        let client = try server.client(warmingEnabled: false)
+-        let app = AppModel()
+-        app.configureClientForTesting(client)
+-        app.warmer.setPlayerTarget(WarmTarget(sourceId: 1, channelId: "701", identityKey: "1:701"))
+-        try await Task.sleep(for: .seconds(2.2))
+-        XCTAssertTrue(server.warms.isEmpty)
+-        server.http.stop()
+-    }
+-
+     /// Channel switching as the app does it: the old model is stopped (and
+     /// its session released) before the new one resolves, and the new one
+     /// really plays.
+diff --git a/PigTVTests/Support/FakePigTVServer.swift b/PigTVTests/Support/FakePigTVServer.swift
+index 974b168..c367924 100644
+--- a/PigTVTests/Support/FakePigTVServer.swift
++++ b/PigTVTests/Support/FakePigTVServer.swift
+@@ -74,11 +74,6 @@ enum HLSFixture {
+ ///   (404 when nil); its live URL can point at the same fixture files.
+ /// - C-I: `GET /api/sports/events` → `sportEvents` (by default
+ ///   `sportEventsJSON(now:)`, a realistic answer around the server's start).
+-/// - R11: `POST /api/playback/warm` → `warm` (default 204, "nothing warmed"; pass a
+-///   200 `{"warm":true,"ttlSec":90,"refreshed":false}`, optionally with a `delay`).
+-///   A 200 remembers the channel, and the default resolve then answers that
+-///   channel's next resolve with `"warm":true` (top level and in `info`), as
+-///   the server's adoption does.
+ /// - `markers:` replaces the markers answer (e.g. with a `delay`, or a 500).
+ /// Anything else is a 404, and every request is recorded.
+ final class FakePigTVServer: @unchecked Sendable {
+@@ -100,7 +95,6 @@ final class FakePigTVServer: @unchecked Sendable {
+          sportEvents: String? = nil,
+          reminders: String? = nil,
+          markers: LocalHTTPServer.Response? = nil,
+-         warm: LocalHTTPServer.Response = .init(status: 204, contentType: "application/json", body: Data()),
+          watch: (@Sendable (Int) -> LocalHTTPServer.Response)? = nil,
+          livePause: PauseAnswer? = nil,
+          position: LocalHTTPServer.Response? = nil,
+@@ -109,18 +103,11 @@ final class FakePigTVServer: @unchecked Sendable {
+         let watchCount = Locked(0)
+         let longCount = Locked(0)
+         let pauseCount = Locked(0)
+-        let warmed = Locked<Set<String>>([])
+-        let resolve = resolve ?? { count, request in
+-            FakePigTVServer.decision(session: "s\(count)", warm: warmed.value.contains(FakePigTVServer.channelKey(request.body)))
+-        }
++        let resolve = resolve ?? { count, _ in FakePigTVServer.decision(session: "s\(count)") }
+         let sport = sportEvents ?? FakePigTVServer.sportEventsJSON(now: Date())
+         http = try LocalHTTPServer { request in
+             if let answer = routes?.answer(request) { return answer }
+             if request.method == "GET", request.path == "/api/sports/events" { return .json(sport) }
+-            if request.method == "POST", request.path == "/api/playback/warm" {
+-                if warm.status == 200 { warmed.value.insert(FakePigTVServer.channelKey(request.body)) }
+-                return warm
+-            }
+             // C-K: `GET /api/providers/reminders` (404 when the fake has none).
+             if request.method == "GET", request.path == "/api/providers/reminders", let reminders { return .json(reminders) }
+             // #345: `GET /api/recordings/:id/position` (404 unless given, e.g. with a `delay`).
+@@ -175,18 +162,6 @@ final class FakePigTVServer: @unchecked Sendable {
+         """#
+     }
+ 
+-    /// "<sourceId>:<channelId>" of a resolve or warm body.
+-    private static func channelKey(_ body: Data) -> String {
+-        let json = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
+-        return "\(json["sourceId"] as? Int ?? -1):\(json["channelId"] as? String ?? "")"
+-    }
+-
+-    var warms: [LocalHTTPServer.Request] { http.requests(path: "/api/playback/warm", method: "POST") }
+-
+-    func warmBodies() -> [[String: Any]] {
+-        warms.compactMap { try? JSONSerialization.jsonObject(with: $0.body) as? [String: Any] }
+-    }
+-
+     /// Client-event bodies of one kind (e.g. "play-start"), as JSON objects.
+     func clientEventBodies(_ name: String) -> [[String: Any]] {
+         http.requests(path: "/api/playback/client-event", method: "POST").compactMap {
+@@ -209,26 +184,24 @@ final class FakePigTVServer: @unchecked Sendable {
+     }
+ 
+     /// Server info for a current server. `extraFeatures` is spliced into `features` (e.g. `"providers":true`).
+-    /// `warmingEnabled` (R11) is the admin's top-level setting; nil leaves it out (off).
+-    @MainActor static func info(extraFeatures: String = "", warmingEnabled: Bool? = nil) throws -> ServerInfo {
++    @MainActor static func info(extraFeatures: String = "") throws -> ServerInfo {
+         let extra = extraFeatures.isEmpty ? "" : "," + extraFeatures
+-        let top = warmingEnabled.map { #","warmingEnabled":\#($0)"# } ?? ""
+-        return try JSONDecoder().decode(ServerInfo.self, from: Data(#"{"name":"PigTV","version":"3.9.0","build":"0503","apiVersion":1\#(top),"features":{"library":true,"playbackResolve":true,"viewerConflict":true\#(extra)}}"#.utf8))
++        return try JSONDecoder().decode(ServerInfo.self, from: Data(#"{"name":"PigTV","version":"3.9.0","build":"0503","apiVersion":1,"features":{"library":true,"playbackResolve":true,"viewerConflict":true\#(extra)}}"#.utf8))
+     }
+ 
+     /// An APIClient for this server (token "fixture").
+-    @MainActor func client(extraFeatures: String = "", warmingEnabled: Bool? = nil, accountID: Int? = 1) throws -> APIClient {
++    @MainActor func client(extraFeatures: String = "", accountID: Int? = 1) throws -> APIClient {
+         APIClient(address: try ServerAddress(http.baseURL), token: "fixture",
+-                  info: try Self.info(extraFeatures: extraFeatures, warmingEnabled: warmingEnabled), accountID: accountID)
++                  info: try Self.info(extraFeatures: extraFeatures), accountID: accountID)
+     }
+ 
+     static func decision(session: String, playlist: String = "master.m3u8", fps: String? = "25/1",
+-                         videoRange: String? = nil, provider: String? = nil, warm: Bool = false) -> LocalHTTPServer.Response {
+-        var info: [String] = warm ? [#""warm":true"#] : []
++                         videoRange: String? = nil, provider: String? = nil) -> LocalHTTPServer.Response {
++        var info: [String] = []
+         if let fps { info.append(#""fps":"\#(fps)""#) }
+         if let videoRange { info.append(#""videoRange":"\#(videoRange)""#) }
+         info.append(#""video":"h264","width":320,"height":180"#)
+-        return .json(#"{"strategy":"transcode","url":"/api/transcode/\#(session)/\#(playlist)","sessionId":"\#(session)","container":"hls","videoMode":"copy","info":{\#(info.joined(separator: ","))}\#(provider.map { #","provider":"# + $0 } ?? "")\#(warm ? #","warm":true"# : "")}"#)
++        return .json(#"{"strategy":"transcode","url":"/api/transcode/\#(session)/\#(playlist)","sessionId":"\#(session)","container":"hls","videoMode":"copy","info":{\#(info.joined(separator: ","))}\#(provider.map { #","provider":"# + $0 } ?? "")}"#)
+     }
+ 
+     private static func route(_ request: LocalHTTPServer.Request, counter: Locked<Int>, markers: LocalHTTPServer.Response?,
+diff --git a/TESTING.md b/TESTING.md
+index c5dfa25..c302735 100644
+--- a/TESTING.md
++++ b/TESTING.md
+@@ -46,10 +46,6 @@ simulator pass is not a device pass, and nothing becomes *Verified* until Mark r
+   is sized to fit by UIKit (`preferredLayoutAttributesFitting` returns the layout's attributes; Apple 390). `ChannelArtworkTests`: a logo in memory draws on the
+   first frame and stays drawn if the cache evicts it; fetches stop when no view waits; a stale end of display (on a
+   reload) leaves a visible Guide tile loading its logo.
+-- `ChannelWarmerTests` (audit R11, predictive warming): the player's warm policy with a hand-moved clock (off by default, dwell, one in
+-  flight, cancel on background/real play start, the player's previous-or-next choice, the 60 s refresh); `RealPlaybackTests` warm cases use
+-  the fake server's `/api/playback/warm` (the player's next channel warms with resolve's body, a zap there adopts it and play-start carries
+-  `warm`).
+ - `ProviderFailoverTests` (build 36, multi-provider client): C-J provider on resolve and in the stream info line, C-K reminders (once per
+   local day, never during playback, auto-dismiss), the renewed recovery allowance with an injected clock.
+ - Pure logic: `GuideGridMathTests`, `GuideModelTests` (indexed lookup, cursor paging; build 33: `extendGuideForward` merges a
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 995e273..b1e3b3f 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -280,7 +280,7 @@ controls are not used for live play.
+   next-day data with no server to extend from) moves right past 24 h and confirms real programmes keep appearing
+   (`testMovingRightPast24HoursReachesTheNextDaysProgrammes` — on the old code this hangs the app: "process main thread busy
+   for 30.0 s", confirming the wall).
+-- **Section headings (#372, Apple 404; Mark's option A).** A divider channel some providers send (`### SPORTS ###`, programmes titled with symbols) is drawn as a slim band across the grid: its label in the eyebrow style (`Eyebrow`, accent text colour) at the channel column's left edge, then a hairline (`pigBorder`) to the right edge; no tile, no programmes. The rule is `GuideHeading` (`GuideHeadings.swift`, pure): the channel has programmes and every title is a run of at least three symbols with no letter or digit (a placeholder `—` or an empty title is not), and its trimmed name begins and ends with decoration (anything but a letter, digit or space) around at least one letter, with no bracket left inside (`[UK] BBC One (HD)` is a channel); the label is the name without it. A channel with no programmes is never a heading (it keeps its placeholder row). In the grid a heading is a section of one item (`GuideGridHeadingCell`), half a row high (`GuideGridMetrics.headingHeight`, 40): rows sit by `GuideGridRowGeometry` (a row's top is `row × rowHeight` less half a row per heading above it, found by binary search; with no headings it is exactly the old arithmetic, so such a guide lays out as before). `GuideGridStore.setRows` finds the headings once per apply. A heading never takes focus (`canFocusItemAt`), is never selected, pressed or long-pressed, so Up/Down pass over it (two in a row, first or last row alike) and Left/Right stay in their row; a channel right under a heading scrolls its heading on screen with it (`clampedY`). An apply that turns a row into a heading or back takes the reload path, which keeps the focused (else top) row where it was on screen and hands focus to the nearest channel if the focused one became a heading. Channel lists built from the Guide's rows leave headings out, by the heading ids `GuideStore.headingIDs` finds once per change of the guide: the player's channels, channel up/down, the warmer's guess and Go to number go through `AppModel.playerZapList` (a zap list saved before a row became a heading is reconciled), Search (the server's answer too, and again at Watch), the Top Shelf (favourites included) and the iPhone's On now list. Now and Jump to resolve a remembered row that became a heading to its nearest channel. Tests: `GuideHeadingRuleTests`, `GuideHeadingTests`, `GuideHeadingsUITests` (fixture `PIGTV_UI_TEST_GUIDE_SHAPE=headings`).
++- **Section headings (#372, Apple 404; Mark's option A).** A divider channel some providers send (`### SPORTS ###`, programmes titled with symbols) is drawn as a slim band across the grid: its label in the eyebrow style (`Eyebrow`, accent text colour) at the channel column's left edge, then a hairline (`pigBorder`) to the right edge; no tile, no programmes. The rule is `GuideHeading` (`GuideHeadings.swift`, pure): the channel has programmes and every title is a run of at least three symbols with no letter or digit (a placeholder `—` or an empty title is not), and its trimmed name begins and ends with decoration (anything but a letter, digit or space) around at least one letter, with no bracket left inside (`[UK] BBC One (HD)` is a channel); the label is the name without it. A channel with no programmes is never a heading (it keeps its placeholder row). In the grid a heading is a section of one item (`GuideGridHeadingCell`), half a row high (`GuideGridMetrics.headingHeight`, 40): rows sit by `GuideGridRowGeometry` (a row's top is `row × rowHeight` less half a row per heading above it, found by binary search; with no headings it is exactly the old arithmetic, so such a guide lays out as before). `GuideGridStore.setRows` finds the headings once per apply. A heading never takes focus (`canFocusItemAt`), is never selected, pressed or long-pressed, so Up/Down pass over it (two in a row, first or last row alike) and Left/Right stay in their row; a channel right under a heading scrolls its heading on screen with it (`clampedY`). An apply that turns a row into a heading or back takes the reload path, which keeps the focused (else top) row where it was on screen and hands focus to the nearest channel if the focused one became a heading. Channel lists built from the Guide's rows leave headings out, by the heading ids `GuideStore.headingIDs` finds once per change of the guide: the player's channels, channel up/down and Go to number go through `AppModel.playerZapList` (a zap list saved before a row became a heading is reconciled), Search (the server's answer too, and again at Watch), the Top Shelf (favourites included) and the iPhone's On now list. Now and Jump to resolve a remembered row that became a heading to its nearest channel. Tests: `GuideHeadingRuleTests`, `GuideHeadingTests`, `GuideHeadingsUITests` (fixture `PIGTV_UI_TEST_GUIDE_SHAPE=headings`).
+ - **Guide focus model:** `GuideFocus(channel, start)`; `start == nil` is the channel tile, `-1` the no-EPG placeholder (the old tvOS edge targets −2/−3 are gone). The grid reports it (`gridFocus`); nothing in GuideView assigns it. `viewport` (half-hour aligned, the time asked for) drives the 24-hour data loads (`model.window`) and Earlier/Later; what the grid actually shows at its left edge (`GuideGridMath.shownStart`: the viewport clamped to the loaded data, reported by `shownChanged` into `GuideMoment.shown`) drives the day strip's chosen chip (TV and iPad), the header date and Jump to's day (#393). A request beyond the loaded data waits at the clamp (`pendingJump` in the grid) and moves on when a reload or extension reaches it; any other commit drops it.
+ - **iPad guide (build 29; Mark: a swipe moved the old SwiftUI grid by one step, not with the finger).** The same `GuideGridView` with **free touch scrolling**: `GuideGridCollectionView.locksX = false` on iOS, `isDirectionalLockEnabled`, a normal pan with deceleration; `scrollViewWillEndDragging` moves the target to the nearest half hour (`GuideGridMath.snappedOffsetX`, pure: half hours are clock times, so it holds when the loaded window starts off the half hour; the nearest inside the content otherwise), and the viewport is committed when scrolling stops (`commitScrolledViewport` → header date, day loading, Earlier/Later). A new pan stops a header button's animation. The channel column stays pinned and the time header follows `contentOffset.x` as on the TV (header 34 pt, caption-sized labels on iOS). Taps: a live programme plays, a later one opens details, the tile/placeholder plays (`didSelectItemAt`, deselected at once); touch and hold opens the TV's long-press menu; a pressed cell takes the focus look (`state.isHighlighted`). Focus claims (`claimFocus`, `restoreFocus`, `claimGridFocus`) are tvOS-only. The header gains Now on iPad; the summary line reads "Tap a programme on now to watch, a later one for details • Touch and hold for options". iPhone (compact width) keeps the On now list. Tests: `testFreeScrollSnapsToTheNearestHalfHour`. Screenshots `docs/evidence/2026-09-25-b29-ipad-guide-{dark,light}.jpg`.
+ 
+@@ -737,11 +737,6 @@ From the 3 Oct audit (`../PigTV/docs/archive/audit-2026-10-03/ROADMAP.md`) and t
+   "Loading recording…" until actually playing). "Preparing for playback…" shows while the server's background preparation
+   (`native_status` pending/preparing) runs. Resume positions are the server's, per login; the device's own saved position
+   is read only when the server's cannot be (`RecordingResume.source`).
+-- **Warming the next channel (R11; the server's switch, off by default).** `ChannelWarmer`: only while the player is open,
+-  one target at a time after 1.5 s settled: the channel channel-up/down would most likely go to (the previous one after a
+-  switch, else the next), refreshed every 60 s. Browsing and focus never warm anything. Cancelled by a real play's start, a
+-  new target, closing the player or backgrounding; silent on 204 and errors. A play that
+-  adopts a warm stream sends `warm: true` on `play-start`.
+ 
+ ## Using the server contract
+ 
+diff --git a/docs/areas/player.md b/docs/areas/player.md
+index c378aa7..a41ebaa 100644
+--- a/docs/areas/player.md
++++ b/docs/areas/player.md
+@@ -13,7 +13,7 @@ Live TV, live sport and recordings play in PigTV's own players on every device.
+ | The card while a channel tunes | `TuningCardContent` |
+ | Recordings playing | `RecordingPlayer`, `RecordingPlayback`, `RecordingTouchChrome`; `RecordingResume`, `RecordingThumbnails`, `PlayerThumbnailStore` |
+ | Frame rate and HDR on the TV | `DisplayMode`, `DisplayModeHold` |
+-| Stream info, warming the next channel | `StreamInfo`; `ChannelWarmer` |
++| Stream info | `StreamInfo` |
+ 
+ **Before a change:** read AGENTS.md › Rules (nothing awaits before `play()`; no AVKit-only call on tvOS unchecked; never `force: true`
+ by itself). New playback code gets a test in `RealPlaybackTests`. Always the Codex review.
+@@ -27,7 +27,7 @@ by itself). New playback code gets a test in `RealPlaybackTests`. Always the Cod
+ - Tracks and quality: `PlayerTrackKeyTests`, `PlayerQualityListTests`, `StreamInfoTests`
+ - Tuning, display, turning: `PlayerTuningCardTests`, `PlayerCoverTests`, `DisplayMode*Tests`, `OrientationLockTests`
+ - A call or Siri, the sound: `PlaybackInterruptionTests`, `PlayerAudioSessionTests`
+-- Recordings: `RecordingStopTests` (stopping, ending), `RecordingPlaceTests`, `RecordingResumeTests`, `RecordingThumbnailsTests`; warming: `ChannelWarmerTests`
++- Recordings: `RecordingStopTests` (stopping, ending), `RecordingPlaceTests`, `RecordingResumeTests`, `RecordingThumbnailsTests`
+ 
+ **Screen tests:** `PlayerButtonsUITests`, `PlayerTuning*UITests`, `PlayerSlowStartUITests`, `PadPlayerUITests`, `TouchPlayerButtonsUITests`,
+ `OutsidePlayUITests`, `ReturnFromBackgroundUITests`.
+-- 
+2.43.0
+

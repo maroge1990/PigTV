@@ -1,0 +1,209 @@
+From fd2fc2f12e7a244026d10a3db3c47f032efaf25c Mon Sep 17 00:00:00 2001
+From: audit <a@b>
+Date: Fri, 25 Dec 2026 01:26:02 +0000
+Subject: [PATCH 5/8] Top Shelf: right for a day after the app last ran
+
+The Top Shelf kept what was on now and next, so a few hours after the app last ran its items named no programme and their
+pictures fell back to the logo stretched to the card's shape. The app now writes about a day of programmes, and always
+draws a card of the channel alone, which shows once the two drawn programmes have ended.
+
+Refs #649
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSSCCvoaqhJ24ZuxBL
+---
+ .../Sources/PigShared/TopShelfSnapshot.swift  |  6 +++--
+ PigKit/Sources/PigState/TopShelfCards.swift   | 11 ++++----
+ PigKit/Sources/PigState/TopShelfExport.swift  | 16 +++++++----
+ PigTVTests/TopShelfCardTests.swift            | 11 +++++---
+ PigTVTests/TopShelfTests.swift                | 27 +++++++++++++++++--
+ docs/ARCHITECTURE.md                          |  3 ++-
+ 6 files changed, 54 insertions(+), 20 deletions(-)
+
+diff --git a/PigKit/Sources/PigShared/TopShelfSnapshot.swift b/PigKit/Sources/PigShared/TopShelfSnapshot.swift
+index 03df1e0..25f3154 100644
+--- a/PigKit/Sources/PigShared/TopShelfSnapshot.swift
++++ b/PigKit/Sources/PigShared/TopShelfSnapshot.swift
+@@ -5,13 +5,15 @@ import os
+ // Group container whenever the guide or favourites load; extensions only
+ // read it and never touch the network. Nothing secret goes in: channel
+ // identity, name, number, an absolute logo URL (served unauthenticated by
+-// the server's /api/logo route, or the provider's own URL) and now/next
++// the server's /api/logo route, or the provider's own URL) and a day of programme
+ // titles and times.
+ 
+ nonisolated public struct TopShelfSnapshot: Codable, Equatable, Sendable {
+     public static let appGroup = AppGroupStorage.appGroup
+     public static let fileName = "topshelf-snapshot.json"
+     public static let limit = 12
++    /// #649: how far ahead a channel's programmes are kept.
++    public static let programmeSpan: TimeInterval = 24 * 3600
+ 
+     /// "favourites" or "channels" (the first rows of the lineup).
+     public var kind: String
+@@ -37,7 +39,7 @@ nonisolated public struct TopShelfSnapshot: Codable, Equatable, Sendable {
+         public var name: String
+         public var number: Int?
+         public var logo: URL?
+-        /// Now, then next (either may be missing).
++        /// Now, then what follows for about a day (`programmeSpan`), in order; any may be missing.
+         public var programmes: [Slot]
+         /// Build 32 (tvOS): card images the app rendered for this channel,
+         /// in the App Group's `Library/Caches/topshelf/`. Absent in older
+diff --git a/PigKit/Sources/PigState/TopShelfCards.swift b/PigKit/Sources/PigState/TopShelfCards.swift
+index b6a5f8c..f9e3d21 100644
+--- a/PigKit/Sources/PigState/TopShelfCards.swift
++++ b/PigKit/Sources/PigState/TopShelfCards.swift
+@@ -443,19 +443,18 @@ package enum TopShelfCardExport {
+         return result
+     }
+ 
+-    /// Now and next (or the channel alone without programme data).
++    /// Now and next, then always the channel alone (#649): the picture once both have ended and the app has not run since,
++    /// and the only one without programme data.
+     package static func contents(for entry: TopShelfSnapshot.Entry, now: Date) -> [(TopShelfCardContent, TopShelfSnapshot.Slot?)] {
+         let slots = entry.programmes.filter { $0.end > now }.prefix(2)
+-        guard !slots.isEmpty else {
+-            return [(TopShelfCardContent(channel: entry.name, title: nil, live: true, line: "", progress: nil), nil)]
+-        }
+-        return slots.map { slot in
++        let channelAlone = TopShelfCardContent(channel: entry.name, title: nil, live: true, line: "", progress: nil)
++        return slots.map { slot -> (TopShelfCardContent, TopShelfSnapshot.Slot?) in
+             let times = "\(slot.start.formatted(date: .omitted, time: .shortened)) – \(slot.end.formatted(date: .omitted, time: .shortened))"
+             // The next programme is drawn as it will look while it is on.
+             let progress = TopShelfCardLayout.progress(start: slot.start, end: slot.end, at: now)
+             return (TopShelfCardContent(channel: entry.name, title: slot.title, live: true, line: times,
+                                         progress: progress ?? 0), slot)
+-        }
++        } + [(channelAlone, nil)]
+     }
+ 
+     package static func renderPNG(_ content: TopShelfCardContent, logo: UIImage?, look: TopShelfLogoLook?) -> Data? {
+diff --git a/PigKit/Sources/PigState/TopShelfExport.swift b/PigKit/Sources/PigState/TopShelfExport.swift
+index 5d05937..86691fe 100644
+--- a/PigKit/Sources/PigState/TopShelfExport.swift
++++ b/PigKit/Sources/PigState/TopShelfExport.swift
+@@ -171,12 +171,18 @@ extension BrowseModel {
+             programmes = programmes.filter { $0.isLive(at: now) }
+         }
+         let current = GuideNavigation.programme(in: programmes, at: now)
+-        let next = programmes.filter { $0.start >= (current?.end ?? now) && $0.end > $0.start }
+-            .min { $0.start < $1.start }
+-        let slots = [current, next].compactMap { $0 }
+-            .map { TopShelfSnapshot.Slot(title: $0.title, start: $0.start, end: $0.end) }
++        // #649: what follows too, for about a day: the Top Shelf is read long after the app last ran, and its titles say
++        // what is on then. Each once (a provider may list a programme twice), also one that starts a little before the last ends.
++        var slots = [current].compactMap { $0 }
++        for programme in programmes.filter({ $0.start < now.addingTimeInterval(TopShelfSnapshot.programmeSpan) && $0.end > $0.start })
++            .sorted(by: { $0.start < $1.start }) {
++            let follows = slots.last.map { programme.start > $0.start && programme.end > $0.end } ?? (programme.start >= now)
++            if follows { slots.append(programme) }
++        }
+         return TopShelfSnapshot.Entry(id: row.rawID, sourceId: row.sourceId, name: row.name, number: number(for: row),
+-                                      logo: absoluteLogo(logo(for: row)), programmes: slots, stableId: row.stableId)
++                                      logo: absoluteLogo(logo(for: row)),
++                                      programmes: slots.map { TopShelfSnapshot.Slot(title: $0.title, start: $0.start, end: $0.end) },
++                                      stableId: row.stableId)
+     }
+ 
+     /// The logo as an absolute http(s) URL (relative server paths resolved
+diff --git a/PigTVTests/TopShelfCardTests.swift b/PigTVTests/TopShelfCardTests.swift
+index 58ae352..e95384c 100644
+--- a/PigTVTests/TopShelfCardTests.swift
++++ b/PigTVTests/TopShelfCardTests.swift
+@@ -96,7 +96,8 @@ final class TopShelfCardTests: XCTestCase {
+                                                        container: container, now: now)
+         XCTAssertEqual(loads, 1, "one logo load per channel")
+         let cards = try XCTUnwrap(rendered.channels[0].cards)
+-        XCTAssertEqual(cards.count, 2, "now and next")
++        XCTAssertEqual(cards.count, 3, "now, next, and the channel alone")
++        XCTAssertNil(cards[2].start)
+         XCTAssertEqual(rendered.channels[1].cards?.count, 1, "a channel card without programme data")
+         XCTAssertNil(rendered.channels[1].cards?[0].start)
+         let directory = try XCTUnwrap(TopShelfCards.directory(in: container))
+@@ -112,9 +113,11 @@ final class TopShelfCardTests: XCTestCase {
+         XCTAssertEqual(rendered.channels[0].imageURL(at: now, container: container), file)
+         XCTAssertEqual(rendered.channels[0].imageURL(at: now.addingTimeInterval(4000), container: container),
+                        TopShelfCards.fileURL(cards[1].file, in: container))
+-        XCTAssertEqual(rendered.channels[0].imageURL(at: now.addingTimeInterval(9000), container: container), logoURL)
++        // #649: once both have ended, the channel's own card (before: the logo, stretched to the card's shape).
++        XCTAssertEqual(rendered.channels[0].imageURL(at: now.addingTimeInterval(9000), container: container),
++                       TopShelfCards.fileURL(cards[2].file, in: container))
+         XCTAssertNotNil(rendered.channels[1].imageURL(at: now.addingTimeInterval(9000), container: container))
+-        XCTAssertEqual(TopShelfCards.renderedCount(for: rendered, in: container), 3)
++        XCTAssertEqual(TopShelfCards.renderedCount(for: rendered, in: container), 4)
+         // A second run with the same content renders nothing new.
+         let again = await TopShelfCardExport.render(snapshot, logoSources: ["1:fox": "/api/logo/fox"], loader: loader,
+                                                     container: container, now: now)
+@@ -126,7 +129,7 @@ final class TopShelfCardTests: XCTestCase {
+         XCTAssertTrue(TopShelfCards.write(Data("old".utf8), named: "1_old-000000.png", in: container))
+         let keep = Set(rendered.channels.flatMap { $0.cards ?? [] }.map(\.file))
+         XCTAssertEqual(TopShelfCards.prune(keeping: keep, in: container), 1)
+-        XCTAssertEqual(TopShelfCards.renderedCount(for: rendered, in: container), 3)
++        XCTAssertEqual(TopShelfCards.renderedCount(for: rendered, in: container), 4)
+         // A missing file falls back to the logo URL.
+         try FileManager.default.removeItem(at: file)
+         XCTAssertEqual(rendered.channels[0].imageURL(at: now, container: container), logoURL)
+diff --git a/PigTVTests/TopShelfTests.swift b/PigTVTests/TopShelfTests.swift
+index f4014af..19143a3 100644
+--- a/PigTVTests/TopShelfTests.swift
++++ b/PigTVTests/TopShelfTests.swift
+@@ -36,16 +36,39 @@ final class TopShelfTests: XCTestCase {
+         let first = snapshot.channels[0]
+         XCTAssertEqual(first.title, "Channel 0", "build 29: no channel number in the title")
+         XCTAssertEqual(first.logo?.absoluteString, "http://tv.local:3000/api/logo/0")
+-        XCTAssertEqual(first.programmes.map(\.title), ["Now 0", "Next 0"])
++        XCTAssertEqual(first.programmes.map(\.title), ["Now 0", "Next 0", "Later"])
+         XCTAssertEqual(first.programme(at: now)?.title, "Now 0")
+         XCTAssertEqual(first.programme(at: now.addingTimeInterval(2000))?.title, "Next 0")
+-        XCTAssertNil(first.programme(at: now.addingTimeInterval(4000)))
++        XCTAssertEqual(first.programme(at: now.addingTimeInterval(4000))?.title, "Later", "#649: the title is right after next, too")
++        XCTAssertNil(first.programme(at: now.addingTimeInterval(8000)))
+         XCTAssertEqual(PigTVLink.parse(first.playURL), PigTVLink.Play(sourceId: 1, id: "c0", name: "Channel 0", number: 500))
+         // Nothing secret is written.
+         let json = String(decoding: try snapshot.encoded(), as: UTF8.self)
+         XCTAssertFalse(json.contains("secret-token"))
+     }
+ 
++    /// #649. Before: only now and next were kept, so a shelf read a few hours after the app last ran named no programme.
++    func testAChannelKeepsAboutADayOfProgrammesInOrderAndOnce() throws {
++        let model = try browse()
++        let hours = (0..<30).map { programme("H\($0)", from: Double($0) * 3600 - 60, to: Double($0 + 1) * 3600 - 60) }
++        model.guide = [GuideChannel(rawID: "c", sourceId: 1, name: "C", logo: nil, category: nil,
++                                    programmes: (hours + [programme("H3", from: 3 * 3600 - 60, to: 4 * 3600 - 60)]).reversed())]
++        let entry = try XCTUnwrap(model.topShelfSnapshot(now: now)?.channels.first)
++        XCTAssertEqual(entry.programmes.map(\.title), (0...24).map { "H\($0)" }, "a day, each once, in order")
++        XCTAssertEqual(entry.programme(at: now.addingTimeInterval(20 * 3600))?.title, "H20")
++    }
++
++    /// Review of #649. Before: a programme that starts a minute before the last one ends was left out.
++    func testAProgrammeThatStartsBeforeTheLastEndsIsKept() throws {
++        let model = try browse()
++        model.guide = [GuideChannel(rawID: "c", sourceId: 1, name: "C", logo: nil, category: nil, programmes: [
++            programme("Now", from: -600, to: 3600), programme("Early", from: 3540, to: 7200),
++            programme("Early", from: 3540, to: 7200), programme("Inside", from: 4000, to: 5000), programme("After", from: 7200, to: 9000)])]
++        let entry = try XCTUnwrap(model.topShelfSnapshot(now: now)?.channels.first)
++        XCTAssertEqual(entry.programmes.map(\.title), ["Now", "Early", "After"])
++        XCTAssertEqual(entry.programme(at: now.addingTimeInterval(5000))?.title, "Early")
++    }
++
+     func testFavouritesComeFirstAndFallBackToTheirOwnNowNext() throws {
+         let model = try browse()
+         model.guide = [GuideChannel(rawID: "g", sourceId: 1, name: "Guide row", logo: nil, category: nil,
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 9af6a6c..6934a3d 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -510,7 +510,8 @@ controls are not used for live play.
+   logo stays small), on a light plate only when it is a dark mark on a transparent background; programme title 44 pt bold,
+   2 lines; a LIVE capsule and "7:30 – 9:00 pm"; a thin pink progress bar (the only pink). No logo: the pig and the name.
+   **Cards per channel:** the programme on now (progress at render time, in 5 % steps) and the next (drawn as it will look
+-  while on); a channel card without programme data. `Entry.cards` (`[Card(file, start, end)]`, optional so older
++  while on), then always the channel alone (#649), for a shelf read after both have ended; the snapshot itself keeps about a
++  day of programmes, so the titles stay right. `Entry.cards` (`[Card(file, start, end)]`, optional so older
+   snapshots decode) and `Entry.imageURL(at:)` (Shared) pick the card whose programme covers the time, else the channel card,
+   else the logo URL (old behaviour); the extension just calls it. **Logos:** `BrowseModel.topShelfLogoImage`: the server's
+   full size `GET /api/logo/:key?size=full` for `/api/logo/` paths (`fullSizeLogo`; an older server ignores the query),
+-- 
+2.43.0
+

@@ -1,0 +1,71 @@
+From a6d81ce9541b32964476d651b8a06e50f4597c79 Mon Sep 17 00:00:00 2001
+From: audit <a@b>
+Date: Fri, 25 Dec 2026 06:16:24 +0000
+Subject: [PATCH 8/8] The Apple TV home screen cards say "On now", not "Live"
+
+Every card said "Live", a replay or a film too. "Live" is for a live broadcast, as in the Guide; the cards are drawn again.
+Mark's choice, 25 Dec 2026.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSSCCvoaqhJ24ZuxBL
+---
+ PigKit/Sources/PigState/TopShelfCards.swift | 9 +++++----
+ PigTVTests/PlayerRowPanelTests.swift        | 8 ++++----
+ 2 files changed, 9 insertions(+), 8 deletions(-)
+
+diff --git a/PigKit/Sources/PigState/TopShelfCards.swift b/PigKit/Sources/PigState/TopShelfCards.swift
+index f9e3d21..fcae1d0 100644
+--- a/PigKit/Sources/PigState/TopShelfCards.swift
++++ b/PigKit/Sources/PigState/TopShelfCards.swift
+@@ -50,7 +50,7 @@ nonisolated package enum TopShelfCardLayout {
+     /// Bumped whenever the design changes, so every card is redrawn.
+     /// 2: D-85 (S1 live marker, S6 solid text): every cached card is drawn again.
+     /// 3: every logo at one size.
+-    package static let version = 3
++    package static let version = 4
+ 
+     /// The logo's drawn size in points: its native pixel size at the render
+     /// scale (one logo pixel per card pixel), fitted to `box` keeping its
+@@ -141,7 +141,7 @@ nonisolated package struct TopShelfCardContent: Equatable, Sendable {
+     package var channel: String
+     /// The programme (nil: a channel card).
+     package var title: String?
+-    /// S1 (D-85): the red live dot and "Live" are drawn before this line when set.
++    /// S1 (D-85): the red dot and "On now" are drawn before this line when set.
+     package var live: Bool
+     /// "7:30 – 9:00 pm" (empty on a channel card).
+     package var line: String
+@@ -223,8 +223,9 @@ package struct TopShelfCardView: View {
+                 .frame(maxWidth: .infinity, alignment: .leading)
+             HStack(spacing: PigSpacing.s) {
+                 if content.live {
+-                    // S1 (D-85): the red dot and "Live" in the live-text red, no badge.
+-                    PigLiveLabel(text: "Live", font: .system(size: PigType.body, weight: .semibold), identifier: "topshelf.live")
++                    // S1 (D-85): the red dot and words in the live-text red, no badge. "On now", whatever is on (Mark, 25 Dec
++                    // 2026): "Live" is for a live broadcast.
++                    PigLiveLabel(text: "On now", font: .system(size: PigType.body, weight: .semibold), identifier: "topshelf.live")
+                 }
+                 if !content.line.isEmpty {
+                     Text(content.line)
+diff --git a/PigTVTests/PlayerRowPanelTests.swift b/PigTVTests/PlayerRowPanelTests.swift
+index f6ceb93..5d96232 100644
+--- a/PigTVTests/PlayerRowPanelTests.swift
++++ b/PigTVTests/PlayerRowPanelTests.swift
+@@ -63,10 +63,10 @@ final class PlayerRowPanelTests: XCTestCase {
+         XCTAssertEqual(PlayerGames.liveCount([game, game, pre]), 2)
+     }
+ 
+-    func testTheTopShelfCardDrawsADotAndLiveNotABadge() throws {
+-        XCTAssertGreaterThanOrEqual(TopShelfCardLayout.version, 2, "the cached cards are drawn again")
++    func testTheTopShelfCardDrawsADotAndOnNowNotABadge() throws {
++        XCTAssertGreaterThanOrEqual(TopShelfCardLayout.version, 4, "the cached cards are drawn again")
+         let text = try source("TopShelfCards.swift")
+-        XCTAssertTrue(text.contains("PigLiveLabel(text: \"Live\""))
+-        XCTAssertFalse(text.contains("\"LIVE\""))
++        XCTAssertTrue(text.contains("PigLiveLabel(text: \"On now\""))
++        XCTAssertFalse(text.contains("\"LIVE\"") || text.contains("\"Live\""), "a replay is not live")
+     }
+ }
+-- 
+2.43.0
+

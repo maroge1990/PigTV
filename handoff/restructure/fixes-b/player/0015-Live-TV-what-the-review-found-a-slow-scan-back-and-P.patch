@@ -1,0 +1,223 @@
+From 8d7d2e38318a08f4da58ca7e219489e1c9765062 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:39:38 +0000
+Subject: [PATCH 15/18] Live TV: what the review found: a slow scan back, and
+ Picture in Picture's last picture
+
+Going back to the start of what is kept over more than 10 s went to live. A paused picture's place now counts from the last
+time the viewer moved it. The picture kept for Picture in Picture goes when no new one is coming, and is kept too when a
+stream starts again after half an hour's pause.
+
+Refs maroge1990/PigTV#616
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ .../Sources/PigState/InterruptionWatch.swift  |  3 +-
+ PigKit/Sources/PigState/PlaybackModel.swift   | 30 ++++++++++++++++---
+ .../PigState/PlayerShared+PigState.swift      | 11 +++----
+ PigTVTests/InterruptedPlayTests.swift         |  3 ++
+ PigTVTests/LiveReconnectTests.swift           |  4 +--
+ PigTVTests/PlayerSharedTests.swift            |  4 +++
+ 6 files changed, 43 insertions(+), 12 deletions(-)
+
+diff --git a/PigKit/Sources/PigState/InterruptionWatch.swift b/PigKit/Sources/PigState/InterruptionWatch.swift
+index 4808387..e260f31 100644
+--- a/PigKit/Sources/PigState/InterruptionWatch.swift
++++ b/PigKit/Sources/PigState/InterruptionWatch.swift
+@@ -13,9 +13,10 @@ final package class InterruptionWatch {
+     package init(_ player: AVPlayer, onScreen: @escaping @MainActor () -> Bool = InterruptionWatch.appOnScreen,
+                  resume: @escaping @MainActor () -> Void) {
+         let center = NotificationCenter.default
++        let reasonKey = AVPlayer.rateDidChangeReasonKey
+         observers = [
+             center.addObserver(forName: AVPlayer.rateDidChangeNotification, object: player, queue: .main) { @Sendable [weak self] note in
+-                let reason = note.userInfo?[AVPlayer.rateDidChangeReasonKey]
++                let reason = note.userInfo?[reasonKey]
+                 let interrupted = (reason as? AVPlayer.RateDidChangeReason) == .audioSessionInterrupted
+                     || (reason as? String) == AVPlayer.RateDidChangeReason.audioSessionInterrupted.rawValue
+                 MainActor.assumeIsolated {
+diff --git a/PigKit/Sources/PigState/PlaybackModel.swift b/PigKit/Sources/PigState/PlaybackModel.swift
+index 7c544e7..984eb95 100644
+--- a/PigKit/Sources/PigState/PlaybackModel.swift
++++ b/PigKit/Sources/PigState/PlaybackModel.swift
+@@ -205,6 +205,8 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+     /// #37 (C-W): what the player says during a long pause ("the stream stops in 2 minutes"), else nil.
+     @Published private(set) package var pauseNotice: String?
+     private var pausedAt: Date?
++    /// When the paused picture was put where it is: at the pause, or by the viewer's last seek since.
++    private var placedAt: Date?
+     /// PigTV #616: the live edge then, in the item's seconds.
+     private var pausedEdge: Double?
+     private var pauseTimer: Task<Void, Never>?
+@@ -303,6 +305,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         // #159: the seek window's own rule (a play still building its hold, build 72, is never moved back).
+         guard let window = seekWindow() else { return }
+         let target = window.skipTarget(seconds)
++        viewerSought()
+         player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+         behindLive = (window.end - target) > PlayerSeekWindow.liveMargin
+     }
+@@ -329,6 +332,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+     package func seek(toFraction fraction: Double) {
+         guard let window = seekWindow() else { return }
+         let target = window.scrubTarget(at: fraction) // #159
++        viewerSought()
+         player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+         behindLive = !window.isLive(at: fraction)
+     }
+@@ -351,6 +355,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+                         PlayerSeekWindow.liveTarget(start: window.start, end: window.end, live: window.live))
+         let target = min(max(time, window.start), upper)
+         behindLive = (window.end - target) > PlayerSeekWindow.liveMargin
++        viewerSought()
+         guard let send = transportSeekQueue.request(target, exact: exact) else { return } // waits for the one in flight
+         sendTransportSeek(send)
+     }
+@@ -673,6 +678,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+                     self.error = hasPlayed ? "The stream ended. \(words ?? plain)" : words
+                     canRetry = true
+                 }
++                if !reconnecting { player.replaceCurrentItem(with: nil) } // no picture is coming (`clearItem`)
+                 // Keep the session ID if cleanup fails so Retry/stop can retry release.
+                 if let sessionID {
+                     do { try await client.release(sessionID); self.sessionID = nil }
+@@ -979,7 +985,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         if paused {
+             guard itemPlayed, pausedAt == nil else { return }
+             pausedAt = now
+-            pausedEdge = seekWindow().flatMap { $0.live ? $0.end : nil }
++            place(at: now)
+             if let sessionID { wantPause(sessionID, true) }
+             pauseTimer?.cancel()
+             pauseTimer = Task { [weak self] in
+@@ -993,26 +999,40 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+             return
+         }
+         guard let at = pausedAt else { return }
++        let placed = now.timeIntervalSince(placedAt ?? at)
+         pausedAt = nil
++        placedAt = nil
+         pauseTimer?.cancel()
+         pauseTimer = nil
+         pauseNotice = nil
+         // PigTV #616: from where it is now: the paused picture can have been scrubbed since.
+         let behind = pausedEdge.map { $0 - player.currentTime().seconds } ?? 0
+         pausedEdge = nil
+-        switch LivePause.resume(after: now.timeIntervalSince(at), rewound: behind.isFinite ? behind - PlayerSeekWindow.liveOffset : 0) {
++        switch LivePause.resume(after: now.timeIntervalSince(at), placed: placed,
++                                rewound: behind.isFinite ? behind - PlayerSeekWindow.liveOffset : 0) {
+         case .inPlace:
+             if let sessionID { wantPause(sessionID, false) }
+         case .toLive:
+             if let sessionID { wantPause(sessionID, false) }
+             goToLive()
+         case .again:
+-            // The server has ended the stream: back to live on a new one.
+-            clearItem()
++            // The server has ended the stream: back to live on a new one. As a reconnect, so Picture in Picture stays.
++            reconnecting = hasPlayed
++            clearItem(reconnecting: true)
+             start()
+         }
+     }
+ 
++    private func place(at now: Date) {
++        placedAt = now
++        pausedEdge = seekWindow().flatMap { $0.live ? $0.end : nil }
++    }
++
++    /// The viewer moved the picture: while it is paused, its place in the window is counted from now.
++    private func viewerSought() {
++        if pausedAt != nil { place(at: Date()) }
++    }
++
+     /// For tests: whether a pause is being timed.
+     package var isLivePaused: Bool { pausedAt != nil }
+ 
+@@ -1242,6 +1262,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         if takenOver {
+             sessionID = nil
+             reconnecting = false
++            player.replaceCurrentItem(with: nil)
+             error = "Playback moved to another device."
+             canRetry = false
+         } else { start() }
+@@ -1271,6 +1292,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+     private func clearItem(reconnecting: Bool = false) {
+         // #37: a pause belongs to the item it paused
+         pausedAt = nil
++        placedAt = nil
+         pausedEdge = nil
+         pauseTimer?.cancel()
+         pauseTimer = nil
+diff --git a/PigKit/Sources/PigState/PlayerShared+PigState.swift b/PigKit/Sources/PigState/PlayerShared+PigState.swift
+index 536adc4..73525e2 100644
+--- a/PigKit/Sources/PigState/PlayerShared+PigState.swift
++++ b/PigKit/Sources/PigState/PlayerShared+PigState.swift
+@@ -340,12 +340,13 @@ nonisolated package enum LivePause {
+ 
+     package enum Resume: Equatable { case inPlace, toLive, again }
+ 
+-    /// `rewound` (PigTV #616): how much further behind live than usual (`PlayerSeekWindow.liveOffset`) it was paused; the
+-    /// window has that much less left. Not for a short pause: a scrub back to the window's start pauses too, and the player
+-    /// still holds that picture.
+-    package static func resume(after paused: TimeInterval, rewound: TimeInterval = 0) -> Resume {
++    /// PigTV #616. `placed`: how long ago the paused picture was put where it is, when the viewer has moved it since the
++    /// pause. `rewound`: how much further behind live than usual (`PlayerSeekWindow.liveOffset`) it was then; the window has
++    /// that much less left. Not at once: the window's start, which a scan or a scrub goes back to, is still in it then.
++    package static func resume(after paused: TimeInterval, placed: TimeInterval? = nil, rewound: TimeInterval = 0) -> Resume {
+         if paused >= maxSeconds { return .again }
+-        return paused + (paused >= shortSeconds ? max(0, rewound) : 0) >= windowSeconds ? .toLive : .inPlace
++        let placed = placed ?? paused
++        return placed + (placed >= shortSeconds ? max(0, rewound) : 0) >= windowSeconds ? .toLive : .inPlace
+     }
+     private static let shortSeconds: TimeInterval = 10
+ 
+diff --git a/PigTVTests/InterruptedPlayTests.swift b/PigTVTests/InterruptedPlayTests.swift
+index 6fafb09..6ac428c 100644
+--- a/PigTVTests/InterruptedPlayTests.swift
++++ b/PigTVTests/InterruptedPlayTests.swift
+@@ -70,6 +70,9 @@ final class InterruptedPlayTests: XCTestCase {
+         playback.start()
+         try await waitFor("playing") { playback.hasPlayed }
+         try await check(playback.player, "live TV")
++        playback.player.play()
++        try await waitFor("playing on") { playback.player.rate != 0 }
++        try await interrupt(playback.player, wasPlaying: true)
+         _ = await playback.stop()
+         endInterruption()
+         try await Task.sleep(for: .milliseconds(500))
+diff --git a/PigTVTests/LiveReconnectTests.swift b/PigTVTests/LiveReconnectTests.swift
+index db7946f..c617aad 100644
+--- a/PigTVTests/LiveReconnectTests.swift
++++ b/PigTVTests/LiveReconnectTests.swift
+@@ -31,8 +31,8 @@ final class LiveReconnectTests: XCTestCase {
+                 let master = String(decoding: HLSFixture.contents[name] ?? Data(), as: UTF8.self)
+                 let lines = master.split(separator: "\n").flatMap { line -> [String] in
+                     guard line.hasPrefix("#EXT-X-STREAM-INF") else { return [String(line)] }
+-                    return [("English", "en"), ("French", "fr")].map {
+-                        #"#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="\#($0.0)",LANGUAGE="\#($0.1)",DEFAULT=NO,AUTOSELECT=YES,URI="subs-\#($0.1).m3u8""#
++                    return [("English", "en", "YES"), ("French", "fr", "NO")].map {
++                        #"#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="\#($0.0)",LANGUAGE="\#($0.1)",DEFAULT=\#($0.2),AUTOSELECT=YES,URI="subs-\#($0.1).m3u8""#
+                     } + [String(line) + #",SUBTITLES="subs""#]
+                 }
+                 return text(lines.joined(separator: "\n") + "\n", playlist)
+diff --git a/PigTVTests/PlayerSharedTests.swift b/PigTVTests/PlayerSharedTests.swift
+index ab369ff..8d6997a 100644
+--- a/PigTVTests/PlayerSharedTests.swift
++++ b/PigTVTests/PlayerSharedTests.swift
+@@ -134,6 +134,10 @@ final class PlayerSharedTests: XCTestCase {
+         XCTAssertEqual(LivePause.resume(after: 2 * 60, rewound: 4 * 60), .toLive)
+         XCTAssertEqual(LivePause.resume(after: 60, rewound: 4 * 60), .inPlace)
+         XCTAssertEqual(LivePause.resume(after: 3, rewound: 5 * 60 + 30), .inPlace)
++        XCTAssertEqual(LivePause.resume(after: 40, placed: 0.5, rewound: 5 * 60 + 30), .inPlace, "a slow scan back to the start")
++        XCTAssertEqual(LivePause.resume(after: 10 * 60, placed: 2, rewound: 2 * 60), .inPlace, "moved again since a long pause")
++        XCTAssertEqual(LivePause.resume(after: 5 * 60, placed: 2 * 60, rewound: 4 * 60), .toLive)
++        XCTAssertEqual(LivePause.resume(after: 30 * 60, placed: 2), .again, "the server ended the stream")
+         XCTAssertEqual(LivePause.resume(after: 5 * 60, rewound: -20), .inPlace, "nearer live than usual has no more of it")
+         XCTAssertEqual(LivePause.resume(after: 30 * 60, rewound: 4 * 60), .again)
+     }
+-- 
+2.43.0
+

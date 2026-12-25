@@ -1,0 +1,105 @@
+From e09fdd10526fe488e530d93b4427226f4706b337 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:28:05 +0000
+Subject: [PATCH 07/18] Player: a pause after rewinding live TV knows when its
+ place has gone
+
+Only the length of the pause was counted, so one 4 minutes behind paused for 2 played on from a part of the stream the server
+no longer had. It goes to live then, as any other pause that lasted too long.
+
+Refs maroge1990/PigTV#616
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ PigKit/Sources/PigState/PlaybackModel.swift         |  9 ++++++++-
+ PigKit/Sources/PigState/PlayerShared+PigState.swift |  9 +++++++--
+ PigTVTests/PlayerSharedTests.swift                  | 10 ++++++++++
+ 3 files changed, 25 insertions(+), 3 deletions(-)
+
+diff --git a/PigKit/Sources/PigState/PlaybackModel.swift b/PigKit/Sources/PigState/PlaybackModel.swift
+index 8c8078e..d388dca 100644
+--- a/PigKit/Sources/PigState/PlaybackModel.swift
++++ b/PigKit/Sources/PigState/PlaybackModel.swift
+@@ -189,6 +189,8 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+     /// #37 (C-W): what the player says during a long pause ("the stream stops in 2 minutes"), else nil.
+     @Published private(set) package var pauseNotice: String?
+     private var pausedAt: Date?
++    /// PigTV #616: the live edge then, in the item's seconds.
++    private var pausedEdge: Double?
+     private var pauseTimer: Task<Void, Never>?
+     /// Apple 157 (156 Codex round 1, high): the pause state the server should have, and one sender at a time that
+     /// always ends on the latest wish, so a slow "paused" can never land after the "resumed" that followed it.
+@@ -944,6 +946,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         if paused {
+             guard itemPlayed, pausedAt == nil else { return }
+             pausedAt = now
++            pausedEdge = seekWindow().flatMap { $0.live ? $0.end : nil }
+             if let sessionID { wantPause(sessionID, true) }
+             pauseTimer?.cancel()
+             pauseTimer = Task { [weak self] in
+@@ -961,7 +964,10 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         pauseTimer?.cancel()
+         pauseTimer = nil
+         pauseNotice = nil
+-        switch LivePause.resume(after: now.timeIntervalSince(at)) {
++        // PigTV #616: from where it is now: the paused picture can have been scrubbed since.
++        let behind = pausedEdge.map { $0 - player.currentTime().seconds } ?? 0
++        pausedEdge = nil
++        switch LivePause.resume(after: now.timeIntervalSince(at), rewound: behind.isFinite ? behind - PlayerSeekWindow.liveOffset : 0) {
+         case .inPlace:
+             if let sessionID { wantPause(sessionID, false) }
+         case .toLive:
+@@ -1229,6 +1235,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+     private func clearItem() {
+         // #37: a pause belongs to the item it paused
+         pausedAt = nil
++        pausedEdge = nil
+         pauseTimer?.cancel()
+         pauseTimer = nil
+         pauseNotice = nil
+diff --git a/PigKit/Sources/PigState/PlayerShared+PigState.swift b/PigKit/Sources/PigState/PlayerShared+PigState.swift
+index b3373b3..536adc4 100644
+--- a/PigKit/Sources/PigState/PlayerShared+PigState.swift
++++ b/PigKit/Sources/PigState/PlayerShared+PigState.swift
+@@ -340,9 +340,14 @@ nonisolated package enum LivePause {
+ 
+     package enum Resume: Equatable { case inPlace, toLive, again }
+ 
+-    package static func resume(after paused: TimeInterval) -> Resume {
+-        paused >= maxSeconds ? .again : paused >= windowSeconds ? .toLive : .inPlace
++    /// `rewound` (PigTV #616): how much further behind live than usual (`PlayerSeekWindow.liveOffset`) it was paused; the
++    /// window has that much less left. Not for a short pause: a scrub back to the window's start pauses too, and the player
++    /// still holds that picture.
++    package static func resume(after paused: TimeInterval, rewound: TimeInterval = 0) -> Resume {
++        if paused >= maxSeconds { return .again }
++        return paused + (paused >= shortSeconds ? max(0, rewound) : 0) >= windowSeconds ? .toLive : .inPlace
+     }
++    private static let shortSeconds: TimeInterval = 10
+ 
+     /// What the player says while paused, or nil.
+     package static func notice(after paused: TimeInterval) -> String? {
+diff --git a/PigTVTests/PlayerSharedTests.swift b/PigTVTests/PlayerSharedTests.swift
+index 7def6c6..ab369ff 100644
+--- a/PigTVTests/PlayerSharedTests.swift
++++ b/PigTVTests/PlayerSharedTests.swift
+@@ -128,6 +128,16 @@ final class PlayerSharedTests: XCTestCase {
+         XCTAssertEqual(app.playerChannels.map(\.name), ["B"], "the row order the guide showed when playback began")
+     }
+ 
++    /// PigTV #616: one rewound first has less of the window left: 4 minutes back and 2 minutes paused is gone. Scrubbing
++    /// back to the window's start and playing on at once is not a pause that lost its place.
++    func testARewoundLivePauseCountsHowFarBehindItWas() {
++        XCTAssertEqual(LivePause.resume(after: 2 * 60, rewound: 4 * 60), .toLive)
++        XCTAssertEqual(LivePause.resume(after: 60, rewound: 4 * 60), .inPlace)
++        XCTAssertEqual(LivePause.resume(after: 3, rewound: 5 * 60 + 30), .inPlace)
++        XCTAssertEqual(LivePause.resume(after: 5 * 60, rewound: -20), .inPlace, "nearer live than usual has no more of it")
++        XCTAssertEqual(LivePause.resume(after: 30 * 60, rewound: 4 * 60), .again)
++    }
++
+     /// #37 (C-W): a paused live play resumes in place within the server's ~6-minute window, at live after it, and on a
+     /// new stream after 30 minutes; the warning comes 2 minutes before the end.
+     func testLivePauseResumesInPlaceAtLiveOrAgain() {
+-- 
+2.43.0
+

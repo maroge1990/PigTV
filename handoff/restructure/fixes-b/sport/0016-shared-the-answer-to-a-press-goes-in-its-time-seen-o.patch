@@ -1,0 +1,68 @@
+From cd5c5802be56ad4d696c5cbbcf4d2382eb6c0088 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 04:48:39 +0000
+Subject: [PATCH 16/17] shared: the answer to a press goes in its time, seen or
+ not
+
+A line at the foot of the screen waits for whatever covers it. Right for a failed booking, wrong for "couldn't be read,
+try again" when the second try opened the recording: it would come back when that closes.
+
+Refs maroge1990/PigTV#623
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVi6Fd3uJXCQXi552t
+---
+ PigKit/Sources/PigBase/AppPresenter.swift | 11 +++++++++++
+ PigTVTests/AppPresenterTests.swift        | 14 ++++++++++++++
+ 2 files changed, 25 insertions(+)
+
+diff --git a/PigKit/Sources/PigBase/AppPresenter.swift b/PigKit/Sources/PigBase/AppPresenter.swift
+index a2c5dad..0565f95 100644
+--- a/PigKit/Sources/PigBase/AppPresenter.swift
++++ b/PigKit/Sources/PigBase/AppPresenter.swift
+@@ -256,6 +256,17 @@ final package class AppPresenter {
+         if notices.count > 3 { notices.removeFirst() }
+     }
+ 
++    /// PigTV#623: the answer to a press just made ("couldn't be read"): told as a failure is, but never later than `window`,
++    /// so it does not come back after a recording that a second press opened.
++    package func answer(_ text: String, within window: Duration = .seconds(10)) {
++        tell(text)
++        guard let id = notices.first(where: { $0.text == text })?.id else { return }
++        Task { [weak self] in
++            try? await Task.sleep(for: window)
++            self?.noticeSeen(id)
++        }
++    }
++
+     /// `id` has been on screen for its time: it goes, and the next one shows.
+     package func noticeSeen(_ id: Notice.ID) { notices.removeAll { $0.id == id } }
+ 
+diff --git a/PigTVTests/AppPresenterTests.swift b/PigTVTests/AppPresenterTests.swift
+index d4facff..3bf8f5f 100644
+--- a/PigTVTests/AppPresenterTests.swift
++++ b/PigTVTests/AppPresenterTests.swift
+@@ -81,6 +81,20 @@ final class AppPresenterTests: XCTestCase {
+         XCTAssertNil(presenter.notice, "nothing from a session that is ending")
+     }
+ 
++    /// PigTV#623: the answer to a press never comes back later: covered (the press after it opened a page), it goes in its
++    /// time; a failure told does wait.
++    func testAnAnswerToAPressDoesNotOutliveIt() async throws {
++        let presenter = AppPresenter()
++        presenter.answer("Try again.", within: .milliseconds(200))
++        XCTAssertEqual(presenter.notice?.text, "Try again.")
++        presenter.tell("Not booked.")
++        presenter.present(.recording(try recording(1)))
++        try await Task.sleep(for: .milliseconds(1500))
++        presenter.hostSet(nil)
++        presenter.didDismiss()
++        XCTAssertEqual(presenter.notice?.text, "Not booked.")
++    }
++
+     /// A clock the test moves on by hand.
+     private final class Clock: @unchecked Sendable {
+         var waiting: [CheckedContinuation<Void, Never>] = []
+-- 
+2.43.0
+

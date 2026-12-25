@@ -1,0 +1,426 @@
+From 370815ea6557bb9ccaa5bd831491f9f986a067cb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:40:08 +0000
+Subject: [PATCH 13/17] Sport: the review's points on #622 and #652
+
+- A postponed game whose card says only `unknown` (ESPN is read every 15 minutes when nothing is due) asks nothing: the
+  guide has it on now, yet the server gives no channel for it.
+- A game put back while the guide still lists the old time is waited for at its new one, by its card's own start.
+- Watch, up to 5 seconds later, is dropped only when something else was opened, not when something closed; a moved
+  game's Watch says that it will ask again.
+- "Watch X when it starts" plays the game's best channel when X no longer has it; not when X is missing only because the
+  server's clock is a little behind.
+- Coming up follows a change of the 12 or 24 hour clock; a
+  started game that is being recorded has words that are true of it too.
+
+Refs maroge1990/PigTV#622, maroge1990/PigTV#652
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVi6Fd3uJXCQXi552t
+---
+ PigKit/Sources/PigState/AppModel.swift        | 61 +++++++++++-------
+ .../Sources/SportCore/SportFrontModels.swift  |  2 +-
+ .../Sources/SportCore/SportScheduleMemo.swift |  7 ++-
+ .../Sources/SportCore/SportStartCheck.swift   | 63 ++++++++++++++-----
+ PigTVTests/SportStartCheckTests.swift         | 20 +++++-
+ PigTVTests/WatchReminderTests.swift           | 19 +++++-
+ 6 files changed, 124 insertions(+), 48 deletions(-)
+
+diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
+index 6a5867f..995d27c 100644
+--- a/PigKit/Sources/PigState/AppModel.swift
++++ b/PigKit/Sources/PigState/AppModel.swift
+@@ -1212,7 +1212,7 @@ final package class AppModel: ChangeSuppressing {
+             playSportEvent(event, channel: chosen)
+             return
+         }
+-        whenItStarts(event, on: chosen, gameID: gameID) { app, event, channel in
++        whenItStarts(event, on: chosen, card: startCard(gameID)) { app, event, channel, _ in
+             app.pendingWatchTask = nil
+             app.playFromOutside(event, channel: channel)
+         }
+@@ -1220,21 +1220,27 @@ final package class AppModel: ChangeSuppressing {
+ 
+     /// PigTV#626 (Mark, 24 Dec 2026: "Ask first"): "Remind me": at the start a question with a Watch button, never a
+     /// switch by itself, whatever is playing (before, it left a recording or another game for it). Nothing is asked when
+-    /// the game is already playing, on that channel or (PigTV#652) any other that airs it. As `watchWhenStarts`, one at a time and only while the app stays in the foreground.
++    /// the game is already playing, on that channel or (PigTV#652) any other that airs it. As `watchWhenStarts`, one at a
++    /// time and only while the app stays in the foreground.
+     package func remindWhenStarts(_ event: SportEvent, channel: SportEventChannel? = nil, gameID: String? = nil, now: Date = Date()) {
+         guard let chosen = channel ?? event.best else { return }
+         guard SportRows.channelAction(event, on: chosen, now: now) != .ended else { return }
+         cancelPendingWatch()
+-        remind(event, on: chosen, gameID: gameID, moves: 0)
++        remind(event, on: chosen, card: startCard(gameID), moves: 0)
+     }
+ 
+-    private func remind(_ event: SportEvent, on channel: SportEventChannel, gameID: String?, moves: Int) {
+-        whenItStarts(event, on: channel, gameID: gameID, moves: moves) { app, event, channel in
++    /// The card a wait goes by, with its start as the front page has it now.
++    private func startCard(_ gameID: String?) -> SportStartCheck.Card? {
++        gameID.map { SportStartCheck.Card(id: $0, start: nil).read(in: browse?.sportFront.front) }
++    }
++
++    private func remind(_ event: SportEvent, on channel: SportEventChannel, card: SportStartCheck.Card?, moves: Int) {
++        whenItStarts(event, on: channel, card: card, moves: moves) { app, event, channel, card in
+             guard !SportStartCheck.isWatching(app.shownPlayback?.channel.id, event: event, on: channel, now: Date()) else {
+                 app.pendingWatchTask = nil
+                 return
+             }
+-            let asked = WatchReminder(event: event, channel: channel, gameID: gameID)
++            let asked = WatchReminder(event: event, channel: channel, card: card)
+             app.askedWatch = asked
+             // The question goes with the airing: Watch could no longer play it.
+             app.pendingWatchTask = Task { [weak app] in
+@@ -1247,22 +1253,26 @@ final package class AppModel: ChangeSuppressing {
+ 
+     /// The question's answer. Watch plays the reminder's channel, only while it airs the game (`WatchOn.play`, checked
+     /// again just before its resolve); one that no longer does plays nothing and says so. PigTV#652: the game is looked up
+-    /// again first (the question may have been up a while): moved, the reminder waits for its new time.
++    /// again first (the question may have been up a while): moved, it says so and the reminder waits for its new time.
+     package func answerWatchReminder(_ asked: WatchReminder, watch: Bool, now: Date = Date()) {
+         guard askedWatch == asked else { return }
+         cancelPendingWatch()
+         guard watch else { return }
+         let shown = shownPlayback, page = presenter.generation
+         pendingWatchTask = Task { [weak self] in
+-            guard let found = await self?.lookAgain(asked.event, on: asked.channel, gameID: asked.gameID, now: now) else { return }
++            guard let (found, card) = await self?.lookAgain(asked.event, on: asked.channel, card: asked.card, now: now) else { return }
+             // Cancelled: signed out, in the background, or another watch set. Something else opened meanwhile stays.
+             guard !Task.isCancelled, let self else { return }
+             self.pendingWatchTask = nil
+-            guard self.shownPlayback === shown, self.presenter.generation == page else { return }
++            guard self.shownPlayback == nil || self.shownPlayback === shown,
++                  self.presenter.presented == nil || self.presenter.generation == page else { return }
+             guard case .now(let event, let channel) = found, let current = WatchOn.play(event, on: channel, now: now) else {
+-                let words = PlayerQualityList.notAiring(asked.channel.name)
++                var words = PlayerQualityList.notAiring(asked.channel.name)
++                if case .later(let event, let channel) = found {
++                    words = WatchReminder.moved
++                    self.remind(event, on: channel, card: card, moves: 1)
++                }
+                 if self.shownPlayback == nil { self.error = words } else { self.playerNotice = words }
+-                if case .later(let event, let channel) = found { self.remind(event, on: channel, gameID: asked.gameID, moves: 1) }
+                 return
+             }
+             self.playFromOutside(current, channel: channel, withinAiring: true)
+@@ -1281,8 +1291,8 @@ final package class AppModel: ChangeSuppressing {
+     /// Runs `then` at the event's start on the channel, unless cancelled first (`cancelPendingWatch`). PigTV#652: the game is
+     /// looked up again then: over, cancelled or postponed, nothing runs; moved later, it waits for that (three times at
+     /// most); else `then` gets it as it is now.
+-    private func whenItStarts(_ event: SportEvent, on channel: SportEventChannel, gameID: String?, moves: Int = 0,
+-                              then: @escaping @MainActor (AppModel, SportEvent, SportEventChannel) -> Void) {
++    private func whenItStarts(_ event: SportEvent, on channel: SportEventChannel, card: SportStartCheck.Card?, moves: Int = 0,
++                              then: @escaping @MainActor (AppModel, SportEvent, SportEventChannel, SportStartCheck.Card?) -> Void) {
+         let pending = PendingWatch(eventID: event.id, title: event.title, channelName: channel.name, at: event.start(on: channel))
+         pendingWatch = pending
+         pendingWatchTask = Task { [weak self] in
+@@ -1290,14 +1300,14 @@ final package class AppModel: ChangeSuppressing {
+             do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+             // Cancelled as it woke: a newer one for the same game may be waiting, and equal to this one.
+             guard !Task.isCancelled, self?.pendingWatch == pending,
+-                  let found = await self?.lookAgain(event, on: channel, gameID: gameID) else { return }
++                  let (found, card) = await self?.lookAgain(event, on: channel, card: card) else { return }
+             guard !Task.isCancelled, let self, self.pendingWatch == pending else { return }
+             self.pendingWatch = nil
+             switch found {
+             case .now(let event, let channel):
+-                then(self, event, channel)
++                then(self, event, channel, card)
+             case .later(let event, let channel) where moves < SportStartCheck.maxMoves:
+-                self.whenItStarts(event, on: channel, gameID: gameID, moves: moves + 1, then: then)
++                self.whenItStarts(event, on: channel, card: card, moves: moves + 1, then: then)
+             case .later, .off:
+                 self.pendingWatchTask = nil
+             }
+@@ -1307,14 +1317,15 @@ final package class AppModel: ChangeSuppressing {
+     /// How long a reminder waits for the server before it takes the game as it was.
+     package static var lookAgainLimit: Duration = .seconds(5)
+ 
+-    /// PigTV#652: the game as the server has it now (`SportStartCheck`): the front page's card, else the C-I events. An
+-    /// answer that fails or is late counts as none.
+-    private func lookAgain(_ event: SportEvent, on channel: SportEventChannel, gameID: String?, now: Date? = nil) async -> SportStartCheck.Found {
+-        guard let browse, !browse.isFixture else { return .now(event, channel) }
++    /// PigTV#652: the game as the server has it now (`SportStartCheck`): the front page's card, else the C-I events; and the
++    /// card as it was read. An answer that fails or is late counts as none.
++    private func lookAgain(_ event: SportEvent, on channel: SportEventChannel, card: SportStartCheck.Card?,
++                           now: Date? = nil) async -> (SportStartCheck.Found, SportStartCheck.Card?) {
++        guard let browse, !browse.isFixture else { return (.now(event, channel), card) }
+         let client = browse.client, limit = Self.lookAgainLimit
+         let answer = await withTaskGroup(of: (SportFront?, [SportEvent]?)?.self) { group in
+             group.addTask {
+-                if let gameID, let front: SportFront = try? await client.decodedOffMain("sports/front"), front.game(gameID) != nil {
++                if let card, let front: SportFront = try? await client.decodedOffMain("sports/front"), front.game(card.id) != nil {
+                     return (front, nil)
+                 }
+                 let events: SportEventsResponse? = try? await client.decodedOffMain("sports/events",
+@@ -1326,7 +1337,8 @@ final package class AppModel: ChangeSuppressing {
+             group.cancelAll()
+             return first
+         }
+-        return SportStartCheck.check(event, on: channel, gameID: gameID, front: answer?.0, events: answer?.1, now: now ?? Date())
++        let found = SportStartCheck.check(event, on: channel, card: card, front: answer?.0, events: answer?.1, now: now ?? Date())
++        return (found, card?.read(in: answer?.0))
+     }
+ 
+     /// Drops a watch or a reminder that is waiting, and a reminder's question on screen.
+@@ -1636,13 +1648,14 @@ nonisolated package struct PendingWatch: Equatable, Sendable {
+ nonisolated package struct WatchReminder: Equatable, Sendable {
+     package let event: SportEvent
+     package let channel: SportEventChannel
+-    /// Its C-R card's id, to look it up again (PigTV#652).
+-    package var gameID: String? = nil
++    /// Its C-R card, to look it up again (PigTV#652).
++    package var card: SportStartCheck.Card? = nil
+     package var title: String { event.title }
+     package var message: String { "Starting now on \(channel.name)" }
+     package var ends: Date { event.end(on: channel) }
+     package static let watch = "Watch"
+     package static let notNow = "Not now"
++    package static let moved = "The game now starts later. PigTV will ask you again then."
+ }
+ 
+ /// What the Offline screen says (review of 205, H1): its title and one line (N11). It retries by itself every 20 s.
+diff --git a/PigKit/Sources/SportCore/SportFrontModels.swift b/PigKit/Sources/SportCore/SportFrontModels.swift
+index 6191cad..7de3bc0 100644
+--- a/PigKit/Sources/SportCore/SportFrontModels.swift
++++ b/PigKit/Sources/SportCore/SportFrontModels.swift
+@@ -540,7 +540,7 @@ nonisolated package enum SportCardRules {
+         !game.terminal && !SportFrontText.isNextRound(game) && SportFrontText.event(game) == nil
+             && game.start <= now.timeIntervalSince1970 * 1000
+     }
+-    package static let startedUnlistedWords = "No channel in your guide is showing this game."
++    package static let startedUnlistedWords = "There is no channel to watch this game on right now."
+ 
+     /// Validation (cricket tour chips): what a finished game's press from a fresh lookup did: played, no recording of it
+     /// in the fresh list, or the lookup failed.
+diff --git a/PigKit/Sources/SportCore/SportScheduleMemo.swift b/PigKit/Sources/SportCore/SportScheduleMemo.swift
+index 621e117..df40e27 100644
+--- a/PigKit/Sources/SportCore/SportScheduleMemo.swift
++++ b/PigKit/Sources/SportCore/SportScheduleMemo.swift
+@@ -39,6 +39,8 @@ final package class SportScheduleMemo {
+         let input: Input
+         /// The device's zone, for an account with none (`SportScheduleRules.timeZone`).
+         let timeZone: TimeZone
++        /// Its 12 or 24 hour clock and its day names.
++        let locale: Locale
+         /// When it was built, and the first end of an airing it shows (a session that is over leaves its row).
+         let from: Date
+         let until: Date
+@@ -53,10 +55,11 @@ final package class SportScheduleMemo {
+ 
+     package func rows(_ input: Input, now: Date = Date()) -> [SportScheduleRules.Row] {
+         let timeZone = SportScheduleRules.timeZone(input.front.timezone)
+-        if let kept, kept.timeZone == timeZone, now >= kept.from, now < kept.until, kept.input == input { return kept.rows }
++        let locale = Locale.current
++        if let kept, kept.timeZone == timeZone, kept.locale == locale, now >= kept.from, now < kept.until, kept.input == input { return kept.rows }
+         let rows = Self.build(input, timeZone: timeZone, now: now)
+         builds += 1
+-        kept = Kept(input: input, timeZone: timeZone, from: now, until: Self.nextEnd(input, after: now), rows: rows)
++        kept = Kept(input: input, timeZone: timeZone, locale: locale, from: now, until: Self.nextEnd(input, after: now), rows: rows)
+         return rows
+     }
+ 
+diff --git a/PigKit/Sources/SportCore/SportStartCheck.swift b/PigKit/Sources/SportCore/SportStartCheck.swift
+index 84ae839..20e004a 100644
+--- a/PigKit/Sources/SportCore/SportStartCheck.swift
++++ b/PigKit/Sources/SportCore/SportStartCheck.swift
+@@ -13,31 +13,54 @@ nonisolated package enum SportStartCheck {
+         case off
+     }
+ 
++    /// The C-R card a wait goes by: its id, which a moved game keeps, and its start when last read (nil: not known).
++    package struct Card: Equatable, Sendable {
++        package let id: String
++        package var start: Double?
++
++        package init(id: String, start: Double?) {
++            self.id = id
++            self.start = start
++        }
++
++        /// The same card in a newer answer.
++        package func read(in front: SportFront?) -> Card { Card(id: id, start: front?.game(id)?.start ?? start) }
++    }
++
+     /// The contract's limit: a wait moves on at most three times.
+     package static let maxMoves = 3
+     /// A start this close is now.
+     package static let slack: TimeInterval = 5
++    /// A card whose start has gone back by more than this has been moved, whatever the guide still lists.
++    package static let movedBy: TimeInterval = 600
+ 
+-    /// `front` and `events`: the server's answers just read (C-R, C-I); nil when one could not be read. `gameID`: the C-R
+-    /// card's id, which a moved game keeps; a C-I event's id changes with its start, so a game known only by its event is
+-    /// found by its id, else by its league and title. One that neither answer has is taken as it was.
+-    package static func check(_ event: SportEvent, on channel: SportEventChannel, gameID: String?, front: SportFront?,
++    /// `front` and `events`: the server's answers just read (C-R, C-I); nil when one could not be read. A C-I event's
++    /// id changes with its start, so a game known only by its event is found by its id, else by its league and title. One
++    /// that neither answer has is taken as it was.
++    package static func check(_ event: SportEvent, on channel: SportEventChannel, card: Card?, front: SportFront?,
+                               events: [SportEvent]?, now: Date) -> Found {
+-        if let gameID, let game = front?.game(gameID) {
++        if let card, let front, let game = front.game(card.id) {
+             if game.terminal { return .off }
+-            if let fresh = SportFrontText.event(game) { return place(fresh, asked: channel, now: now) }
+-            // No channel lists it now: moved, it is waited for at its new time (and looked up again then).
+-            let start = Date(timeIntervalSince1970: game.start / 1000)
+-            guard start.timeIntervalSince(now) > slack else { return .now(event, channel) }
+-            let moved = SportEvent(id: event.id, title: event.title, league: event.league, startTime: game.start,
+-                                   endTime: max(game.end ?? 0, game.start + max(60_000, event.endTime - event.startTime)),
+-                                   channels: [untimed(channel)], kind: event.kind, serverEventID: nil)
+-            return .later(moved, untimed(channel))
++            let ahead = game.start / 1000 - now.timeIntervalSince1970 > slack
++            // Put back, though the guide may still list the old time (a rain delay): waited for at its new one, and looked up
++            // again then. Never judged by the broadcast's own start, which may be well before play.
++            if ahead, let start = card.start, game.start - start > movedBy * 1000 { return .later(moved(event, to: game, on: channel), untimed(channel)) }
++            if let fresh = SportFrontText.event(game) {
++                // The server's clock a little behind this one: it leaves out a channel that starts now while another is on.
++                if !fresh.channels.contains(where: { same($0, channel) }), event.airing(on: channel).start > front.now { return .now(event, channel) }
++                return place(fresh, asked: channel, now: now)
++            }
++            // No channel lists it now.
++            if ahead { return .later(moved(event, to: game, on: channel), untimed(channel)) }
++            // The guide has it on now, yet the server gives no channel to watch: it knows the game is off, though the card
++            // may say only `unknown` (ESPN is read every 15 minutes when nothing in the competition is due).
++            let at = now.timeIntervalSince1970 * 1000
++            return game.events.contains { $0.start <= at && at < $0.end } ? .off : .now(event, channel)
+         }
+-        let same = (events ?? []).filter {
++        let listed = (events ?? []).filter {
+             !$0.isReplay && ($0.id == event.serverEventID || ($0.league == event.league && $0.title == event.title)) && $0.end > now
+         }
+-        let found = same.first { $0.id == event.serverEventID } ?? same.min { $0.startTime < $1.startTime }
++        let found = listed.first { $0.id == event.serverEventID } ?? listed.min { $0.startTime < $1.startTime }
+         guard let found, !found.channels.isEmpty else { return .now(event, channel) }
+         return place(found, asked: channel, now: now)
+     }
+@@ -45,7 +68,7 @@ nonisolated package enum SportStartCheck {
+     private static func place(_ event: SportEvent, asked: SportEventChannel, now: Date) -> Found {
+         let open = event.channels.filter { event.end(on: $0) > now }
+         func begun(_ channel: SportEventChannel) -> Bool { event.start(on: channel).timeIntervalSince(now) <= slack }
+-        if let kept = open.first(where: { $0.identityKey == asked.identityKey || $0.id == asked.id }) {
++        if let kept = open.first(where: { same($0, asked) }) {
+             return begun(kept) ? .now(event, kept) : .later(event, kept)
+         }
+         if let best = open.first(where: begun) { return .now(event, best) }
+@@ -53,6 +76,14 @@ nonisolated package enum SportStartCheck {
+         return .later(event, next)
+     }
+ 
++    private static func same(_ a: SportEventChannel, _ b: SportEventChannel) -> Bool { a.identityKey == b.identityKey || a.id == b.id }
++
++    private static func moved(_ event: SportEvent, to game: SportsGame, on channel: SportEventChannel) -> SportEvent {
++        SportEvent(id: event.id, title: event.title, league: event.league, startTime: game.start,
++                   endTime: max(game.end ?? 0, game.start + max(60_000, event.endTime - event.startTime)),
++                   channels: [untimed(channel)], kind: event.kind, serverEventID: nil)
++    }
++
+     /// A channel without the old airing's times: the moved event's own count.
+     private static func untimed(_ channel: SportEventChannel) -> SportEventChannel {
+         var channel = channel
+diff --git a/PigTVTests/SportStartCheckTests.swift b/PigTVTests/SportStartCheckTests.swift
+index 9a818b3..b78c0f8 100644
+--- a/PigTVTests/SportStartCheckTests.swift
++++ b/PigTVTests/SportStartCheckTests.swift
+@@ -18,7 +18,8 @@ final class SportStartCheckTests: XCTestCase {
+     }
+ 
+     /// The front page with the game: its status, moved by `moved`, on `channels` (id, start and end from `start`, in hours).
+-    private func front(_ status: String = "scheduled", moved: Double = 0, on channels: [(String, Double, Double)]) throws -> SportFront {
++    private func front(_ status: String = "scheduled", moved: Double = 0, on channels: [(String, Double, Double)],
++                       airing: Bool = false, clock: Double? = nil) throws -> SportFront {
+         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: SportFrontTests.fixture()) as? [String: Any])
+         var game = try XCTUnwrap((json["games"] as? [[String: Any]])?.first { $0["id"] as? String == Self.id })
+         game["status"] = status
+@@ -26,12 +27,14 @@ final class SportStartCheckTests: XCTestCase {
+         game["channels"] = channels.map {
+             ["sourceId": 1, "id": $0.0, "name": $0.0, "start": Self.start + $0.1 * Self.hour, "end": Self.start + $0.2 * Self.hour]
+         }
++        game["events"] = airing ? [["id": "old", "start": Self.start, "end": Self.start + 3 * Self.hour]] : []
+         json["games"] = [game]
++        json["now"] = clock ?? Self.start
+         return try JSONDecoder().decode(SportFront.self, from: JSONSerialization.data(withJSONObject: json))
+     }
+ 
+-    private func check(_ front: SportFront?, events: [SportEvent]? = nil, at: Date? = nil) -> (what: String, channel: String?, start: Double?) {
+-        switch SportStartCheck.check(set, on: one, gameID: front == nil ? nil : Self.id, front: front, events: events, now: at ?? now) {
++    private func check(_ front: SportFront?, events: [SportEvent]? = nil, was: Double? = start) -> (what: String, channel: String?, start: Double?) {
++        switch SportStartCheck.check(set, on: one, card: front == nil ? nil : .init(id: Self.id, start: was), front: front, events: events, now: now) {
+         case .now(let event, let channel): ("now", channel.rawID, event.airing(on: channel).start)
+         case .later(let event, let channel): ("later", channel.rawID, event.airing(on: channel).start)
+         case .off: ("off", nil, nil)
+@@ -43,6 +46,8 @@ final class SportStartCheckTests: XCTestCase {
+             XCTAssertEqual(check(try front(status, on: [("w1", 0, 3)])).what, "off", status)
+         }
+         XCTAssertEqual(check(try front(on: [("w1", -3, 0)])).what, "off", "its broadcast has ended")
++        // ESPN read a while ago: the card says only `unknown`, and gives no channel although the guide has it on now.
++        XCTAssertEqual(check(try front("unknown", on: [], airing: true)).what, "off", "unknown")
+     }
+ 
+     func testOnTimeIsNowOnItsOwnChannel() throws {
+@@ -52,6 +57,8 @@ final class SportStartCheckTests: XCTestCase {
+         }
+         let other = check(try front(on: [("best", -0.5, 3)]))
+         XCTAssertEqual([other.what, other.channel], ["now", "best"], "its channel no longer shows it: another does")
++        let behind = check(try front(on: [("best", -0.5, 3)], clock: Self.start - 2_000))
++        XCTAssertEqual([behind.what, behind.channel], ["now", "w1"], "the server's clock is 2 s behind: not on there yet")
+     }
+ 
+     func testMovedLaterWaitsForTheNewTime() throws {
+@@ -61,6 +68,13 @@ final class SportStartCheckTests: XCTestCase {
+         let unlisted = check(try front(moved: 48 * Self.hour, on: []))
+         XCTAssertEqual([unlisted.what, unlisted.channel], ["later", "w1"], "not listed again yet")
+         XCTAssertEqual(unlisted.start, Self.start + 48 * Self.hour)
++        // A rain delay: the guide still has the old time.
++        let rain = check(try front(moved: 2 * Self.hour, on: [("w1", 0, 3)]))
++        XCTAssertEqual([rain.what, rain.channel], ["later", "w1"])
++        XCTAssertEqual(rain.start, Self.start + 2 * Self.hour)
++        // Coverage that starts an hour before play is not a delay.
++        XCTAssertEqual(check(try front(moved: Self.hour, on: [("w1", 0, 3)]), was: Self.start + Self.hour).what, "now")
++        XCTAssertEqual(check(try front(moved: Self.hour, on: [("w1", 0, 3)]), was: nil).what, "now", "start not known")
+     }
+ 
+     /// A C-I event's id changes with its start: known by its event alone, a moved game is found by its title.
+diff --git a/PigTVTests/WatchReminderTests.swift b/PigTVTests/WatchReminderTests.swift
+index 658516d..a28d3ba 100644
+--- a/PigTVTests/WatchReminderTests.swift
++++ b/PigTVTests/WatchReminderTests.swift
+@@ -102,10 +102,10 @@ final class WatchReminderTests: XCTestCase {
+     /// Watch never tunes what follows the game: the question goes when the airing ends, and a late press plays nothing.
+     func testTheQuestionGoesWithTheAiring() async throws {
+         let app = try app()
+-        app.remindWhenStarts(event(from: 0.2, to: 1.2))
++        app.remindWhenStarts(event(from: 0.2, to: 4))
+         try await wait { app.askedWatch != nil }
+         let asked = try XCTUnwrap(app.askedWatch)
+-        try await wait { app.askedWatch == nil }
++        try await wait(10) { app.askedWatch == nil }
+         XCTAssertNil(app.askedWatch, "gone with the airing")
+         app.answerWatchReminder(asked, watch: true)
+         try await Task.sleep(for: .milliseconds(200))
+@@ -185,6 +185,21 @@ final class WatchReminderTests: XCTestCase {
+         XCTAssertEqual(app.error, "The game isn’t on Watch One now")
+     }
+ 
++    /// PigTV#652: put back while the question was up: Watch says so, and it asks again then.
++    func testWatchOfAMovedGameSaysSoAndWaits() async throws {
++        let answer = Locked<String?>(try front("scheduled", from: 0))
++        let app = try app(front: answer)
++        app.remindWhenStarts(event(from: 0.3), gameID: Self.card)
++        try await wait { app.askedWatch != nil }
++        let asked = try XCTUnwrap(app.askedWatch)
++        answer.value = try front("scheduled", from: 7200)
++        app.answerWatchReminder(asked, watch: true)
++        try await wait { app.error != nil || app.playback != nil }
++        XCTAssertNil(app.playback)
++        XCTAssertEqual(app.error, WatchReminder.moved)
++        XCTAssertGreaterThan(try XCTUnwrap(app.pendingWatch?.at), Date().addingTimeInterval(3600))
++    }
++
+     /// PigTV#652: the game is on already, on another of its channels.
+     func testNothingIsAskedWhenAnotherOfItsChannelsIsPlaying() async throws {
+         let app = try app()
+-- 
+2.43.0
+

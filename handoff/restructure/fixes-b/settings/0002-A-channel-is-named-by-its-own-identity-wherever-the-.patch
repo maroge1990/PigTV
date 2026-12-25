@@ -1,0 +1,1675 @@
+From dc9c13535be5d5bba6b627f39b8581639a68b3f2 Mon Sep 17 00:00:00 2001
+From: audit <a@b>
+Date: Fri, 25 Dec 2026 01:20:53 +0000
+Subject: [PATCH 2/8] A channel is named by its own identity wherever the app
+ plays or records it
+
+What the app holds about a channel is its position in the provider's list. After the provider reorders that list the
+position is another channel's, so a Top Shelf card, a favourite or a page loaded earlier could play, or record, the wrong
+channel. The server has accepted the channel's own identity for this since 1136 and 1154; the app now sends it with
+resolve, warm-ups, favourites, recordings, series rules and Top Shelf links, and looks channels up by it. A recording or
+rule whose channel has left the list, or that arrives while the list is being read again, says so in plain words.
+
+Refs #646
+Refs #479
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSSCCvoaqhJ24ZuxBL
+---
+ .../GuideCore/BrowseStores+GuideCore.swift    |  28 +-
+ PigKit/Sources/GuideCore/GuideData.swift      |  23 +-
+ PigKit/Sources/GuideCore/GuideGridMath.swift  |   8 +-
+ PigKit/Sources/GuideUI/GuidePadCards.swift    |   4 +-
+ PigKit/Sources/GuideUI/GuidePhoneCards.swift  |   4 +-
+ PigKit/Sources/GuideUI/GuideSheets.swift      |   8 +-
+ PigKit/Sources/GuideUI/GuideTVCards.swift     |   4 +-
+ PigKit/Sources/GuideUI/GuideView.swift        |   9 +-
+ PigKit/Sources/PigBase/APIClient.swift        |  13 +
+ PigKit/Sources/PigBase/DVRModels.swift        |  49 +++-
+ PigKit/Sources/PigBase/Models.swift           |  22 +-
+ PigKit/Sources/PigBase/PageState.swift        |   4 +
+ .../Sources/PigShared/TopShelfSnapshot.swift  |  29 +-
+ PigKit/Sources/PigState/AppModel.swift        |  39 +--
+ PigKit/Sources/PigState/BrowseModel.swift     |  12 +-
+ PigKit/Sources/PigState/PlaybackModel.swift   |   8 +-
+ .../PigState/PlayerShared+PigState.swift      |  14 +
+ .../PigState/ProgrammeMenu+PigState.swift     |   4 +-
+ PigKit/Sources/PigState/TopShelfCards.swift   |   6 +-
+ PigKit/Sources/PigState/TopShelfExport.swift  |  16 +-
+ PigKit/Sources/PlayerUI/CustomPlayer.swift    |  12 +-
+ PigKit/Sources/PlayerUI/PadPlayerChrome.swift |  19 +-
+ PigKit/Sources/PlayerUI/PlayerPhone.swift     |   4 +-
+ .../RecordPage+RecordingsCore.swift           |   2 +-
+ .../RecordingsCore/RecordingsData.swift       |   4 +-
+ .../Sources/RecordingsUI/DetailScreens.swift  |   6 +-
+ .../SearchCore/LibrarySearchModels.swift      |   8 +-
+ PigKit/Sources/SearchUI/SearchPhone.swift     |   2 +-
+ PigKit/Sources/SearchUI/SearchTab.swift       |   2 +-
+ .../Sources/SearchUI/SearchTouchModel.swift   |   6 +-
+ PigTVTests/ChannelIdentityTests.swift         | 268 ++++++++++++++++++
+ PigTVTests/GuideCategoriesTests.swift         |   6 +-
+ PigTVTests/GuideChromeTests.swift             |   2 +-
+ PigTVTests/GuideGridMathTests.swift           |  12 +-
+ PigTVTests/PlaceholderFallbackTests.swift     |  17 ++
+ docs/ARCHITECTURE.md                          |   6 +
+ 36 files changed, 559 insertions(+), 121 deletions(-)
+ create mode 100644 PigTVTests/ChannelIdentityTests.swift
+
+diff --git a/PigKit/Sources/GuideCore/BrowseStores+GuideCore.swift b/PigKit/Sources/GuideCore/BrowseStores+GuideCore.swift
+index d4a619a..a9ef297 100644
+--- a/PigKit/Sources/GuideCore/BrowseStores+GuideCore.swift
++++ b/PigKit/Sources/GuideCore/BrowseStores+GuideCore.swift
+@@ -7,14 +7,16 @@ import SportCore
+ /// paging state. Changes a lot while a load pages in.
+ @MainActor @Observable
+ final package class GuideStore: ChangeSuppressing {
+-    package var guide: [GuideChannel] = [] { didSet { guideIndex = nil; headings = nil } }
++    package var guide: [GuideChannel] = [] { didSet { guideIndex = nil; identityIndex = nil; headings = nil } }
+     // Channel id → position in `guide`, built lazily after each change. The
+     // full guide is ~18 000 channels, so per-render `first(where:)` scans in
+     // the guide header and player channel list were measurable work.
+     @ObservationIgnored private var guideIndex: [String: Int]?
++    /// #646: the same by `identityKey` (the first listing), for a channel no longer at the position it was listed at.
++    @ObservationIgnored private var identityIndex: [String: Int]?
+     /// #372 (Codex review of 404): the ids of the guide's divider channels (GuideHeading), found once after each change,
+     /// so the lists that leave them out (zapping, Search, the Top Shelf) never read programme titles on a press.
+-    @ObservationIgnored private var headings: Set<String>?
++    @ObservationIgnored private var headings: (ids: Set<String>, channels: ChannelSet)?
+     package var guideBusy = false
+     package var guideError: String?
+     package var guideHasMore = false
+@@ -43,19 +45,33 @@ final package class GuideStore: ChangeSuppressing {
+     /// published only while it has failed, for the error's countdown.
+     package var schedule: RefreshSchedule?
+ 
+-    package var headingIDs: Set<String> {
++    /// The section headings, by row id.
++    package var headingIDs: Set<String> { foundHeadings.ids }
++    /// #646: the same, to look up a channel that is not a row of this guide (a favourite, a link, a search's answer).
++    package var headingChannels: ChannelSet { foundHeadings.channels }
++    private var foundHeadings: (ids: Set<String>, channels: ChannelSet) {
+         if let headings { return headings }
+-        let found = Set(guide.lazy.filter(GuideHeading.isHeading).map(\.id))
+-        headings = found
+-        return found
++        let found = guide.filter(GuideHeading.isHeading)
++        let made = (ids: Set(found.map(\.id)), channels: ChannelSet(found))
++        headings = made
++        return made
+     }
+ 
+     package func channel(id: String) -> GuideChannel? {
++        let guide = guide // read even when nothing is found: the view that asked is drawn again when the guide changes
+         if guideIndex == nil {
+             guideIndex = Dictionary(guide.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+         }
+         return guideIndex?[id].map { guide[$0] }
+     }
+ 
++    package func channel(identityKey: String) -> GuideChannel? {
++        let guide = guide // as above
++        if identityIndex == nil {
++            identityIndex = Dictionary(guide.enumerated().map { ($1.identityKey, $0) }, uniquingKeysWith: { first, _ in first })
++        }
++        return identityIndex?[identityKey].map { guide[$0] }
++    }
++
+     package init() {}
+ }
+diff --git a/PigKit/Sources/GuideCore/GuideData.swift b/PigKit/Sources/GuideCore/GuideData.swift
+index 321ae4f..c7846e4 100644
+--- a/PigKit/Sources/GuideCore/GuideData.swift
++++ b/PigKit/Sources/GuideCore/GuideData.swift
+@@ -425,7 +425,11 @@ final package class GuideData {
+             catch { return } // transient: guideLoadedUntil unchanged, retried on the next viewport move
+             guard generation == guideGeneration else { return }
+             for channel in page.channels where !channel.programmes.isEmpty {
+-                merged[channel.id, default: []].append(contentsOf: channel.programmes)
++                merged[channel.identityKey, default: []].append(contentsOf: channel.programmes)
++                // A loaded row without an identity (an older server's, still on screen): by position, as before.
++                if channel.stableId != nil, let there = guideChannel(id: channel.id), there.stableId == nil {
++                    merged[channel.id, default: []].append(contentsOf: channel.programmes)
++                }
+                 anyProgrammes = true
+             }
+             cursor = page.nextCursor
+@@ -619,7 +623,7 @@ final package class GuideData {
+     }
+     /// The channel's programmes as the player needs them: what is on now, whatever day the Guide shows (#639).
+     package func programmes(for channel: Channel) -> [GuideProgramme] {
+-        guideChannel(id: channel.id).map { programmesNow(on: $0, of: channel) }
++        guideRow(id: channel.id, identityKey: channel.identityKey).map { programmesNow(on: $0, of: channel) }
+             ?? channel.stableId.flatMap { _ in todays(channel.identityKey) } ?? []
+     }
+     /// #639: the row's own programmes, or today's while the rows are a later day's and the row is `channel`'s by stable id.
+@@ -711,6 +715,8 @@ final package class GuideData {
+     package var guideHeadingIDs: Set<String> { guideStore.headingIDs }
+ 
+     package func isGuideHeading(id: String) -> Bool { guideHeadingIDs.contains(id) }
++    /// #646: for a channel that is not a row of this guide: by its own identity (`ChannelSet`).
++    package var guideHeadings: ChannelSet { guideStore.headingChannels }
+     // C-A: the channel's number, a label only.
+     package func number(for channel: GuideChannel) -> Int? { channel.number }
+     // C-G: the guide marks a channel unreliable from its `health`.
+@@ -726,7 +732,7 @@ final package class GuideData {
+     }
+     /// D-67 (#265): a channel's measured quality: its own, else its guide row's; nil when the server has not measured it.
+     package func measured(for channel: Channel) -> MeasuredQuality? {
+-        channel.measured?.known ?? guideChannel(id: channel.id)?.measured?.known
++        channel.measured?.known ?? guideRow(id: channel.id, identityKey: channel.identityKey)?.measured?.known
+     }
+     // The row's own logo, or nil when it has none.
+     package func logo(for channel: GuideChannel) -> String? { logo(current: channel.logo) }
+@@ -746,12 +752,19 @@ final package class GuideData {
+ 
+     /// The guide's row for a channel: by id, else by stable identity (a
+     /// playlist reorder changes the id but not the identity).
++    /// #646: a channel's own identity decides when it has one: the row at its position may be another channel's by now (a row
++    /// without an identity, an older server's, is taken as before).
+     package func guideRow(id: String, identityKey: String) -> GuideChannel? {
+-        if let row = guideChannel(id: id) { return row }
++        let there = guideChannel(id: id)
++        if let there, identityKey == id || there.stableId == nil || there.identityKey == identityKey { return there }
+         guard identityKey != id else { return nil }
+-        return guide.first { $0.identityKey == identityKey }
++        return guideStore.channel(identityKey: identityKey)
+     }
+ 
++    /// #646: a page's channel as the loaded guide has it now, and its programmes (its own when the guide has no row for it).
++    package func guideRow(for channel: GuideChannel) -> GuideChannel? { guideRow(id: channel.id, identityKey: channel.identityKey) }
++    package func programmes(of channel: GuideChannel) -> [GuideProgramme] { guideRow(for: channel)?.programmes ?? channel.programmes }
++
+     /// C-AB (server 1025): Settings › TV Guide › Categories and the Guide list card's "Edit categories…".
+     package var guideCategoriesEnabled: Bool { client.info?.features.guideCategories == true }
+     /// C-AB: the account's categories as Settings › TV Guide › Categories edits them.
+diff --git a/PigKit/Sources/GuideCore/GuideGridMath.swift b/PigKit/Sources/GuideCore/GuideGridMath.swift
+index 86f81c8..b7110a1 100644
+--- a/PigKit/Sources/GuideCore/GuideGridMath.swift
++++ b/PigKit/Sources/GuideCore/GuideGridMath.swift
+@@ -569,16 +569,16 @@ nonisolated package struct GuideGridRowGeometry: Equatable, Sendable {
+ // 0097 semantics).
+ nonisolated package enum GuideRowFilter {
+     package static func rows(from guide: [GuideChannel], category: PigBase.Category?, search: String,
+-                     onlyFavourites: Bool, favouriteKeys: Set<String>) -> [GuideChannel] {
++                     onlyFavourites: Bool, favourites: ChannelSet) -> [GuideChannel] {
+         rows(from: guide, categories: category.map { [$0] }, search: search, onlyFavourites: onlyFavourites,
+-             favouriteKeys: favouriteKeys)
++             favourites: favourites)
+     }
+ 
+     /// D-44 (Apple 106): `categories` nil shows every channel; else a channel in any of them (the Sport chip is every
+     /// sport category). C-AB: `hidden`, the account's hidden categories, leave All (no category, not Favourites): a
+     /// listing in one of them is not shown; the same channel listed in a shown category still is.
+     package static func rows(from guide: [GuideChannel], categories: [PigBase.Category]?, search: String,
+-                     onlyFavourites: Bool, favouriteKeys: Set<String>, hidden: [PigBase.Category] = []) -> [GuideChannel] {
++                     onlyFavourites: Bool, favourites: ChannelSet, hidden: [PigBase.Category] = []) -> [GuideChannel] {
+         var shownFavourites = Set<String>()
+         let leavesOut = categories == nil && !onlyFavourites && !hidden.isEmpty
+         return guide.filter { channel in
+@@ -586,7 +586,7 @@ nonisolated package enum GuideRowFilter {
+             (categories.map { list in list.contains { channel.matches($0) } } ?? true) &&
+             (search.isEmpty || channel.name.localizedStandardContains(search)) &&
+             // Last, so a listing is only counted as shown once it passes.
+-            (!onlyFavourites || ((favouriteKeys.contains(channel.identityKey) || favouriteKeys.contains(channel.id))
++            (!onlyFavourites || (favourites.contains(channel)
+                                  && shownFavourites.insert(channel.identityKey).inserted))
+         }
+     }
+diff --git a/PigKit/Sources/GuideUI/GuidePadCards.swift b/PigKit/Sources/GuideUI/GuidePadCards.swift
+index a3bd5e4..f830d13 100644
+--- a/PigKit/Sources/GuideUI/GuidePadCards.swift
++++ b/PigKit/Sources/GuideUI/GuidePadCards.swift
+@@ -28,7 +28,7 @@ struct GuidePadProgrammeCard: View {
+     let openProgramme: (GuideChannel, GuideProgramme) -> Void
+ 
+     /// The loaded guide's copy of the channel (it extends and refreshes), else the one the card opened with.
+-    private var programmes: [GuideProgramme] { model.guideChannel(id: channel.id)?.programmes ?? channel.programmes }
++    private var programmes: [GuideProgramme] { model.programmes(of: channel) }
+ 
+     var body: some View {
+         TimelineView(.periodic(from: .now, by: 30)) { context in
+@@ -159,7 +159,7 @@ struct GuidePadChannelCard: View {
+     /// A row: replaces this card with the programme's.
+     let openProgramme: (GuideChannel, GuideProgramme) -> Void
+ 
+-    private var programmes: [GuideProgramme] { model.guideChannel(id: channel.id)?.programmes ?? channel.programmes }
++    private var programmes: [GuideProgramme] { model.programmes(of: channel) }
+ 
+     var body: some View {
+         TimelineView(.periodic(from: .now, by: 30)) { context in
+diff --git a/PigKit/Sources/GuideUI/GuidePhoneCards.swift b/PigKit/Sources/GuideUI/GuidePhoneCards.swift
+index 540a956..2ec3f6c 100644
+--- a/PigKit/Sources/GuideUI/GuidePhoneCards.swift
++++ b/PigKit/Sources/GuideUI/GuidePhoneCards.swift
+@@ -23,7 +23,7 @@ struct GuidePhoneProgrammeSheet: View {
+     let openProgramme: (GuideChannel, GuideProgramme) -> Void
+ 
+     /// The loaded guide's copy of the channel (it extends and refreshes), else the one the sheet opened with.
+-    private var programmes: [GuideProgramme] { model.guideChannel(id: channel.id)?.programmes ?? channel.programmes }
++    private var programmes: [GuideProgramme] { model.programmes(of: channel) }
+     /// The programme as that guide has it now: a new time shows, and is what Record asks for. nil: it has gone.
+     private var airing: GuideProgramme? { GuideAiring.current(programme, in: programmes) }
+ 
+@@ -138,7 +138,7 @@ struct GuidePhoneChannelSheet: View {
+     @State private var changing = false
+     @State private var failed = false
+ 
+-    private var programmes: [GuideProgramme] { model.guideChannel(id: channel.id)?.programmes ?? channel.programmes }
++    private var programmes: [GuideProgramme] { model.programmes(of: channel) }
+ 
+     var body: some View {
+         PigPopUpSheet(fit: .tall, close: close) {
+diff --git a/PigKit/Sources/GuideUI/GuideSheets.swift b/PigKit/Sources/GuideUI/GuideSheets.swift
+index 4f21914..93f72b4 100644
+--- a/PigKit/Sources/GuideUI/GuideSheets.swift
++++ b/PigKit/Sources/GuideUI/GuideSheets.swift
+@@ -31,7 +31,7 @@ package struct SearchActions {
+         SearchActions(
+             watchChannel: { channel in
+                 // #372: never a channel the loaded guide draws as a section heading (checked again at the press).
+-                guard !browse.isGuideHeading(id: channel.id) else { return }
++                guard !browse.guideHeadings.contains(channel) else { return }
+                 app.playAfterClosingPages { app.beginPlayback(browse.asChannel(channel), origin: "Search") }
+             },
+             watchGame: { event in app.playAfterClosingPages { app.playSportEvent(event, origin: "Search") } },
+@@ -118,7 +118,7 @@ package struct GuideSearchPage: View {
+         // (its rows carry no programmes to tell), and without their programmes.
+         if !model.isFixture {
+             fetch = { @MainActor [weak model] text in
+-                try await client.librarySearch(text).removingChannels(model?.guideHeadingIDs ?? [])
++                try await client.librarySearch(text).removingChannels(model?.guideHeadings ?? ChannelSet())
+             }
+         }
+         #if DEBUG
+@@ -128,7 +128,7 @@ package struct GuideSearchPage: View {
+         if model.isFixture && (fixture == "1" || fixture == "fails") {
+             fetch = { @MainActor [weak model] text in
+                 if fixture == "fails", failedOnce.insert(text).inserted { throw PigTVError.http(500) }
+-                return GuideFixtures.librarySearch(text, guide: model?.guide ?? []).removingChannels(model?.guideHeadingIDs ?? [])
++                return GuideFixtures.librarySearch(text, guide: model?.guide ?? []).removingChannels(model?.guideHeadings ?? ChannelSet())
+             }
+         }
+         #endif
+@@ -380,7 +380,7 @@ package struct GuideSearchPage: View {
+ 
+     private func channelRow(_ channel: GuideChannel) -> some View {
+         // The loaded guide's copy has the schedule (the search's row may not).
+-        let programmes = model.guideChannel(id: channel.id)?.programmes ?? channel.programmes
++        let programmes = model.programmes(of: channel)
+         let now = OnNowRow.make(programmes: programmes, now: Date()).current
+         return SearchRowCard(action: { remember(); openChannel(channel) },
+                              label: [channel.name, now.map { "on now: \($0.title)" }].compactMap { $0 }.joined(separator: ", ")) {
+diff --git a/PigKit/Sources/GuideUI/GuideTVCards.swift b/PigKit/Sources/GuideUI/GuideTVCards.swift
+index 749fe45..045770f 100644
+--- a/PigKit/Sources/GuideUI/GuideTVCards.swift
++++ b/PigKit/Sources/GuideUI/GuideTVCards.swift
+@@ -27,7 +27,7 @@ struct GuideTVProgrammeCard: View {
+     @FocusState private var focused: Action?
+ 
+     /// The loaded guide's copy of the channel (it extends and refreshes), else the one the card opened with.
+-    private var programmes: [GuideProgramme] { model.guideChannel(id: channel.id)?.programmes ?? channel.programmes }
++    private var programmes: [GuideProgramme] { model.programmes(of: channel) }
+ 
+     var body: some View {
+         TimelineView(.periodic(from: .now, by: 30)) { context in
+@@ -147,7 +147,7 @@ struct GuideTVChannelCard: View {
+     let openProgramme: (GuideProgramme) -> Void
+     @FocusState private var watchFocused: Bool
+ 
+-    private var programmes: [GuideProgramme] { model.guideChannel(id: channel.id)?.programmes ?? channel.programmes }
++    private var programmes: [GuideProgramme] { model.programmes(of: channel) }
+ 
+     var body: some View {
+         TimelineView(.periodic(from: .now, by: 30)) { context in
+diff --git a/PigKit/Sources/GuideUI/GuideView.swift b/PigKit/Sources/GuideUI/GuideView.swift
+index 58d4425..9015491 100644
+--- a/PigKit/Sources/GuideUI/GuideView.swift
++++ b/PigKit/Sources/GuideUI/GuideView.swift
+@@ -851,7 +851,7 @@ package struct GuideView: View {
+         // D-44 (Apple 110): Search is its own page now; the rows are no longer filtered by channel name.
+         let search = ""
+         let onlyFavourites = filter == "favourites"
+-        let keys = Set(model.favourites.map(\.identityKey) + model.favourites.map(\.id))
++        let favourites = ChannelSet(model.favourites)
+         // C-AB: All leaves the account's hidden categories out (Favourites and a chosen category do not).
+         let hidden = app.hiddenCategories
+         // Small guides (and the very first rows) are filtered at once; a large
+@@ -859,7 +859,7 @@ package struct GuideView: View {
+         // newer inputs arrived meanwhile.
+         if rows.isEmpty || guide.count < GuideRowsInput.offMainThreshold {
+             rows = GuideRowFilter.rows(from: guide, categories: categories, search: search,
+-                                       onlyFavourites: onlyFavourites, favouriteKeys: keys, hidden: hidden)
++                                       onlyFavourites: onlyFavourites, favourites: favourites, hidden: hidden)
+             rowsWindow = window
+             rowsVersion += 1
+             return
+@@ -867,7 +867,7 @@ package struct GuideView: View {
+         rowsRefresh = Task { @MainActor in
+             let filtered = await Task.detached(priority: .userInitiated) {
+                 GuideRowFilter.rows(from: guide, categories: categories, search: search,
+-                                    onlyFavourites: onlyFavourites, favouriteKeys: keys, hidden: hidden)
++                                    onlyFavourites: onlyFavourites, favourites: favourites, hidden: hidden)
+             }.value
+             guard !Task.isCancelled, lastRowsInput == input else { return }
+             rowsRefresh = nil
+@@ -1102,7 +1102,8 @@ package struct GuideView: View {
+         case .recordEvery:
+             guard let programme = target.programme else { return .stays(error: nil) }
+             guard await model.addRule(RuleBody(kind: "series", match: programme.title, sourceId: channel.sourceId,
+-                                               channelId: channel.rawID, channelName: channel.name, newOnly: true)) else {
++                                               channelId: channel.rawID, channelName: channel.name, newOnly: true,
++                                               stableId: channel.stableId)) else {
+                 return .stays(error: model.actionError ?? "The rule could not be added.")
+             }
+             return .closes {}
+diff --git a/PigKit/Sources/PigBase/APIClient.swift b/PigKit/Sources/PigBase/APIClient.swift
+index 9e7485a..e85cf62 100644
+--- a/PigKit/Sources/PigBase/APIClient.swift
++++ b/PigKit/Sources/PigBase/APIClient.swift
+@@ -252,6 +252,19 @@ final package class APIClient {
+                let code = serverError?.code, ["cancelling", "slotTaken"].contains(code) {
+                 throw PigTVError.scheduleRefused(code: code, scheduleId: serverError?.scheduleId)
+             }
++            // #479 (C-M since 1154): a schedule or series rule that names its channel by identity is refused, with nothing
++            // made, when that channel has left the list, and answers 503 while its playlist is being read again.
++            if method == "POST", path == "recordings/schedule", response.statusCode == 409, serverError?.code == "channel_gone" {
++                throw PigTVError.serverMessage(PageWords.channelGoneText, status: 409)
++            }
++            if method == "POST", path == "recordings/rules", response.statusCode == 400,
++               serverError?.error == "that channel is not in the playlist" {
++                throw PigTVError.serverMessage(PageWords.channelGoneText, status: 400)
++            }
++            if method == "POST", ["recordings/schedule", "recordings/rules"].contains(path), response.statusCode == 503,
++               serverError?.error != nil {
++                throw PigTVError.serverMessage(PageWords.listUpdatingText, status: 503)
++            }
+             // C-M since 0444: a padding change the server refuses (400 a bad value, 409 not now) says why, in its words.
+             // #329: so is a move ("Record on B instead") it refuses.
+             if method == "PUT" || (method == "POST" && path.hasSuffix("/move")), path.hasPrefix("recordings/scheduled/"),
+diff --git a/PigKit/Sources/PigBase/DVRModels.swift b/PigKit/Sources/PigBase/DVRModels.swift
+index bc725c8..4f6ae7f 100644
+--- a/PigKit/Sources/PigBase/DVRModels.swift
++++ b/PigKit/Sources/PigBase/DVRModels.swift
+@@ -499,6 +499,9 @@ nonisolated package struct ScheduleBody: Encodable, Sendable {
+     package let postBufferMin: Int?
+     /// C-M since 0440 (#217): the Sport card's game (its `id`), so the recording stops when the game ends. nil: left out.
+     package var gameId: String? = nil
++    /// #479 (server 1154): the channel's own identity, which decides over `channelItemId`, a position another channel may
++    /// have taken since; left out when not known.
++    package var stableId: String? = nil
+ 
+     package init(
+         sourceId: Int,
+@@ -511,8 +514,10 @@ nonisolated package struct ScheduleBody: Encodable, Sendable {
+         programEnd: Double,
+         preBufferMin: Int?,
+         postBufferMin: Int?,
+-        gameId: String? = nil
++        gameId: String? = nil,
++        stableId: String? = nil
+     ) {
++        self.stableId = stableId
+         self.sourceId = sourceId
+         self.channelItemId = channelItemId
+         self.channelName = channelName
+@@ -737,6 +742,8 @@ nonisolated package struct RuleBody: Encodable, Sendable {
+     /// server is never sent them (nil fields are left out of the body).
+     package var espnId: String? = nil
+     package var league: String? = nil
++    /// #479 (server 1154), `series`: the channel's own identity, which decides over `channelId`; left out when not known.
++    package var stableId: String? = nil
+ 
+     package init(
+         kind: String,
+@@ -750,8 +757,10 @@ nonisolated package struct RuleBody: Encodable, Sendable {
+         sport: String? = nil,
+         gameId: String? = nil,
+         espnId: String? = nil,
+-        league: String? = nil
++        league: String? = nil,
++        stableId: String? = nil
+     ) {
++        self.stableId = stableId
+         self.kind = kind
+         self.match = match
+         self.sourceId = sourceId
+@@ -799,8 +808,11 @@ nonisolated package struct FavouriteBody: Encodable, Sendable {
+     package let sourceId: Int
+     package let itemId: String
+     package let itemType = "channel"
++    /// #646: the channel's own identity, which decides over `itemId`; left out when not known.
++    package var stableId: String? = nil
+ 
+-    package init(sourceId: Int, itemId: String) {
++    package init(sourceId: Int, itemId: String, stableId: String? = nil) {
++        self.stableId = stableId
+         self.sourceId = sourceId
+         self.itemId = itemId
+     }
+@@ -907,13 +919,15 @@ nonisolated package enum GuideNavigation {
+     package static func trimmed(_ programmes: [GuideProgramme], keepFrom: Date) -> [GuideProgramme] {
+         programmes.filter { $0.end > keepFrom }
+     }
+-    /// #360 (G7, C3): a forward extension's slice (programmes by channel id) merged into every row and the past trimmed,
++    /// #646: a row takes the slice's programmes of its own channel, by identity (the list may have been put in another order
++    /// since the row was loaded); a channel the slice names without an identity is under its position.
++    /// #360 (G7, C3): a forward extension's slice (programmes by channel identity) merged into every row and the past trimmed,
+     /// as one pure step on value copies, so `BrowseModel.extendGuideForward` runs it off the main actor.
+     package static func extended(_ guide: [GuideChannel], with slice: [String: [GuideProgramme]], keepFrom: Date) -> [GuideChannel] {
+         var updated = guide
+         for index in updated.indices {
+             var programmes = updated[index].programmes
+-            if let additions = slice[updated[index].id] {
++            if let additions = slice[updated[index].identityKey] ?? slice[updated[index].id] {
+                 programmes = mergeProgrammes(programmes, adding: additions)
+             }
+             updated[index] = updated[index].withProgrammes(trimmed(programmes, keepFrom: keepFrom))
+@@ -1026,3 +1040,28 @@ nonisolated extension RecordingRule {
+         return gameId
+     }
+ }
++
++/// #646: a set of channels to look others up in, by `Channel.isSame`'s rule: the stable identity when both have one, else the
++/// position (which another channel may have taken since, so it decides only for a channel without an identity).
++nonisolated package struct ChannelSet: Equatable, Sendable {
++    /// Each channel's own key: its identity, or its position when it has none.
++    private var keys = Set<String>()
++    /// The positions of those that have an identity.
++    private var positions = Set<String>()
++    package var isEmpty: Bool { keys.isEmpty }
++
++    package init() {}
++    @MainActor package init(_ channels: some Sequence<Channel>) { for channel in channels { add(id: channel.id, identityKey: channel.identityKey) } }
++    package init(_ rows: some Sequence<GuideChannel>) { for row in rows { add(id: row.id, identityKey: row.identityKey) } }
++
++    private mutating func add(id: String, identityKey: String) {
++        keys.insert(identityKey)
++        if identityKey != id { positions.insert(id) }
++    }
++
++    @MainActor package func contains(_ channel: Channel) -> Bool { contains(id: channel.id, identityKey: channel.identityKey) }
++    package func contains(_ row: GuideChannel) -> Bool { contains(id: row.id, identityKey: row.identityKey) }
++    private func contains(id: String, identityKey: String) -> Bool {
++        keys.contains(identityKey) || (identityKey == id ? positions.contains(id) : keys.contains(id))
++    }
++}
+diff --git a/PigKit/Sources/PigBase/Models.swift b/PigKit/Sources/PigBase/Models.swift
+index 8f9f25d..36015a1 100644
+--- a/PigKit/Sources/PigBase/Models.swift
++++ b/PigKit/Sources/PigBase/Models.swift
+@@ -176,7 +176,20 @@ package struct Channel: Decodable, Identifiable, Equatable {
+     // Durable local key: the reorder-stable identity when the server sends
+     // one, else the position-based id. Also equal for every listing of a
+     // channel that appears in several categories.
+-    package var identityKey: String { stableId.map { "\(sourceId):s:\($0)" } ?? id }
++    package var identityKey: String { stableId.map { Self.identityKey(sourceId: sourceId, stableId: $0) } ?? id }
++    package static func identityKey(sourceId: Int, stableId: String) -> String { "\(sourceId):s:\(stableId)" }
++    /// #646: the same channel, wherever each was listed: by the stable identity when both have one, else by the position.
++    package func isSame(as other: Channel) -> Bool {
++        guard stableId != nil, other.stableId != nil else { return id == other.id }
++        return identityKey == other.identityKey
++    }
++    /// #646: the same listing of the same channel: a position that another channel has taken since is not.
++    package func isSameListing(as other: Channel) -> Bool { id == other.id && isSame(as: other) }
++    /// #646: the same rule for a guide row.
++    package func isSame(as row: GuideChannel) -> Bool {
++        guard stableId != nil, row.stableId != nil else { return id == row.id }
++        return identityKey == row.identityKey
++    }
+     package enum CodingKeys: String, CodingKey {
+         case rawID = "id", sourceId, name, logo, category, now, next, stableId, number, unavailable, measured
+     }
+@@ -468,6 +481,9 @@ package struct ResolveBody: Encodable {
+     /// #348: the C-I event id of the game the play came from (a Sport card, Watch another channel, the hero); absent
+     /// otherwise. The server uses it only when that event is live and lists the channel.
+     package var eventId: String? = nil
++    /// #646 (server 1136, #377): the channel's own identity, which decides over `channelId`, a position another channel may
++    /// have taken since; absent when the app does not know it.
++    package var stableId: String? = nil
+ 
+     package init(
+         sourceId: Int,
+@@ -475,8 +491,10 @@ package struct ResolveBody: Encodable {
+         capabilities: [String: Bool],
+         force: Bool = false,
+         audioEncode: Bool? = nil,
+-        eventId: String? = nil
++        eventId: String? = nil,
++        stableId: String? = nil
+     ) {
++        self.stableId = stableId
+         self.sourceId = sourceId
+         self.channelId = channelId
+         self.capabilities = capabilities
+diff --git a/PigKit/Sources/PigBase/PageState.swift b/PigKit/Sources/PigBase/PageState.swift
+index a4c5a61..f30ef9e 100644
+--- a/PigKit/Sources/PigBase/PageState.swift
++++ b/PigKit/Sources/PigBase/PageState.swift
+@@ -326,6 +326,10 @@ nonisolated package enum PageWords {
+     package static let bookingMovedText = "This recording is set for a different time now. Open this again to see it, or cancel it in Recordings first."
+     package static let bindingChangedText = "This recording can’t be matched to its channel now. Try again once the guide has loaded."
+     package static let cancellingLabel = "Cancelling the earlier recording"
++    /// #479: the channel to record has left the channel list since the page was loaded (nothing was made).
++    package static let channelGoneText = "This channel is no longer in the channel list, so nothing was scheduled. Refresh, then choose another channel."
++    /// #479: nothing was made because the server is reading its lists again.
++    package static let listUpdatingText = "Your server is updating its lists, so nothing was scheduled. Try again in a moment."
+     package static let cancellingEarlierText = "The earlier recording is still being cancelled. Try again once it has gone."
+     /// 1.6.2 (item 29, #329): Record on another channel of a game whose recording has started (it is never stopped to move).
+     package static func cannotMoveRecordingText(_ channel: String?) -> String {
+diff --git a/PigKit/Sources/PigShared/TopShelfSnapshot.swift b/PigKit/Sources/PigShared/TopShelfSnapshot.swift
+index a0b3658..03df1e0 100644
+--- a/PigKit/Sources/PigShared/TopShelfSnapshot.swift
++++ b/PigKit/Sources/PigShared/TopShelfSnapshot.swift
+@@ -43,6 +43,9 @@ nonisolated public struct TopShelfSnapshot: Codable, Equatable, Sendable {
+         /// in the App Group's `Library/Caches/topshelf/`. Absent in older
+         /// snapshots and when rendering failed (the logo URL is used then).
+         public var cards: [Card]? = nil
++        /// #646: the channel's own identity, for the play link: `id` is a position in the provider's list, which another
++        /// channel may have by the time it is pressed. Absent in older snapshots and from an older server.
++        public var stableId: String? = nil
+ 
+         /// The item's title: the channel name. Build 29 dropped the "503 · "
+         /// prefix (Mark: channel numbers are not important to him); the number
+@@ -54,7 +57,7 @@ nonisolated public struct TopShelfSnapshot: Codable, Equatable, Sendable {
+             programmes.first { $0.start <= date && date < $0.end }
+         }
+ 
+-        public var playURL: URL { PigTVLink.playURL(sourceId: sourceId, id: id, name: name, number: number) }
++        public var playURL: URL { PigTVLink.playURL(sourceId: sourceId, id: id, name: name, number: number, stableId: stableId) }
+ 
+         /// The card for `date`: the one drawn for the programme on then, or
+         /// the channel's own card (no programme) when there is one.
+@@ -83,8 +86,10 @@ nonisolated public struct TopShelfSnapshot: Codable, Equatable, Sendable {
+             number: Int? = nil,
+             logo: URL? = nil,
+             programmes: [Slot],
+-            cards: [Card]? = nil
++            cards: [Card]? = nil,
++            stableId: String? = nil
+         ) {
++            self.stableId = stableId
+             self.id = id
+             self.sourceId = sourceId
+             self.name = name
+@@ -161,8 +166,11 @@ nonisolated public struct TopShelfSnapshot: Codable, Equatable, Sendable {
+             public var id: String
+             public var name: String
+             public var number: Int?
++            /// #646: as `Entry.stableId`.
++            public var stableId: String? = nil
+ 
+-            public init(sourceId: Int, id: String, name: String, number: Int? = nil) {
++            public init(sourceId: Int, id: String, name: String, number: Int? = nil, stableId: String? = nil) {
++                self.stableId = stableId
+                 self.sourceId = sourceId
+                 self.id = id
+                 self.name = name
+@@ -190,7 +198,8 @@ nonisolated public struct TopShelfSnapshot: Codable, Equatable, Sendable {
+         /// Play: the best channel; without one, the game.
+         public var playURL: URL {
+             guard let channel else { return gameURL }
+-            return PigTVLink.playURL(sourceId: channel.sourceId, id: channel.id, name: channel.name, number: channel.number)
++            return PigTVLink.playURL(sourceId: channel.sourceId, id: channel.id, name: channel.name, number: channel.number,
++                                     stableId: channel.stableId)
+         }
+ 
+         /// The game's card in the app.
+@@ -438,7 +447,8 @@ nonisolated public enum TopShelfLog {
+     public static let logger = Logger(subsystem: subsystem, category: Bundle.main.bundleIdentifier ?? "unknown")
+ }
+ 
+-/// `pigtv://play?sourceId=…&id=…[&name=…&number=…]`: from Top Shelf items.
++/// `pigtv://play?sourceId=…&id=…[&name=…&number=…&stableId=…]`: from Top Shelf items. `stableId` (#646) names the channel
++/// itself, wherever the provider lists it now; a link without one (from an older snapshot) names its position.
+ /// Name and number let the app build a channel when
+ /// the guide has not loaded yet.
+ nonisolated public enum PigTVLink {
+@@ -449,17 +459,20 @@ nonisolated public enum PigTVLink {
+         public var id: String
+         public var name: String?
+         public var number: Int?
+-        /// The app's channel identity ("sourceId:id").
++        public var stableId: String? = nil
++        /// The channel's position in the app ("sourceId:id").
+         public var channelKey: String { "\(sourceId):\(id)" }
+     }
+ 
+-    public static func playURL(sourceId: Int, id: String, name: String? = nil, number: Int? = nil) -> URL {
++    public static func playURL(sourceId: Int, id: String, name: String? = nil, number: Int? = nil,
++                               stableId: String? = nil) -> URL {
+         var parts = URLComponents()
+         parts.scheme = scheme
+         parts.host = "play"
+         var items = [URLQueryItem(name: "sourceId", value: String(sourceId)), URLQueryItem(name: "id", value: id)]
+         if let name { items.append(URLQueryItem(name: "name", value: name)) }
+         if let number { items.append(URLQueryItem(name: "number", value: String(number))) }
++        if let stableId { items.append(URLQueryItem(name: "stableId", value: stableId)) }
+         parts.queryItems = items
+         // `+` is legal in a query but read as a space by some parsers; encode it.
+         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+@@ -500,7 +513,7 @@ nonisolated public enum PigTVLink {
+         guard let sourceText = value("sourceId"), let sourceId = Int(sourceText), let id = value("id") else { return nil }
+         let number = value("number").flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
+         let name = value("name").map { String($0.prefix(200)) }
+-        return Play(sourceId: sourceId, id: id, name: name, number: number)
++        return Play(sourceId: sourceId, id: id, name: name, number: number, stableId: value("stableId"))
+     }
+ }
+ 
+diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
+index e00b4b2..bdb57f4 100644
+--- a/PigKit/Sources/PigState/AppModel.swift
++++ b/PigKit/Sources/PigState/AppModel.swift
+@@ -105,10 +105,10 @@ final package class AppModel: ChangeSuppressing {
+     /// #372 (Codex review of 404): the channels channel up/down, the player's list and Go to number go
+     /// through: the zap list in its order without the channels the guide now draws as section headings (a row saved
+     /// from the small first page can turn into one once the whole guide arrives), else the guide's own playable rows.
+-    /// The heading ids are found once per change of the guide (`BrowseModel.guideHeadingIDs`), never per press.
++    /// The headings are found once per change of the guide (`BrowseModel.guideHeadings`), never per press.
+     package var playerZapList: [Channel] {
+-        let headings = browse?.guideHeadingIDs ?? []
+-        let saved = headings.isEmpty ? zapList : zapList.filter { !headings.contains($0.id) }
++        let headings = browse?.guideHeadings ?? ChannelSet()
++        let saved = headings.isEmpty ? zapList : zapList.filter { !headings.contains($0) }
+         if !saved.isEmpty { return saved }
+         return browse.map { model in model.playableChannels(model.guide) } ?? []
+     }
+@@ -726,22 +726,23 @@ final package class AppModel: ChangeSuppressing {
+     /// The channel a link names: the guide's row when loaded, else one built
+     /// from the link's own fields.
+     package func channel(for link: PigTVLink.Play) -> Channel {
+-        if let row = browse?.guideChannel(id: link.channelKey), let browse { return browse.asChannel(row) }
+-        if let favourite = browse?.favourites.first(where: { $0.id == link.channelKey }) { return favourite }
+-        return Channel(rawID: link.id, sourceId: link.sourceId, name: link.name ?? "Channel", logo: nil,
+-                       category: nil, now: nil, next: nil, number: link.number)
++        let named = Channel(rawID: link.id, sourceId: link.sourceId, name: link.name ?? "Channel", logo: nil,
++                            category: nil, now: nil, next: nil, stableId: link.stableId, number: link.number)
++        // #646: by the channel's own identity when the link has it: its position may be another channel's by now.
++        if let browse, let row = browse.guideRow(id: named.id, identityKey: named.identityKey) { return browse.asChannel(row) }
++        return browse?.favourites.first { $0.isSame(as: named) } ?? named
+     }
+ 
+     private func play(_ link: PigTVLink.Play) {
+         // #372 (Codex check of 415): a link to a channel the loaded guide draws as a heading changes nothing: not the
+         // zap list (nor with it the live games list), not a Start over hand-off.
+-        if browse?.isGuideHeading(id: link.channelKey) == true { return }
++        if browse?.guideHeadings.contains(self.channel(for: link)) == true { return }
+         if afterStartOverRelease({ $0.play(link) }) { return }
+         let channel = channel(for: link)
+         // #13: a Top Shelf channel zaps through the guide, not whatever list the last play left behind.
+         zapList = []
+         if let shownPlayback {
+-            if shownPlayback.channel.id != channel.id { switchPlayback(to: channel) }
++            if !shownPlayback.channel.isSame(as: channel) { switchPlayback(to: channel) }
+         } else {
+             playOverCovers { $0.beginPlayback(channel) }
+         }
+@@ -848,7 +849,7 @@ final package class AppModel: ChangeSuppressing {
+     package func beginPlayback(_ channel: Channel, origin: String? = nil, airing: FeedAiring? = nil) {
+         // #372 (Codex sign-off of 405): never a channel the loaded guide draws as a section heading, whichever page asked
+         // (the Guide's own Search host and its detail pages called this without the check).
+-        if browse?.isGuideHeading(id: channel.id) == true { return }
++        if browse?.guideHeadings.contains(channel) == true { return }
+         if afterStartOverRelease({ $0.beginPlayback(channel, origin: origin, airing: airing) }) { return }
+         cancelHandoff() // #178: whatever starts now wins over a play still waiting for pages to close
+         guard closingPlayback != nil || (!playbackBusy && currentPlayback == nil), !sessionEnding, let client else { return }
+@@ -909,14 +910,14 @@ final package class AppModel: ChangeSuppressing {
+                         onSwitch: (@MainActor () -> Void)? = nil) -> Bool {
+         // #372 (Codex check of 412): a switch from an active player (a Top Shelf link, Last channel) refuses a heading too,
+         // before anything changes: the current play goes on.
+-        if browse?.isGuideHeading(id: channel.id) == true { return false }
++        if browse?.guideHeadings.contains(channel) == true { return false }
+         // Codex sign-off of 408: a switch waiting for a Start over's release keeps what a switch keeps: the channel it
+         // leaves (Last channel), the zap list and the Sport play (its event id), put back only if it still owns the
+         // hand-off when it runs (endPlayback clears them).
+         if let leaving = currentPlayback, startOverRelease != nil {
+             let left = leaving.channel, list = zapList, sport = sportPlay, origin = origin ?? leaving.origin
+             if afterStartOverRelease(needsRelease: true, { app in
+-                if left.id != channel.id {
++                if !left.isSameListing(as: channel) {
+                     app.previousChannel = left
+                     app.zapList = list
+                     app.sportPlay = sport
+@@ -931,7 +932,7 @@ final package class AppModel: ChangeSuppressing {
+         }) { return true }
+         cancelHandoff() // #178
+         // #613: only from a play on screen: a switch opens no player.
+-        guard let old = shownPlayback, let client, old.channel.id != channel.id, !sessionEnding else { return false }
++        guard let old = shownPlayback, let client, !old.channel.isSameListing(as: channel), !sessionEnding else { return false }
+         previousChannel = old.channel
+         previousContext = leavingContext ?? PlayContext(channelID: old.channel.id, sportPlay: sportPlay, zapList: zapList)
+         leavingContext = nil
+@@ -975,7 +976,7 @@ final package class AppModel: ChangeSuppressing {
+     /// built (Codex review of 320: the server filters on `eventId` exactly, so a made-up one would lose its own
+     /// inference).
+     package static func fallbackEventID(sportPlay: SportPlay?, zapList: [Channel], channel: Channel) -> String? {
+-        guard let sportPlay, zapList.contains(where: { $0.id == channel.id || $0.identityKey == channel.identityKey })
++        guard let sportPlay, zapList.contains(where: { $0.isSame(as: channel) })
+         else { return nil }
+         return sportPlay.serverEventID
+     }
+@@ -1048,7 +1049,7 @@ final package class AppModel: ChangeSuppressing {
+     package func goToChannel(numberText: String) -> Bool {
+         guard let number = Int(numberText.trimmingCharacters(in: .whitespacesAndNewlines)), number > 0,
+               let channel = channel(number: number) else { return false }
+-        if channel.id != currentPlayback?.channel.id { switchPlayback(to: channel) }
++        if currentPlayback?.channel.isSameListing(as: channel) != true { switchPlayback(to: channel) }
+         return true
+     }
+ 
+@@ -1057,7 +1058,7 @@ final package class AppModel: ChangeSuppressing {
+         // #372: never onto a divider channel (the Guide's section headings).
+         let list = playerZapList
+         guard !list.isEmpty else { return }
+-        let index = list.firstIndex { $0.id == current.id } ?? -1
++        let index = PlayerChannels.index(of: current, in: list) ?? -1
+         let next = list[((index + step) % list.count + list.count) % list.count]
+         switchPlayback(to: next)
+     }
+@@ -1088,7 +1089,7 @@ final package class AppModel: ChangeSuppressing {
+         #endif
+         if pendingWatch?.eventID == event.id || askedWatch?.event.id == event.id { cancelPendingWatch() }
+         // 1.10.0 (Codex): the game and list the switch leaves, for the iPad's Last channel.
+-        if let shownPlayback, shownPlayback.channel.id != chosen.id {
++        if let shownPlayback, !shownPlayback.channel.isSameListing(as: chosen) {
+             leavingContext = PlayContext(channelID: shownPlayback.channel.id, sportPlay: sportPlay, zapList: zapList)
+         }
+         zapList = channels
+@@ -1104,7 +1105,7 @@ final package class AppModel: ChangeSuppressing {
+         let bounded = pick?.feed ?? (withinAiring ? channel : nil)
+         let airing = bounded.map { FeedAiring(start: event.start(on: $0), end: event.end(on: $0)) }
+         if let shownPlayback {
+-            if shownPlayback.channel.id != chosen.id { switchPlayback(to: chosen, origin: origin, airing: airing) }
++            if !shownPlayback.channel.isSameListing(as: chosen) { switchPlayback(to: chosen, origin: origin, airing: airing) }
+         } else {
+             beginPlayback(chosen, origin: origin, airing: airing)
+         }
+@@ -1116,7 +1117,7 @@ final package class AppModel: ChangeSuppressing {
+             // with no automatic step-down.
+             model.stepDown = pick.stepDown.compactMap { feed -> PlaybackModel.StepDownFeed? in
+                 let channel = browse.playable(feed)
+-                guard !browse.isGuideHeading(id: channel.id) else { return nil } // #372: never a section heading
++                guard !browse.guideHeadings.contains(channel) else { return nil } // #372: never a section heading
+                 return PlaybackModel.StepDownFeed(channel: channel, programmes: browse.programmes(for: channel),
+                                                   start: event.start(on: feed), end: event.end(on: feed))
+             }
+diff --git a/PigKit/Sources/PigState/BrowseModel.swift b/PigKit/Sources/PigState/BrowseModel.swift
+index 078af2e..e414ee7 100644
+--- a/PigKit/Sources/PigState/BrowseModel.swift
++++ b/PigKit/Sources/PigState/BrowseModel.swift
+@@ -86,8 +86,8 @@ final package class BrowseModel {
+     package func programmesNow(on row: GuideChannel, of channel: Channel) -> [GuideProgramme] { guideData.programmesNow(on: row, of: channel) }
+     package func asChannel(_ channel: GuideChannel) -> Channel { guideData.asChannel(channel) }
+     package func playableChannels(_ rows: [GuideChannel]) -> [Channel] { guideData.playableChannels(rows) }
+-    package var guideHeadingIDs: Set<String> { guideData.guideHeadingIDs }
+     package func isGuideHeading(id: String) -> Bool { guideData.isGuideHeading(id: id) }
++    package var guideHeadings: ChannelSet { guideData.guideHeadings }
+     package func number(for channel: GuideChannel) -> Int? { guideData.number(for: channel) }
+     package func isFlaky(_ channel: GuideChannel) -> Bool { guideData.isFlaky(channel) }
+     package func quality(of channel: GuideChannel) -> SportQuality? { guideData.quality(of: channel) }
+@@ -97,6 +97,8 @@ final package class BrowseModel {
+     package func logo(for channel: Channel) -> String? { guideData.logo(for: channel) }
+     package var guideState: PageState { guideData.guideState }
+     package func guideRow(id: String, identityKey: String) -> GuideChannel? { guideData.guideRow(id: id, identityKey: identityKey) }
++    package func guideRow(for channel: GuideChannel) -> GuideChannel? { guideData.guideRow(for: channel) }
++    package func programmes(of channel: GuideChannel) -> [GuideProgramme] { guideData.programmes(of: channel) }
+     package var guideCategoriesEnabled: Bool { guideData.guideCategoriesEnabled }
+     package var guideCategories: GuideCategoriesModel { guideData.guideCategories }
+     #if DEBUG
+@@ -285,7 +287,7 @@ final package class BrowseModel {
+     package func playable(_ channel: SportEventChannel) -> Channel {
+         let row = guideRow(id: channel.id, identityKey: channel.identityKey)
+         return Channel(rawID: channel.rawID, sourceId: channel.sourceId, name: channel.name, logo: logo(for: channel),
+-                       category: row?.category, now: nil, next: nil, stableId: channel.stableId ?? row?.stableId,
++                       category: row?.category, now: nil, next: nil, stableId: channel.stableId,
+                        number: channel.number ?? row?.number, measured: channel.measured ?? row?.measured?.known,
+                        serverQuality: channel.quality) // Codex R1 #8: the player's Quality list reads as Record's
+     }
+@@ -306,12 +308,12 @@ final package class BrowseModel {
+     // Matched on the stable identity (server 0097): one favourite covers every
+     // listing of a cross-listed channel, as it does on the server.
+     package func isFavourite(_ channel: Channel) -> Bool {
+-        favourites.contains { $0.identityKey == channel.identityKey || $0.id == channel.id }
++        favourites.contains { $0.isSame(as: channel) }
+     }
+ 
+     /// The same for a guide row (Q1 A, D-85: the guide's channel column marks favourites).
+     package func isFavourite(_ channel: GuideChannel) -> Bool {
+-        favourites.contains { $0.identityKey == channel.identityKey || $0.id == channel.id }
++        favourites.contains { $0.isSame(as: channel) }
+     }
+ 
+     // Used by the player's action row; the favourites list is reloaded so the
+@@ -319,7 +321,7 @@ final package class BrowseModel {
+     package func setFavourite(_ channel: Channel, _ value: Bool) async -> Bool {
+         do {
+             let result: ActionResult = try await client.request("favorites", method: value ? "POST" : "DELETE",
+-                body: FavouriteBody(sourceId: channel.sourceId, itemId: channel.rawID))
++                body: FavouriteBody(sourceId: channel.sourceId, itemId: channel.rawID, stableId: channel.stableId))
+             guard result.success else { return false }
+             await loadFavourites()
+             return true
+diff --git a/PigKit/Sources/PigState/PlaybackModel.swift b/PigKit/Sources/PigState/PlaybackModel.swift
+index cb7e925..addf7bb 100644
+--- a/PigKit/Sources/PigState/PlaybackModel.swift
++++ b/PigKit/Sources/PigState/PlaybackModel.swift
+@@ -620,7 +620,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+                 let decision: PlaybackDecision = try await client.request("playback/resolve", method: "POST",
+                     body: ResolveBody(sourceId: channel.sourceId, channelId: channel.rawID,
+                         capabilities: PlaybackCapabilities.current(), force: forcing,
+-                        audioEncode: audioEncode ? true : nil, eventId: eventID))
++                        audioEncode: audioEncode ? true : nil, eventId: eventID, stableId: channel.stableId))
+                 resolving = false
+                 PigTVSignpost.event("LiveResolveResponse")
+                 sessionID = decision.sessionId
+@@ -628,7 +628,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+                 guard !ended else { return }
+                 if let fallback = decision.fallback { adopt(fallback) }
+                 // 1.12.0 Codex R1 #6: the feed the server is playing (a fallback's included) is never stepped to again.
+-                stepDown.removeAll { $0.channel.id == channel.id }
++                stepDown.removeAll { $0.channel.isSame(as: channel) }
+                 addressing = true
+                 let url = try client.playbackURL(decision.url)
+                 addressing = false
+@@ -719,8 +719,10 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+     /// #348: the server played `fallback.to` instead of the channel asked for (its placeholder): the player takes that
+     /// channel's identity (name, logo, guide, favourite, the next resolve) and says so.
+     package func adopt(_ fallback: ResolveFallback) {
+-        guard fallback.toChannelID != channel.id else { return }
+         let to = fallback.to
++        // #646: the channel asked for itself; not one that has its old position now.
++        let sameIdentity = to.stableId == nil || channel.stableId == nil || to.stableId == channel.stableId
++        guard fallback.toChannelID != channel.id || !sameIdentity else { return }
+         let found = fallbackChannel?(to)
+         channel = found?.0 ?? Channel(rawID: to.id ?? "", sourceId: to.sourceId ?? 0, name: to.name, logo: nil,
+                                       category: nil, now: nil, next: nil, stableId: to.stableId)
+diff --git a/PigKit/Sources/PigState/PlayerShared+PigState.swift b/PigKit/Sources/PigState/PlayerShared+PigState.swift
+index e0c1af3..74ca7d5 100644
+--- a/PigKit/Sources/PigState/PlayerShared+PigState.swift
++++ b/PigKit/Sources/PigState/PlayerShared+PigState.swift
+@@ -357,3 +357,17 @@ nonisolated package enum LivePause {
+         return nil
+     }
+ }
++
++/// Where a playing channel is in a list the player steps through.
++package enum PlayerChannels {
++    /// Its own listing, else (#646: the list was read since, in another order) the channel itself wherever it is now.
++    package static func index(of channel: Channel, in list: [Channel]) -> Int? {
++        list.firstIndex { $0.isSameListing(as: channel) } ?? list.firstIndex { $0.isSame(as: channel) }
++    }
++
++    /// Whether the row at `index` is the one that `channel`, playing, is marked on: one row, wherever the channel is now.
++    package static func isPlaying(_ index: Int, in list: [Channel], playing channel: Channel) -> Bool {
++        list.indices.contains(index) && list[index].isSame(as: channel)
++            && (list[index].id == channel.id || Self.index(of: channel, in: list) == index)
++    }
++}
+diff --git a/PigKit/Sources/PigState/ProgrammeMenu+PigState.swift b/PigKit/Sources/PigState/ProgrammeMenu+PigState.swift
+index ace1b0a..e05abee 100644
+--- a/PigKit/Sources/PigState/ProgrammeMenu+PigState.swift
++++ b/PigKit/Sources/PigState/ProgrammeMenu+PigState.swift
+@@ -45,7 +45,7 @@ extension BrowseModel {
+         if title == plain(programme.title) {
+             // A card opened before the guide was read again shows the episode that was here (Codex, round 2's check, high).
+             // By the channel's own identity: a playlist put in another order gives it another id.
+-            let current = guide.first { $0.identityKey == channel.identityKey } ?? guide.first { $0.id == channel.id }
++            let current = guideRow(for: channel)
+             if let now = current?.programmes
+                 .first(where: { Int64($0.startTime) == Int64(programme.startTime) }), !Self.sameEpisode(now, programme) { return true }
+             // The first list has nothing to compare with: read well after the guide, any of its bookings may have moved since.
+@@ -53,7 +53,7 @@ extension BrowseModel {
+             guard fromCache || recordingStore.movedStarts[schedule.id].map({ $0 > guideLoadedAt ?? .distantPast }) == true
+                     || guideLoadedAt.map({ recordingStore.firstListed[schedule.id] ?? $0 > $0.addingTimeInterval(120) }) == true else { return false }
+         }
+-        let listed = channel.programmes.isEmpty ? guide.first { $0.id == channel.id }?.programmes ?? [] : channel.programmes
++        let listed = channel.programmes.isEmpty ? programmes(of: channel) : channel.programmes
+         return listed.contains {
+             plain($0.title) == title && Int64($0.startTime) != Int64(programme.startTime)
+                 && abs($0.startTime - programme.startTime) <= Self.followsWithin
+diff --git a/PigKit/Sources/PigState/TopShelfCards.swift b/PigKit/Sources/PigState/TopShelfCards.swift
+index 60e08ad..b6a5f8c 100644
+--- a/PigKit/Sources/PigState/TopShelfCards.swift
++++ b/PigKit/Sources/PigState/TopShelfCards.swift
+@@ -497,8 +497,10 @@ extension BrowseModel {
+         var sources: [String: String] = [:]
+         for entry in snapshot.channels {
+             let key = "\(entry.sourceId):\(entry.id)"
+-            if !guideIsPreview, let row = guideChannel(id: key), let logo = logo(for: row) { sources[key] = logo }
+-            else if let favourite = favourites.first(where: { $0.id == key }), let logo = logo(for: favourite) { sources[key] = logo }
++            let identity = entry.stableId.map { Channel.identityKey(sourceId: entry.sourceId, stableId: $0) } ?? key // #646
++            if !guideIsPreview, let row = guideRow(id: key, identityKey: identity), let logo = logo(for: row) { sources[key] = logo }
++            else if let favourite = favourites.first(where: { $0.identityKey == identity }) ?? favourites.first(where: { $0.id == key && $0.stableId == nil }),
++                    let logo = logo(for: favourite) { sources[key] = logo }
+         }
+         return sources
+     }
+diff --git a/PigKit/Sources/PigState/TopShelfExport.swift b/PigKit/Sources/PigState/TopShelfExport.swift
+index c217dc5..5d05937 100644
+--- a/PigKit/Sources/PigState/TopShelfExport.swift
++++ b/PigKit/Sources/PigState/TopShelfExport.swift
+@@ -105,7 +105,8 @@ nonisolated package enum TopShelfGames {
+             id: row.id, title: row.title, league: row.league, clock: row.clock,
+             sides: row.sides?.map { TopShelfSnapshot.Game.Side(name: $0.name, code: $0.code, logo: $0.logo) },
+             scores: row.recording ? nil : scores, recording: row.recording,
+-            channel: best.map { TopShelfSnapshot.Game.Channel(sourceId: $0.sourceId, id: $0.rawID, name: $0.name, number: $0.number) })
++            channel: best.map { TopShelfSnapshot.Game.Channel(sourceId: $0.sourceId, id: $0.rawID, name: $0.name, number: $0.number,
++                                                                      stableId: $0.stableId) })
+     }
+ }
+ 
+@@ -133,12 +134,12 @@ extension BrowseModel {
+         // exported: with it on screen the snapshot is built as with no guide at all.
+         // #372: never a divider channel (the Guide's section headings), whether in the line-up or (Codex review of 404) a
+         // favourite saved before the Guide drew it as a heading; with only such favourites, the line-up's channels.
+-        let headings = guideHeadingIDs
+-        let rows = guideIsPreview ? [] : Array(guide.lazy.filter { !headings.contains($0.id) }.prefix(TopShelfSnapshot.limit))
+-        let favourites = headings.isEmpty ? self.favourites : self.favourites.filter { !headings.contains($0.id) }
++        let headings = guideHeadings
++        let rows = guideIsPreview ? [] : Array(guide.lazy.filter { !headings.contains($0) }.prefix(TopShelfSnapshot.limit))
++        let favourites = headings.isEmpty ? self.favourites : self.favourites.filter { !headings.contains($0) }
+         if !favourites.isEmpty {
+             let entries = favourites.prefix(TopShelfSnapshot.limit).map { favourite -> TopShelfSnapshot.Entry in
+-                if !guideIsPreview, let row = guideChannel(id: favourite.id) {
++                if !guideIsPreview, let row = guideRow(id: favourite.id, identityKey: favourite.identityKey) {
+                     let entry = topShelfEntry(row, now: now)
+                     if window <= now || !entry.programmes.isEmpty { return entry }
+                 }
+@@ -149,7 +150,8 @@ extension BrowseModel {
+                     .map { TopShelfSnapshot.Slot(title: $0.title, start: $0.start, end: $0.end) }
+                 return TopShelfSnapshot.Entry(id: favourite.rawID, sourceId: favourite.sourceId, name: favourite.name,
+                                               number: favourite.number,
+-                                              logo: absoluteLogo(logo(for: favourite)), programmes: slots)
++                                              logo: absoluteLogo(logo(for: favourite)), programmes: slots,
++                                              stableId: favourite.stableId)
+             }
+             return TopShelfSnapshot(kind: "favourites", channels: Array(entries), savedAt: now)
+         }
+@@ -174,7 +176,7 @@ extension BrowseModel {
+         let slots = [current, next].compactMap { $0 }
+             .map { TopShelfSnapshot.Slot(title: $0.title, start: $0.start, end: $0.end) }
+         return TopShelfSnapshot.Entry(id: row.rawID, sourceId: row.sourceId, name: row.name, number: number(for: row),
+-                                      logo: absoluteLogo(logo(for: row)), programmes: slots)
++                                      logo: absoluteLogo(logo(for: row)), programmes: slots, stableId: row.stableId)
+     }
+ 
+     /// The logo as an absolute http(s) URL (relative server paths resolved
+diff --git a/PigKit/Sources/PlayerUI/CustomPlayer.swift b/PigKit/Sources/PlayerUI/CustomPlayer.swift
+index 536bcae..f57cbf8 100644
+--- a/PigKit/Sources/PlayerUI/CustomPlayer.swift
++++ b/PigKit/Sources/PlayerUI/CustomPlayer.swift
+@@ -124,7 +124,7 @@ package struct CustomPlayerView: View {
+     // 1.12.0 (item 5, T5; Q9 C): a play from Sport has the live sport card's row (Quality, no Favourite).
+     private func buttons(at now: Date = Date()) -> PlayerButtons {
+         let startOver = startOverRecording(at: now) != nil, goLive = playback.behindLive || paused
+-        let lastChannel = app.previousChannel.map { $0.id != playback.channel.id } ?? false
++        let lastChannel = app.previousChannel.map { !$0.isSameListing(as: playback.channel) } ?? false
+         if gamesMode {
+             // 1.18.1 (#399 item 4, Q6 A): a single feed's Quality shows its quality only: no focus, no list.
+             return PlayerButtons.liveSport(startOver: startOver, goLive: goLive, tracks: playback.hasTrackChoice,
+@@ -187,7 +187,7 @@ package struct CustomPlayerView: View {
+             buttonCursor.open(in: buttons())
+             playback.refreshStartOverIfDue(browse: browse, infoOpened: true)
+             favourite = browse?.isFavourite(playback.channel) ?? false
+-            placeCursor(channels.firstIndex { $0.id == playback.channel.id } ?? 0)
++            placeCursor(PlayerChannels.index(of: playback.channel, in: channels) ?? 0)
+         }
+         // #132: the tuning card held focus until the first picture.
+         .onChange(of: playback.hasPlayed) { _, played in if played { focused = true } }
+@@ -412,7 +412,7 @@ package struct CustomPlayerView: View {
+             let target = channels[cursor]
+             setChrome(.hidden)
+             // Browsing never resolved media; only this choice switches, via the existing release-before-switch path.
+-            if target.id != playback.channel.id { app.switchPlayback(to: target) }
++            if !PlayerChannels.isPlaying(cursor, in: channels, playing: playback.channel) { app.switchPlayback(to: target) }
+         case .tracks:
+             // Apply the track but keep the card open so audio and subtitles can both be set; Back closes it.
+             guard allTracks.indices.contains(trackCursor) else { return }
+@@ -472,7 +472,7 @@ package struct CustomPlayerView: View {
+             guard !PlayerSwitcherSections.tv(otherLiveGames: rows.count).isEmpty else { return }
+             placeCursor(PlayerGames.switcherOpeningRow(playing: playing, count: rows.count))
+         } else {
+-            placeCursor(PlayerSwitcherStack.openingRow(playing: channels.firstIndex { $0.id == playback.channel.id },
++            placeCursor(PlayerSwitcherStack.openingRow(playing: PlayerChannels.index(of: playback.channel, in: channels),
+                                                        count: channels.count))
+         }
+         setChrome(.channels)
+@@ -809,7 +809,7 @@ package struct CustomPlayerView: View {
+         if list.indices.contains(index) {
+             // Build 29: the row is shared with the iOS channel panel; here the switcher draws its glass and ring.
+             PlayerChannelRow(channel: list[index], browse: browse, highlighted: false,
+-                             playing: list[index].id == playback.channel.id, now: now, bare: true)
++                             playing: PlayerChannels.isPlaying(index, in: list, playing: playback.channel), now: now, bare: true)
+         }
+     }
+ 
+@@ -818,7 +818,7 @@ package struct CustomPlayerView: View {
+             let channel = list[index]
+             let programmes = browse?.programmes(for: channel) ?? []
+             PlayerPeek(lead: channel.name, detail: GuideNavigation.programme(in: programmes, at: now)?.title,
+-                       playing: channel.id == playback.channel.id)
++                       playing: PlayerChannels.isPlaying(index, in: list, playing: playback.channel))
+         }
+     }
+ 
+diff --git a/PigKit/Sources/PlayerUI/PadPlayerChrome.swift b/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
+index 5e04206..cdc2df4 100644
+--- a/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
++++ b/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
+@@ -189,7 +189,7 @@ package struct PadLivePlayerChrome: View {
+     /// shows the programme being watched, its start and what follows it.
+     func viewing(_ now: Date) -> Date { playback.viewing(now) }
+ 
+-    private var hasLastChannel: Bool { app.previousChannel.map { $0.id != playback.channel.id } ?? false }
++    private var hasLastChannel: Bool { app.previousChannel.map { !$0.isSameListing(as: playback.channel) } ?? false }
+ 
+     func cardButtons() -> [PadPlayerButton] {
+         sportMode ? PadPlayerButton.liveSport(tracks: playback.hasTrackChoice, lastChannel: hasLastChannel)
+@@ -409,13 +409,13 @@ package struct PadLivePlayerChrome: View {
+         case .quality:
+             let feeds = qualityFeeds
+             placedList(title: "Quality", count: feeds.count, screen: screen, buttonX: buttonX,
+-                       scrollTo: feeds.firstIndex { $0.id == playback.channel.id }, identifier: "player.pad.list.quality") { index in
++                       scrollTo: PlayerChannels.index(of: playback.channel, in: feeds), identifier: "player.pad.list.quality") { index in
+                 qualityRow(feeds, index)
+             }
+         case .channels:
+             let channels = app.playerChannels
+             placedList(title: PlayerGames.channelsHeader, count: channels.count, screen: screen, buttonX: buttonX,
+-                       scrollTo: channels.firstIndex { $0.id == playback.channel.id }, identifier: "player.pad.list.channels") { index in
++                       scrollTo: PlayerChannels.index(of: playback.channel, in: channels), identifier: "player.pad.list.channels") { index in
+                 zapRow(channels, index, now: now)
+             }
+         default:
+@@ -432,7 +432,8 @@ package struct PadLivePlayerChrome: View {
+                 quality: PadPlayerCard.feedDetail(measured: browse.measured(for: feed) ?? feed.measured,
+                                                   server: feed.serverQuality, channelName: feed.name),
+                 channelName: feed.name)
+-            channelRow(feed, title: row.title, detail: row.detail, identifier: "player.pad.feed.\(index)", feed: true)
++            channelRow(feed, playing: PlayerChannels.isPlaying(index, in: feeds, playing: playback.channel),
++                       title: row.title, detail: row.detail, identifier: "player.pad.feed.\(index)", feed: true)
+         }
+     }
+ 
+@@ -442,7 +443,8 @@ package struct PadLivePlayerChrome: View {
+             let channel = channels[index]
+             let row = PadPlayerCard.channelListRow(
+                 channelName: channel.name, programme: GuideNavigation.programme(in: browse.programmes(for: channel), at: now)?.title)
+-            channelRow(channel, title: row.title, detail: row.detail, identifier: "player.pad.channel.\(index)")
++            channelRow(channel, playing: PlayerChannels.isPlaying(index, in: channels, playing: playback.channel),
++                       title: row.title, detail: row.detail, identifier: "player.pad.channel.\(index)")
+         }
+     }
+ 
+@@ -450,7 +452,7 @@ package struct PadLivePlayerChrome: View {
+     var qualityFeeds: [Channel] {
+         let feeds = app.playerGameChannels
+         // Codex 1.10.0: a server fallback can play a channel outside the game's list: it is listed (and ringed) first.
+-        return feeds.contains { $0.id == playback.channel.id } ? feeds : [playback.channel] + feeds
++        return feeds.contains { $0.isSame(as: playback.channel) } ? feeds : [playback.channel] + feeds
+     }
+ 
+     private func placedList<Row: View>(title: String, count: Int, screen: PadScreen, buttonX: CGFloat, scrollTo: Int? = nil,
+@@ -490,10 +492,9 @@ package struct PadLivePlayerChrome: View {
+ 
+     /// 1.11.1 (item 15): list rows carry no channel number (the card's own title keeps it).
+     /// `feed` (1.12.0 Codex R2 #5): a row of the Quality list, switched to only while it airs the game (`switchFeed`).
+-    private func channelRow(_ channel: Channel, title: String, detail: String?, identifier: String,
++    private func channelRow(_ channel: Channel, playing: Bool, title: String, detail: String?, identifier: String,
+                             feed: Bool = false) -> some View {
+-        let playing = channel.id == playback.channel.id
+-        return PadListRow(title: title, detail: detail,
++        PadListRow(title: title, detail: detail,
+                           playing: playing, identifier: identifier) {
+             touch(); state.choseRow()
+             if !playing {
+diff --git a/PigKit/Sources/PlayerUI/PlayerPhone.swift b/PigKit/Sources/PlayerUI/PlayerPhone.swift
+index 11c9eb7..b445fe0 100644
+--- a/PigKit/Sources/PlayerUI/PlayerPhone.swift
++++ b/PigKit/Sources/PlayerUI/PlayerPhone.swift
+@@ -554,7 +554,7 @@ extension PadLivePlayerChrome {
+         case .quality:
+             let feeds = qualityFeeds
+             placed(card: card, safe: safe, height: PlayerPhoneLayout.listHeight(count: feeds.count)) {
+-                PlayerPhoneList(scrollTo: feeds.firstIndex { $0.id == playback.channel.id }, identifier: "player.pad.list.quality") {
++                PlayerPhoneList(scrollTo: PlayerChannels.index(of: playback.channel, in: feeds), identifier: "player.pad.list.quality") {
+                     ForEach(Array(feeds.enumerated()), id: \.offset) { index, _ in
+                         qualityRow(feeds, index).frame(height: PlayerPhoneLayout.listRow).id(index)
+                     }
+@@ -563,7 +563,7 @@ extension PadLivePlayerChrome {
+         case .channels:
+             let channels = app.playerChannels
+             placed(card: card, safe: safe, height: PlayerPhoneLayout.listHeight(count: channels.count)) {
+-                PlayerPhoneList(scrollTo: channels.firstIndex { $0.id == playback.channel.id }, identifier: "player.pad.list.channels") {
++                PlayerPhoneList(scrollTo: PlayerChannels.index(of: playback.channel, in: channels), identifier: "player.pad.list.channels") {
+                     ForEach(0..<channels.count, id: \.self) { index in
+                         zapRow(channels, index, now: now).frame(height: PlayerPhoneLayout.listRow).id(index)
+                     }
+diff --git a/PigKit/Sources/RecordingsCore/RecordPage+RecordingsCore.swift b/PigKit/Sources/RecordingsCore/RecordPage+RecordingsCore.swift
+index d4ca266..7502546 100644
+--- a/PigKit/Sources/RecordingsCore/RecordPage+RecordingsCore.swift
++++ b/PigKit/Sources/RecordingsCore/RecordPage+RecordingsCore.swift
+@@ -88,7 +88,7 @@ nonisolated package enum RecordPlan {
+         case .everyNewEpisode, .everyEpisode:
+             return RuleBody(kind: "series", match: request.title, sourceId: channel?.sourceId, channelId: channel?.rawID,
+                             channelName: channel?.name, preBufferMin: before, postBufferMin: after,
+-                            newOnly: what == .everyNewEpisode)
++                            newOnly: what == .everyNewEpisode, stableId: channel?.stableId)
+         case .everyTeam(let team):
+             // C-M `team` (0414) needs the team's sport; without it, a keyword `sport` rule on the name.
+             if let sport = request.sport, !sport.isEmpty {
+diff --git a/PigKit/Sources/RecordingsCore/RecordingsData.swift b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+index dfde1be..5b8fcd9 100644
+--- a/PigKit/Sources/RecordingsCore/RecordingsData.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+@@ -391,7 +391,7 @@ final package class RecordingsData {
+                 body: ScheduleBody(sourceId: channel.sourceId, channelItemId: channel.rawID,
+                     channelName: channel.name, channelLogo: channel.logo, title: programme.title,
+                     description: programme.description, programStart: programme.startTime,
+-                    programEnd: programme.endTime, preBufferMin: before, postBufferMin: after, gameId: gameId))
++                    programEnd: programme.endTime, preBufferMin: before, postBufferMin: after, gameId: gameId, stableId: channel.stableId))
+             await loadRecordings(startedAfter: Date())
+             // Codex sign-off of #347 (high): an older server answers with the existing schedule of the channel and start,
+             // whatever its game. One naming another game is not this game's recording: nothing was made for it.
+@@ -979,7 +979,7 @@ final package class RecordingsData {
+             return own.endTime
+         }
+         if let source = schedule.source_id, let item = schedule.channel_item_id, !item.isEmpty,
+-           let listed = loadedGuideRow("\(source):\(item)"),
++           let listed = loadedGuideRow("\(source):\(item)"), Self.sameChannel(schedule, listed), // #646: not another's slot
+            let own = listed.programmes.first(where: { Int64($0.startTime) == start }) {
+             return own.endTime
+         }
+diff --git a/PigKit/Sources/RecordingsUI/DetailScreens.swift b/PigKit/Sources/RecordingsUI/DetailScreens.swift
+index 5264ef0..4ad2f0f 100644
+--- a/PigKit/Sources/RecordingsUI/DetailScreens.swift
++++ b/PigKit/Sources/RecordingsUI/DetailScreens.swift
+@@ -218,7 +218,7 @@ package struct ProgrammeDetails: View {
+     /// "Also on ABC TV tonight": the next programmes on the channel that evening, each opening its own page.
+     @ViewBuilder
+     private func alsoOn(now: Date) -> some View {
+-        let next = AlsoOn.programmes(after: programme, in: model.guideChannel(id: channel.id)?.programmes ?? channel.programmes)
++        let next = AlsoOn.programmes(after: programme, in: model.programmes(of: channel))
+         if let openProgramme, !next.isEmpty {
+             VStack(alignment: .leading, spacing: PigSpacing.s) {
+                 Text(AlsoOn.heading(channel: channel.name, programme: programme, now: now))
+@@ -241,7 +241,7 @@ package struct ProgrammeDetails: View {
+     /// Round 53: six rows of 84 (time and length over the title, the ring when set to record), then "Full schedule ›".
+     private func laterOn(now: Date) -> some View {
+         let next = Array(ProgrammeLaterOn.programmes(after: programme,
+-                                                     in: model.guideChannel(id: channel.id)?.programmes ?? channel.programmes))
++                                                     in: model.programmes(of: channel)))
+         return VStack(alignment: .leading, spacing: PigSpacing.m) {
+             Text("Later on \(channel.name)").font(.system(size: PigType.sectionTitle, weight: .bold)).lineLimit(1)
+                 .accessibilityAddTraits(.isHeader)
+@@ -365,7 +365,7 @@ package struct ChannelPageView: View {
+     }
+ 
+     /// The loaded guide's copy (it extends and refreshes), else the one the page opened with.
+-    private var programmes: [GuideProgramme] { model.guideChannel(id: channel.id)?.programmes ?? channel.programmes }
++    private var programmes: [GuideProgramme] { model.programmes(of: channel) }
+ 
+     package var body: some View {
+         DetailPage(pushedFrom: pushedFrom) {
+diff --git a/PigKit/Sources/SearchCore/LibrarySearchModels.swift b/PigKit/Sources/SearchCore/LibrarySearchModels.swift
+index 90a2281..fecfd75 100644
+--- a/PigKit/Sources/SearchCore/LibrarySearchModels.swift
++++ b/PigKit/Sources/SearchCore/LibrarySearchModels.swift
+@@ -67,11 +67,11 @@ nonisolated package struct LibrarySearchResponse: Decodable, Sendable {
+     package enum CodingKeys: String, CodingKey { case q, channels, programmes, events, teams, recordings }
+ 
+     /// #372: the answer without the channels `ids` names (the loaded guide's section headings) and their programmes.
+-    package func removingChannels(_ ids: Set<String>) -> LibrarySearchResponse {
+-        guard !ids.isEmpty else { return self }
++    package func removingChannels(_ removed: ChannelSet) -> LibrarySearchResponse {
++        guard !removed.isEmpty else { return self }
+         var copy = self
+-        copy.channels = channels.filter { !ids.contains($0.id) }
+-        copy.programmes = programmes.filter { !ids.contains($0.channel.id) }
++        copy.channels = channels.filter { !removed.contains($0) }
++        copy.programmes = programmes.filter { !removed.contains($0.channel) }
+         return copy
+     }
+ 
+diff --git a/PigKit/Sources/SearchUI/SearchPhone.swift b/PigKit/Sources/SearchUI/SearchPhone.swift
+index d07a0a3..071df2a 100644
+--- a/PigKit/Sources/SearchUI/SearchPhone.swift
++++ b/PigKit/Sources/SearchUI/SearchPhone.swift
+@@ -509,7 +509,7 @@ struct SearchPhoneLook {
+             mark = PigScheduleMark.state(status: browse.activeSchedule(channel: hit.channel, programme: hit.programme)?.status)
+         case .channel(let channel):
+             art = .tile(logo: browse.logo(for: channel), name: channel.name)
+-            let programmes = browse.guideChannel(id: channel.id)?.programmes ?? channel.programmes
++            let programmes = browse.programmes(of: channel)
+             line = OnNowRow.make(programmes: programmes, now: now).current.map(\.title) ?? ""
+         }
+     }
+diff --git a/PigKit/Sources/SearchUI/SearchTab.swift b/PigKit/Sources/SearchUI/SearchTab.swift
+index 77a1580..0a853b7 100644
+--- a/PigKit/Sources/SearchUI/SearchTab.swift
++++ b/PigKit/Sources/SearchUI/SearchTab.swift
+@@ -457,7 +457,7 @@ package struct SearchTabPage: View {
+                      recording.status == "recording" ? "Recording now" : nil]
+         case .channel(let channel):
+             // The loaded guide's copy has the schedule (the search's row may not).
+-            let programmes = browse.guideChannel(id: channel.id)?.programmes ?? channel.programmes
++            let programmes = browse.programmes(of: channel)
+             let current = OnNowRow.make(programmes: programmes, now: now).current
+             parts = ["Channel", current.map { "On now: \($0.title)" }]
+         case .programme(let hit):
+diff --git a/PigKit/Sources/SearchUI/SearchTouchModel.swift b/PigKit/Sources/SearchUI/SearchTouchModel.swift
+index 622a466..8047c48 100644
+--- a/PigKit/Sources/SearchUI/SearchTouchModel.swift
++++ b/PigKit/Sources/SearchUI/SearchTouchModel.swift
+@@ -39,7 +39,7 @@ final class SearchTouchModel {
+     func current(_ item: SearchTabItem) -> SearchTabItem {
+         switch item {
+         case .programme(let hit):
+-            guard let channel = browse.guideChannel(id: hit.channel.id) else { return item }
++            guard let channel = browse.guideRow(for: hit.channel) else { return item }
+             return .programme(GuideSearchHit(channel: channel, programme: GuideAiring.current(hit.programme, in: channel.programmes) ?? hit.programme))
+         case .recording(let recording):
+             // The search may be the newer of the two: what it says has finished stays so.
+@@ -52,7 +52,7 @@ final class SearchTouchModel {
+ 
+     /// A programme the loaded guide no longer has where the search put it: something else may be on. Its channel's list tells.
+     func moved(_ item: SearchTabItem) -> GuideChannel? {
+-        guard case .programme(let hit) = item, let channel = browse.guideChannel(id: hit.channel.id),
++        guard case .programme(let hit) = item, let channel = browse.guideRow(for: hit.channel),
+               GuideAiring.current(hit.programme, in: channel.programmes) == nil else { return nil }
+         return channel
+     }
+@@ -114,7 +114,7 @@ final class SearchTouchModel {
+             parts = ["Recording", recording.started.map { DetailText.day($0, now: now) }, recording.channel_name,
+                      recording.status == "recording" ? "Recording now" : nil]
+         case .channel(let channel):
+-            let programmes = browse.guideChannel(id: channel.id)?.programmes ?? channel.programmes
++            let programmes = browse.programmes(of: channel)
+             let current = OnNowRow.make(programmes: programmes, now: now).current
+             parts = ["Channel", current.map { "On now: \($0.title)" }]
+         case .programme(let hit):
+diff --git a/PigTVTests/ChannelIdentityTests.swift b/PigTVTests/ChannelIdentityTests.swift
+new file mode 100644
+index 0000000..56fe607
+--- /dev/null
++++ b/PigTVTests/ChannelIdentityTests.swift
+@@ -0,0 +1,268 @@
++import XCTest
++@testable import GuideCore
++@testable import PigBase
++@testable import PigShared
++@testable import PigState
++@testable import RecordingsCore
++@testable import SearchCore
++@testable import SearchUI
++
++/// #646 and #479: what the app holds about a channel is its position in the provider's list and, from a current server, the
++/// channel's own identity. After the provider reorders its list the position is another channel's, so everything that names
++/// a channel (Play, a warm-up, a favourite, a recording, a series rule, a Top Shelf card) names its identity too, and the
++/// app looks channels up by it. Before, a Top Shelf card or a stale page could play or record the wrong channel.
++@MainActor
++final class ChannelIdentityTests: XCTestCase {
++    private func row(_ position: Int, _ stable: String?, source: Int = 1) -> GuideChannel {
++        let now = Date().timeIntervalSince1970 * 1000
++        return GuideChannel(rawID: "pos_\(position)", sourceId: source, name: stable.map { "Channel \($0)" } ?? "Position \(position)",
++                            logo: nil, category: nil,
++                            programmes: [GuideProgramme(title: "On \(stable ?? "p\(position)")", description: nil,
++                                                        startTime: now - 600_000, endTime: now + 3_000_000)],
++                            stableId: stable)
++    }
++
++    private func channel(_ position: Int, _ stable: String?) -> Channel {
++        Channel(rawID: "pos_\(position)", sourceId: 1, name: "Channel", logo: nil, category: nil, now: nil, next: nil, stableId: stable)
++    }
++
++    private func signedIn(_ guide: [GuideChannel],
++                          answers: @escaping @Sendable (LocalHTTPServer.Request) -> LocalHTTPServer.Response? = { _ in nil })
++        throws -> (AppModel, BrowseModel, FakePigTVServer) {
++        let server = try FakePigTVServer(routes: .init(answer: answers))
++        let app = AppModel()
++        app.injectHomeFixture()
++        let client = try server.client()
++        let browse = BrowseModel(client: client, accountID: 1)
++        browse.publishesTopShelf = false
++        browse.guide = guide
++        app.configureClientForTesting(client, browse: browse)
++        return (app, browse, server)
++    }
++
++    private func json(_ body: some Encodable) throws -> [String: Any] {
++        try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(body)) as? [String: Any])
++    }
++
++    // MARK: Comparing
++
++    func testAChannelIsItselfByIdentityWhenBothHaveOne() {
++        XCTAssertTrue(channel(3, "a").isSame(as: channel(9, "a")), "moved")
++        XCTAssertFalse(channel(3, "a").isSame(as: channel(3, "b")), "another channel has its position")
++        XCTAssertTrue(channel(3, nil).isSame(as: channel(3, "b")), "one without an identity: by position, as before")
++        XCTAssertFalse(channel(3, "a").isSameListing(as: channel(9, "a")), "the same channel, listed twice")
++        XCTAssertFalse(channel(3, "a").isSameListing(as: channel(3, "b")))
++        XCTAssertTrue(channel(3, "a").isSameListing(as: channel(3, "a")))
++    }
++
++    // MARK: What is sent
++
++    func testEveryRequestNamesTheIdentityOnlyWhenKnown() throws {
++        XCTAssertEqual(try json(ResolveBody(sourceId: 1, channelId: "pos_3", capabilities: [:], stableId: "a"))["stableId"] as? String, "a")
++        XCTAssertEqual(try json(FavouriteBody(sourceId: 1, itemId: "pos_3", stableId: "a"))["stableId"] as? String, "a")
++        XCTAssertFalse(try json(ResolveBody(sourceId: 1, channelId: "pos_3", capabilities: [:])).keys.contains("stableId"))
++        XCTAssertFalse(try json(FavouriteBody(sourceId: 1, itemId: "pos_3")).keys.contains("stableId"))
++        XCTAssertFalse(try json(RuleBody(kind: "sport", match: "AFL")).keys.contains("stableId"))
++    }
++
++    func testPlayAndAFavouriteNameTheChannelItself() async throws {
++        let (app, browse, server) = try signedIn([row(0, "a"), row(1, "b")]) { request in
++            request.path == "/api/favorites" ? .json(#"{"success":true}"#) : nil
++        }
++        defer { server.http.stop() }
++        app.beginPlayback(browse.asChannel(browse.guide[1]))
++        let playback = try XCTUnwrap(app.playback)
++        playback.start() // what the player screen does as it appears
++        for _ in 0..<500 where server.resolveBodies().isEmpty { try await Task.sleep(for: .milliseconds(10)) }
++        XCTAssertEqual(server.resolveBodies().first?["stableId"] as? String, "b")
++        await app.endPlayback(playback)
++        _ = await browse.setFavourite(browse.asChannel(browse.guide[1]), true)
++        let sent = try XCTUnwrap(server.http.requests(path: "/api/favorites", method: "POST").first)
++        XCTAssertEqual((try JSONSerialization.jsonObject(with: sent.body) as? [String: Any])?["stableId"] as? String, "b")
++    }
++
++    func testARecordingNamesTheChannelItselfAndSaysWhenItIsGone() async throws {
++        let (_, browse, server) = try signedIn([row(0, "a")]) { request in
++            guard request.path == "/api/recordings/schedule", request.method == "POST" else { return nil }
++            return .json(#"{"error":"Channel a is no longer in the channel list, so it can't be recorded.","code":"channel_gone"}"#, status: 409)
++        }
++        defer { server.http.stop() }
++        let channel = browse.guide[0]
++        let made = await browse.schedule(channel: channel, programme: channel.programmes[0], before: nil, after: nil)
++        XCTAssertFalse(made)
++        XCTAssertEqual(browse.actionError, PageWords.channelGoneText)
++        let sent = try XCTUnwrap(server.http.requests(path: "/api/recordings/schedule", method: "POST").first)
++        XCTAssertEqual((try JSONSerialization.jsonObject(with: sent.body) as? [String: Any])?["stableId"] as? String, "a")
++    }
++
++    func testASeriesRuleSaysWhyItWasNotMade() async throws {
++        let answer = Locked(LocalHTTPServer.Response.json(#"{"error":"that channel is not in the playlist"}"#, status: 400))
++        let (_, browse, server) = try signedIn([row(0, "a")]) { request in
++            request.path == "/api/recordings/rules" && request.method == "POST" ? answer.value : nil
++        }
++        defer { server.http.stop() }
++        let body = RuleBody(kind: "series", match: "News", sourceId: 1, channelId: "pos_0", channelName: "Channel a", newOnly: true, stableId: "a")
++        var made = await browse.addRule(body)
++        XCTAssertFalse(made)
++        XCTAssertEqual(browse.actionError, PageWords.channelGoneText)
++        answer.value = .json(#"{"error":"The channel list is being updated."}"#, status: 503)
++        made = await browse.addRule(body)
++        XCTAssertFalse(made)
++        XCTAssertEqual(browse.actionError, PageWords.listUpdatingText)
++        answer.value = .json(#"{"error":"match is required"}"#, status: 400)
++        made = await browse.addRule(body)
++        XCTAssertFalse(made)
++        XCTAssertEqual(browse.actionError, PageWords.ruleAddFailed, "a developer's text is never shown")
++        let sent = try XCTUnwrap(server.http.requests(path: "/api/recordings/rules", method: "POST").first)
++        XCTAssertEqual((try JSONSerialization.jsonObject(with: sent.body) as? [String: Any])?["stableId"] as? String, "a")
++    }
++
++    // MARK: After the provider reordered its list
++
++    func testTheGuideFindsAChannelWhereItIsNow() throws {
++        let (_, browse, server) = try signedIn([row(0, "b"), row(1, "a"), row(2, nil)])
++        defer { server.http.stop() }
++        XCTAssertEqual(browse.guideRow(id: "1:pos_0", identityKey: channel(0, "a").identityKey)?.stableId, "a")
++        XCTAssertEqual(browse.programmes(for: channel(0, "a")).map(\.title), ["On a"])
++        XCTAssertNil(browse.guideRow(id: "1:pos_0", identityKey: channel(0, "gone").identityKey), "not the channel that took its place")
++        XCTAssertEqual(browse.guideRow(id: "1:pos_0", identityKey: "1:pos_0")?.stableId, "b", "without an identity: by position")
++        XCTAssertEqual(browse.guideRow(id: "1:pos_2", identityKey: channel(2, "a2").identityKey)?.rawID, "pos_2", "a row without one, too")
++    }
++
++    func testATopShelfCardPlaysItsOwnChannel() throws {
++        let (app, browse, server) = try signedIn([row(0, "b"), row(1, "a")])
++        defer { server.http.stop() }
++        let link = PigTVLink.playURL(sourceId: 1, id: "pos_0", name: "Channel a", number: 5, stableId: "a")
++        let found = app.channel(for: try XCTUnwrap(PigTVLink.parse(link)))
++        XCTAssertEqual(found.stableId, "a")
++        XCTAssertEqual(found.rawID, "pos_1")
++        // The guide has not loaded: the link's own words, with the identity for the server to go by.
++        browse.guide = []
++        let built = app.channel(for: try XCTUnwrap(PigTVLink.parse(link)))
++        XCTAssertEqual(built.stableId, "a")
++        XCTAssertEqual(built.name, "Channel a")
++        // A favourite that moved.
++        browse.favourites = [channel(0, "b"), channel(7, "a")]
++        XCTAssertEqual(app.channel(for: try XCTUnwrap(PigTVLink.parse(link))).rawID, "pos_7")
++        // A link from an older card: by position.
++        browse.guide = [row(0, "b"), row(1, "a")]
++        XCTAssertEqual(app.channel(for: try XCTUnwrap(PigTVLink.parse(PigTVLink.playURL(sourceId: 1, id: "pos_0")))).stableId, "b")
++    }
++
++    func testTheTopShelfWritesTheIdentity() throws {
++        let (_, browse, server) = try signedIn([row(0, "a+b&c"), row(1, nil)])
++        defer { server.http.stop() }
++        let snapshot = try XCTUnwrap(browse.topShelfSnapshot(now: Date()))
++        XCTAssertEqual(snapshot.channels.map(\.stableId), ["a+b&c", nil])
++        XCTAssertEqual(PigTVLink.parse(snapshot.channels[0].playURL)?.stableId, "a+b&c")
++        XCTAssertNil(PigTVLink.parse(snapshot.channels[1].playURL)?.stableId)
++        XCTAssertFalse(snapshot.channels[1].playURL.absoluteString.contains("stableId"))
++        let read = try JSONDecoder().decode(TopShelfSnapshot.Entry.self,
++                                            from: Data(#"{"id":"pos_0","sourceId":1,"name":"Old","programmes":[]}"#.utf8))
++        XCTAssertNil(read.stableId, "a snapshot written by an older app still reads")
++        // A favourite takes the now and next of its own row, not of the one at its old position.
++        browse.guide = [row(0, "b"), row(1, "a")]
++        browse.favourites = [channel(0, "a")]
++        XCTAssertEqual(browse.topShelfSnapshot(now: Date())?.channels.first?.programmes.first?.title, "On a")
++    }
++
++    func testChannelUpGoesOnFromWhereTheChannelIsNow() {
++        let list = [channel(0, "c"), channel(1, "b"), channel(2, "a"), channel(3, "d")]
++        XCTAssertEqual(PlayerChannels.index(of: channel(0, "a"), in: list), 2)
++        XCTAssertNil(PlayerChannels.index(of: channel(0, "gone"), in: list))
++        // A channel listed twice: its own listing, so channel up never sticks between the two.
++        let twice = [channel(0, "a"), channel(1, "b"), channel(2, "a"), channel(3, "d")]
++        XCTAssertEqual(PlayerChannels.index(of: channel(2, "a"), in: twice), 2)
++    }
++
++    // MARK: What a page shows
++
++    /// Review of #646 (high). Before: a search's answer, newer than the loaded guide, was swapped for the channel the guide has
++    /// at its position, so its Watch and Record were for that one, now with that one's identity.
++    func testASearchAnswerIsNeverSwappedForTheChannelAtItsPosition() throws {
++        let (app, browse, server) = try signedIn([row(0, "b"), row(1, "a")])
++        defer { server.http.stop() }
++        XCTAssertTrue(app.browse === browse)
++        #if os(iOS)
++        let search = SearchTouchModel(app: app, browse: browse)
++        func hit(_ position: Int, _ stable: String) -> SearchTabItem {
++            let channel = row(position, stable)
++            return .programme(GuideSearchHit(channel: channel, programme: channel.programmes[0]))
++        }
++        func current(_ item: SearchTabItem) -> GuideSearchHit? {
++            if case .programme(let hit) = search.current(item) { hit } else { nil }
++        }
++        XCTAssertEqual(current(hit(0, "a"))?.channel.stableId, "a")
++        XCTAssertEqual(current(hit(0, "a"))?.channel.rawID, "pos_1", "where the loaded guide has it")
++        XCTAssertEqual(current(hit(0, "new"))?.channel.stableId, "new", "one the guide does not have stays itself")
++        XCTAssertNil(search.moved(hit(0, "new")))
++        #endif
++        XCTAssertEqual(browse.programmes(of: row(0, "a")).map(\.title), ["On a"], "what is on, on every page")
++        XCTAssertEqual(browse.programmes(of: row(0, "new")).map(\.title), ["On new"])
++    }
++
++    /// Review of #646. Before: the channel that took a favourite's position had the heart too.
++    func testAFavouriteIsNotTheChannelThatTookItsPosition() throws {
++        let (_, browse, server) = try signedIn([row(0, "b"), row(1, "a")])
++        defer { server.http.stop() }
++        browse.favourites = [channel(0, "a")]
++        XCTAssertFalse(browse.isFavourite(browse.guide[0]))
++        XCTAssertTrue(browse.isFavourite(browse.guide[1]))
++        XCTAssertFalse(browse.isFavourite(channel(0, "b")))
++        XCTAssertTrue(browse.isFavourite(channel(5, "a")))
++        XCTAssertTrue(browse.isFavourite(channel(0, nil)), "without an identity: by position")
++    }
++
++    /// Review of #646. Before: a channel whose old position a section heading has taken could not be played.
++    func testAChannelWhosePositionAHeadingTookStillPlays() async throws {
++        let now = Date().timeIntervalSince1970 * 1000
++        let heading = GuideChannel(rawID: "pos_0", sourceId: 1, name: "### SPORTS ###", logo: nil, category: nil,
++                                   programmes: [GuideProgramme(title: "⬇️⬇️⬇️", description: nil, startTime: now - 60_000, endTime: now + 60_000)],
++                                   stableId: "h")
++        let (app, browse, server) = try signedIn([heading, row(1, "a"), row(2, "b")])
++        defer { server.http.stop() }
++        XCTAssertTrue(browse.isGuideHeading(id: "1:pos_0"))
++        XCTAssertTrue(browse.guideHeadings.contains(channel(9, "h")), "the heading, wherever it was listed")
++        browse.favourites = [channel(0, "a")]
++        XCTAssertEqual(browse.topShelfSnapshot(now: Date())?.channels.map(\.stableId), ["a"])
++        app.zapList = [channel(0, "a"), channel(9, "h"), channel(2, "b")]
++        XCTAssertEqual(app.playerZapList.map(\.stableId), ["a", "b"])
++        app.beginPlayback(channel(0, "h"))
++        XCTAssertNil(app.playback)
++        app.beginPlayback(channel(0, "a"))
++        let playback = try XCTUnwrap(app.playback)
++        await app.endPlayback(playback)
++    }
++
++    /// Review of #646. Before: the player's list marked the channel at the old position, or none.
++    func testThePlayersListMarksTheOneChannelPlaying() {
++        func marked(_ playing: Channel, _ list: [Channel]) -> [Int] {
++            list.indices.filter { PlayerChannels.isPlaying($0, in: list, playing: playing) }
++        }
++        XCTAssertEqual(marked(channel(0, "a"), [channel(0, "c"), channel(1, "b"), channel(2, "a")]), [2])
++        XCTAssertEqual(marked(channel(0, "gone"), [channel(0, "c"), channel(1, "b")]), [])
++        XCTAssertEqual(marked(channel(2, "a"), [channel(0, "a"), channel(1, "b"), channel(2, "a")]), [2], "listed twice: its own")
++        XCTAssertEqual(marked(channel(9, "a"), [channel(0, "a"), channel(1, "b"), channel(2, "a")]), [0], "one row, never both")
++        XCTAssertFalse(PlayerChannels.isPlaying(4, in: [], playing: channel(0, "a")))
++    }
++
++    /// Second review of #646 (high). Before: a day added to the loaded guide after the list was put in another order gave each
++    /// row the programmes of the channel at its position, and Record on one booked the row's channel at that one's times.
++    func testTheNextDaysProgrammesGoToTheirOwnChannel() async throws {
++        let loaded = [row(0, "a"), row(1, "b"), row(2, nil)]
++        let start = ((Date().timeIntervalSince1970 + 86_400) * 1000).rounded()
++        func next(_ position: Int, _ stable: String?) -> GuideChannel {
++            GuideChannel(rawID: "pos_\(position)", sourceId: 1, name: "Channel", logo: nil, category: nil,
++                         programmes: [GuideProgramme(title: "Next \(stable ?? "p\(position)")", description: nil,
++                                                     startTime: start, endTime: start + 3_600_000)], stableId: stable)
++        }
++        // A new channel at the top; the third row, from before identities, goes by its position.
++        let rows = [next(0, "new"), next(1, "a"), next(3, "b"), next(2, "c")]
++        let page = #"{"total":4,"channels":"# + String(decoding: try JSONEncoder().encode(rows), as: UTF8.self) + "}"
++        let (_, browse, server) = try signedIn(loaded) { $0.path == "/api/library/guide" ? .json(page) : nil }
++        defer { server.http.stop() }
++        await browse.extendGuideForward()
++        XCTAssertEqual(browse.guide.map { $0.programmes.last?.title }, ["Next a", "Next b", "Next c"])
++        XCTAssertEqual(browse.guide.map(\.programmes.count), [2, 2, 2])
++    }
++}
+diff --git a/PigTVTests/GuideCategoriesTests.swift b/PigTVTests/GuideCategoriesTests.swift
+index f39e3d4..6a7b1f5 100644
+--- a/PigTVTests/GuideCategoriesTests.swift
++++ b/PigTVTests/GuideCategoriesTests.swift
+@@ -70,15 +70,15 @@ final class GuideCategoriesTests: XCTestCase {
+                      GuideChannel(rawID: "b", sourceId: 1, name: "ABC Kids", logo: nil, category: "kids", programmes: []),
+                      GuideChannel(rawID: "b", sourceId: 1, name: "ABC Kids", logo: nil, category: "Films", programmes: []),
+                      GuideChannel(rawID: "c", sourceId: 2, name: "Cinema", logo: nil, category: "films", programmes: [])]
+-        let all = GuideRowFilter.rows(from: guide, categories: nil, search: "", onlyFavourites: false, favouriteKeys: [],
++        let all = GuideRowFilter.rows(from: guide, categories: nil, search: "", onlyFavourites: false, favourites: ChannelSet(),
+                                       hidden: [kids])
+         XCTAssertEqual(all.map(\.category), ["news", "Films", "films"],
+                        "the kids listing leaves All; the same channel's other listing stays")
+         let favourites = GuideRowFilter.rows(from: guide, categories: nil, search: "", onlyFavourites: true,
+-                                             favouriteKeys: Set(guide.map(\.id)), hidden: [kids])
++                                             favourites: ChannelSet(guide), hidden: [kids])
+         XCTAssertTrue(favourites.contains { $0.rawID == "b" }, "Favourites keep a channel in a hidden category")
+         XCTAssertEqual(GuideRowFilter.rows(from: guide, categories: nil, search: "", onlyFavourites: false,
+-                                           favouriteKeys: []).count, 4, "nothing hidden: everything")
++                                           favourites: ChannelSet()).count, 4, "nothing hidden: everything")
+     }
+ 
+     func testThePanelSaysTheEpisodeTitleUnderTheProgrammeAndChannel() {
+diff --git a/PigTVTests/GuideChromeTests.swift b/PigTVTests/GuideChromeTests.swift
+index 765774a..efa958d 100644
+--- a/PigTVTests/GuideChromeTests.swift
++++ b/PigTVTests/GuideChromeTests.swift
+@@ -48,7 +48,7 @@ final class GuideChromeTests: XCTestCase {
+                      GuideChannel(rawID: "c", sourceId: 1, name: "ESPN 2", logo: nil, category: "ESPN", programmes: [])]
+         let categories = GuideChips.categories(for: GuideChips.sport, in: [sports, news, espn])
+         XCTAssertEqual(GuideRowFilter.rows(from: guide, categories: categories, search: "", onlyFavourites: false,
+-                                           favouriteKeys: []).map(\.rawID), ["a", "c"])
++                                           favourites: ChannelSet()).map(\.rawID), ["a", "c"])
+         XCTAssertNil(GuideChips.categories(for: "all", in: [sports, news]))
+         XCTAssertTrue(GuideChips.isSelected(GuideChip(id: GuideChips.sport, title: "Sport"), filter: sports.id, in: [sports, news]),
+                       "a stored filter on the lone sport category selects the Sport chip")
+diff --git a/PigTVTests/GuideGridMathTests.swift b/PigTVTests/GuideGridMathTests.swift
+index b0d5b4d..230d41a 100644
+--- a/PigTVTests/GuideGridMathTests.swift
++++ b/PigTVTests/GuideGridMathTests.swift
+@@ -205,13 +205,19 @@ final class GuideGridMathTests: XCTestCase {
+         let b = GuideChannel(rawID: "b", sourceId: 1, name: "Beta News", logo: nil, category: "news", programmes: [])
+         let a2 = GuideChannel(rawID: "a2", sourceId: 1, name: "Alpha Sport HD", logo: nil, category: "sports", programmes: [], stableId: "x")
+         let guide = [a, b, a2]
+-        XCTAssertEqual(GuideRowFilter.rows(from: guide, category: sports, search: "", onlyFavourites: false, favouriteKeys: []).map(\.id),
++        XCTAssertEqual(GuideRowFilter.rows(from: guide, category: sports, search: "", onlyFavourites: false, favourites: ChannelSet()).map(\.id),
+                        ["1:a", "1:a2"])
+-        XCTAssertEqual(GuideRowFilter.rows(from: guide, category: nil, search: "beta", onlyFavourites: false, favouriteKeys: []).map(\.id),
++        XCTAssertEqual(GuideRowFilter.rows(from: guide, category: nil, search: "beta", onlyFavourites: false, favourites: ChannelSet()).map(\.id),
+                        ["1:b"])
+         // A cross-listed favourite (same stable identity) is shown once.
+         XCTAssertEqual(GuideRowFilter.rows(from: guide, category: nil, search: "", onlyFavourites: true,
+-                                           favouriteKeys: ["1:s:x"]).map(\.id), ["1:a"])
++                                           favourites: ChannelSet([a2])).map(\.id), ["1:a"])
++        // #646: a favourite's old position, which another channel has now, is not that channel.
++        let moved = GuideChannel(rawID: "a", sourceId: 1, name: "Moved", logo: nil, category: nil, programmes: [], stableId: "gone")
++        XCTAssertEqual(GuideRowFilter.rows(from: guide, category: nil, search: "", onlyFavourites: true, favourites: ChannelSet([moved])).map(\.id), [])
++        // Without an identity on either side: by position, as before.
++        let old = GuideChannel(rawID: "a", sourceId: 1, name: "Old", logo: nil, category: nil, programmes: [])
++        XCTAssertEqual(GuideRowFilter.rows(from: guide, category: nil, search: "", onlyFavourites: true, favourites: ChannelSet([old])).map(\.id), ["1:a"])
+     }
+ 
+     func testClipAppearanceChangesOnlyWhenTheDrawingDoes() {
+diff --git a/PigTVTests/PlaceholderFallbackTests.swift b/PigTVTests/PlaceholderFallbackTests.swift
+index 617bb51..318771a 100644
+--- a/PigTVTests/PlaceholderFallbackTests.swift
++++ b/PigTVTests/PlaceholderFallbackTests.swift
+@@ -112,6 +112,23 @@ final class PlaceholderFallbackTests: XCTestCase {
+         XCTAssertEqual(bare.channel.stableId, "s1803790")
+     }
+ 
++    /// Second review of #646 (high). Before: the channel played instead, now at the old position of the one asked for, was
++    /// taken for that one: no notice, and its name, Record and favourite stayed.
++    func testAFallbackAtTheOldPositionOfTheChannelAskedForIsTaken() throws {
++        let client = APIClient(address: try ServerAddress("http://127.0.0.1:9"), token: "fixture")
++        let fallback = try XCTUnwrap(try decision(Self.answer("," + Self.fallbackJSON)).fallback)
++        let playback = PlaybackModel(channel: channel("pos_11", "Sportsnet Event", stable: "s1"), client: client)
++        playback.adopt(fallback)
++        XCTAssertEqual(playback.channel.stableId, "s1803790")
++        XCTAssertNotNil(playback.fallbackNotice)
++        // The channel asked for itself, or one with no identity to tell by: nothing to take.
++        for stable in ["s1803790", nil] {
++            let same = PlaybackModel(channel: channel("pos_11", "Sportsnet One", stable: stable), client: client)
++            same.adopt(fallback)
++            XCTAssertNil(same.fallbackNotice)
++        }
++    }
++
+     /// Codex review of 320 (high): `to` names pos_11 with its stable id; the game's list has a pos_11 that is another
+     /// channel now (positions are reused after a reorder). The cached pos_11 is not taken; an entry with the same stable
+     /// id (at another position) only adds its logo and number; the identity stays the server's.
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index a137e30..08e34da 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -430,6 +430,12 @@ controls are not used for live play.
+   loads the guide when none is loaded, else brings a stale one up to date (`refreshGuideIfStale`), refreshes favourites
+   and exports the Top Shelf, at once and every minute, whichever tab shows; returning to the foreground restarts it, so
+   the Top Shelf is current the next day. Tests `ZapListTests`, `PlayOverCoversTests`, `AppFreshnessTests`.
++- **A channel is named by its own identity (#646, #479).** `id` is a position in the provider's list; `stableId` (a current
++  server) is the channel. Resolve, favourites, recordings, series rules and Top Shelf links send both, and the
++  server goes by the identity. In the app, `Channel.isSame(as:)` compares channels and `guideRow(id:identityKey:)` finds a
++  row; `isSameListing(as:)` is for "already playing", as a provider may list one channel twice. A page's channel is looked up
++  with `programmes(of:)`/`guideRow(for:)`, and sets of channels (favourites, section headings) are a `ChannelSet`, never by `id`
++  alone: a search's answer can be newer than the loaded guide. Test `ChannelIdentityTests`.
+ - **A play from Sport: two lists (#334, #348; Mark, 8 Dec 2026).** A play started from Sport (`AppModel.playerShowsGames`)
+   has two lists in the channel list's place, each its own section (`PlayerListSection`), no longer one list with the
+   game's channels above the games: **Live games** (`PlayerGames.list`, score bugs; a pick plays the game on its
+-- 
+2.43.0
+

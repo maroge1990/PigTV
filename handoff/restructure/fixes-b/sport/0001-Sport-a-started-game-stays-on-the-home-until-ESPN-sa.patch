@@ -1,0 +1,422 @@
+From 98fee19ec4f8c3c2fa7addf13b4f9204095012ef Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 16:51:58 +0000
+Subject: [PATCH 01/17] Sport: a started game stays on the home until ESPN says
+ it is live
+
+From its listed start until ESPN said play had begun (or while ESPN went unread), a game was in neither Live now nor
+Coming up, nor in the player's Live games. It is now always in one: Live now while a channel airs it, worded "On air"
+with no score, else Coming up. A card made from the guide alone is left out after its start, as before.
+
+SportStartGapTests fails on the old code.
+
+Refs maroge1990/PigTV#621
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVi6Fd3uJXCQXi552t
+---
+ .../PigState/PlayerShared+PigState.swift      |   4 +-
+ .../SportCore/SportFrontBannerRules.swift     |  14 ++-
+ .../Sources/SportCore/SportFrontModels.swift  |  21 +++-
+ PigKit/Sources/SportCore/SportHomeRules.swift |   8 +-
+ .../SportCore/SportUpcomingPaging.swift       |   6 +-
+ PigKit/Sources/SportUI/SportHomePage.swift    |   2 +-
+ PigKit/Sources/SportUI/SportLiveGrid.swift    |   6 +-
+ .../Sources/SportUI/SportScheduleViews.swift  |   2 +-
+ PigTVTests/PlayerGamesTests.swift             |   6 +-
+ PigTVTests/SportStartGapTests.swift           | 113 ++++++++++++++++++
+ docs/ARCHITECTURE.md                          |   4 +-
+ 11 files changed, 163 insertions(+), 23 deletions(-)
+ create mode 100644 PigTVTests/SportStartGapTests.swift
+
+diff --git a/PigKit/Sources/PigState/PlayerShared+PigState.swift b/PigKit/Sources/PigState/PlayerShared+PigState.swift
+index b3373b3..a6271c6 100644
+--- a/PigKit/Sources/PigState/PlayerShared+PigState.swift
++++ b/PigKit/Sources/PigState/PlayerShared+PigState.swift
+@@ -124,7 +124,7 @@ nonisolated package enum PlayerGames {
+                      calendar: Calendar = .current, now: Date = Date()) -> [PlayerGame] {
+         guard let front else { return [] }
+         let live = front.games.filter {
+-            SportFrontText.showsLive($0) && !$0.channels.isEmpty && SportFrontText.playable($0, at: now) != nil
++            SportFrontText.inLiveNow($0, at: front.now) && !$0.channels.isEmpty && SportFrontText.playable($0, at: now) != nil
+         }
+         let sportOf = Dictionary(front.sports.map { ($0.league, $0.sportName) }, uniquingKeysWith: { first, _ in first })
+         let ordered = ordered(live.filter { $0.followed == true }, sportOrder: sportOrder, sportOf: sportOf)
+@@ -166,7 +166,7 @@ nonisolated package enum PlayerGames {
+         let followedSides = game.followedSides ?? []
+         return PlayerGame(game: game, league: labels[game.league] ?? game.league,
+                           clock: clock(game, in: front, hidden: withheld, calendar: calendar),
+-                          sides: sides, recording: recording, live: !game.isOnAir,
++                          sides: sides, recording: recording, live: SportStatus.underWay(game.status),
+                           followedSides: followedSides,
+                           channel: SportFrontText.playable(game, at: now)?.channels.first?.name ?? game.channels.first?.name,
+                           recordingStatus: game.recording.map { $0.status ?? "scheduled" },
+diff --git a/PigKit/Sources/SportCore/SportFrontBannerRules.swift b/PigKit/Sources/SportCore/SportFrontBannerRules.swift
+index fcf2e40..cb88557 100644
+--- a/PigKit/Sources/SportCore/SportFrontBannerRules.swift
++++ b/PigKit/Sources/SportCore/SportFrontBannerRules.swift
+@@ -780,8 +780,8 @@ nonisolated package enum SportFrontBannerRules {
+     /// starting within 12 hours of the answer (a next round is left out), grouped by sport, soonest first.
+     package static func liveRow(_ front: SportFront) -> [Group] {
+         let open = front.games.filter { !$0.terminal && !SportFrontText.isNextRound($0) && inRow($0) }
+-        let live = open.filter(SportFrontText.showsLive).sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+-        let soon = open.filter { !SportFrontText.showsLive($0) && $0.start <= front.now + soonWindow }
++        let live = open.filter { SportFrontText.inLiveNow($0, at: front.now) }.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
++        let soon = open.filter { !SportFrontText.inLiveNow($0, at: front.now) && $0.start <= front.now + soonWindow }
+             .sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+         // M11 (rule 48): with the server's sections, its priority order within live and within to come (the same order
+         // as the chips); an older server's answer: the sports with most live first. D1: an empty list is still the
+@@ -799,7 +799,7 @@ nonisolated package enum SportFrontBannerRules {
+         return liveGroups + grouped(soon, front: front, live: false)
+     }
+ 
+-    /// Build 2 (D6, Q3 option B): the Apple TV's one game row: every live game, any sport, the most recent start first;
++    /// Build 2 (D6, Q3 option B): the Apple TV's one game row: every live game (`inLiveNow`), any sport, the most recent start first;
+     /// then the games starting within 12 hours, by start. The same games as `liveRow`, not grouped by sport.
+     package struct TVRow: Equatable, Sendable {
+         package let live: [SportsGame]
+@@ -809,9 +809,9 @@ nonisolated package enum SportFrontBannerRules {
+ 
+     package static func tvRow(_ front: SportFront) -> TVRow {
+         let open = front.games.filter { !$0.terminal && !SportFrontText.isNextRound($0) && inRow($0) }
+-        let live = open.filter(SportFrontText.showsLive)
++        let live = open.filter { SportFrontText.inLiveNow($0, at: front.now) }
+             .sorted { $0.start != $1.start ? $0.start > $1.start : $0.id < $1.id }
+-        let soon = open.filter { !SportFrontText.showsLive($0) && $0.start <= front.now + soonWindow }
++        let soon = open.filter { !SportFrontText.inLiveNow($0, at: front.now) && $0.start <= front.now + soonWindow }
+             .sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+         return TVRow(live: live, soon: soon)
+     }
+@@ -852,6 +852,8 @@ nonisolated package enum SportFrontBannerRules {
+     /// The short status an opened scoreboard adds: the live clock ("Q3 4:12", "2nd half 62'"), nothing more than LIVE
+     /// without the scores feed, or the start ("7:15 pm", "Thu 7:00 am").
+     package static func miniStatus(_ game: SportsGame, in front: SportFront, hidden: Bool, now: Date, calendar: Calendar = .current) -> String {
++        // PigTV#621: started, but no word that play has begun: "On air" (with no scores feed too), never "Live".
++        if SportFrontText.startedOnAir(game, at: front.now) { return SportFrontText.cardClock(game, in: front, hidden: hidden, calendar: calendar) }
+         if SportFrontText.showsLive(game) {
+             if front.scoresUnavailable { return "" }
+             return SportFrontText.cardClock(game, in: front, hidden: hidden, calendar: calendar)
+@@ -1013,7 +1015,7 @@ nonisolated package enum SportFrontBannerRules {
+                     list = front.rails.filter { SportFrontLayout.sport(of: $0.league, railSport: $0.sport, in: front) == entry.sport }
+                         .flatMap { front.games(in: $0) }
+                 }
+-                let count = live[entry.sport] ?? list.filter(SportFrontText.showsLive).count
++                let count = live[entry.sport] ?? list.filter { SportFrontText.inLiveNow($0, at: front.now) }.count
+                 return Section(sport: entry.sport, live: count, games: Array(list.prefix(max(0, rows))))
+             }
+         }
+diff --git a/PigKit/Sources/SportCore/SportFrontModels.swift b/PigKit/Sources/SportCore/SportFrontModels.swift
+index 0377917..86c5f71 100644
+--- a/PigKit/Sources/SportCore/SportFrontModels.swift
++++ b/PigKit/Sources/SportCore/SportFrontModels.swift
+@@ -304,6 +304,18 @@ nonisolated extension SportFrontText {
+     /// The live dot (and Watch, and a place among live): a game under way, or on air before play (#203).
+     package static func showsLive(_ game: SportsGame) -> Bool { SportStatus.underWay(game.status) || game.isOnAir }
+ 
++    /// PigTV#621: past its listed start with the scores feed yet to say play has begun (still `scheduled`, or `unknown`
++    /// while ESPN goes unread), and on one of its channels now. It is listed with the live games, worded "On air": never
++    /// as live, and with no score. `now`: ms, the front answer's own time (`SportFront.now`). Never a card the server made
++    /// from the guide alone (`dataSource` "guide"): a programme's title is no fixture.
++    package static func startedOnAir(_ game: SportsGame, at now: Double) -> Bool {
++        !showsLive(game) && game.dataSource != "guide" && game.start <= now && playable(game, at: date(now)) != nil
++    }
++
++    /// A game Live now lists: under way, on air before play, or started and on air (`startedOnAir`). Every other
++    /// fixture not over is in Coming up, so a game is always in one of the two.
++    package static func inLiveNow(_ game: SportsGame, at now: Double) -> Bool { showsLive(game) || startedOnAir(game, at: now) }
++
+     /// TestFlight 504: a front page game row's status (its clock, "Live") is drawn in S1's live style, the red dot and
+     /// red words, while the game shows live; a row with no status words has nothing to mark.
+     package static func rowStatusIsLive(_ game: SportsGame, status: String) -> Bool { !status.isEmpty && showsLive(game) }
+@@ -373,6 +385,8 @@ nonisolated extension SportFrontText {
+                           calendar: Calendar = .current) -> String {
+         // 1.12.0 (fix 5): at a break the served words ("Half", "End Q1"), never the clock it stopped on ("Q2 0:00").
+         if game.status == "break" { return game.statusLabel }
++        // PigTV#621: once the listed start has passed, just "On air" ("starts 3:10 pm" would be wrong).
++        if startedOnAir(game, at: front.now) || (game.isOnAir && game.start <= front.now) { return "On air" }
+         if game.isOnAir { return startShown ? "On air" : onAirLine(game, calendar: calendar) }
+         guard !front.scoresUnavailable, game.freshness == "fresh", game.family != .motorsport else { return cardWord(game) }
+         var parts: [String] = []
+@@ -396,8 +410,11 @@ nonisolated extension SportFrontText {
+         return word == "Live" ? "Live" : word
+     }
+ 
+-    /// Scores to draw, one per competitor, or nil (spoiler-free, stale or not a two-sided game).
+-    package static func scores(_ game: SportsGame, spoilerFree: Bool) -> [String]? { game.visibleScores(hidden: spoilerFree) }
++    /// Scores to draw, one per competitor, or nil (spoiler-free, stale or not a two-sided game; PigTV#621: or no word yet
++    /// that play has begun, when a "0–0" would claim it has).
++    package static func scores(_ game: SportsGame, spoilerFree: Bool) -> [String]? {
++        game.status == "scheduled" ? nil : game.visibleScores(hidden: spoilerFree)
++    }
+ 
+     /// Neutral progress ("Quarter 2 · 5:00"), then the situation unless spoiler-free.
+     package static func situation(_ game: SportsGame, spoilerFree: Bool) -> String? {
+diff --git a/PigKit/Sources/SportCore/SportHomeRules.swift b/PigKit/Sources/SportCore/SportHomeRules.swift
+index dfbbd8e..2bd8862 100644
+--- a/PigKit/Sources/SportCore/SportHomeRules.swift
++++ b/PigKit/Sources/SportCore/SportHomeRules.swift
+@@ -55,7 +55,7 @@ nonisolated package enum SportHomeRules {
+ 
+     // MARK: Which items, in what order
+ 
+-    /// Live now: every game under way or on air in the front page's row (any sport), followed teams' games first, then
++    /// Live now: every game under way or on air (`SportFrontText.inLiveNow`) in the front page's row (any sport), followed teams' games first, then
+     /// the most recent start first (the row's order, `SportFrontBannerRules.tvRow`).
+     package static func live(_ front: SportFront) -> [SportsGame] {
+         let row = SportFrontBannerRules.tvRow(front).live
+@@ -67,8 +67,10 @@ nonisolated package enum SportHomeRules {
+     package static func comingUp(_ front: SportFront) -> [SportsGame] {
+         front.games
+             // Codex 1.14.0 R1 (medium): a quiet league's next-round fixture has no press or hold action, so it is left out.
+-            .filter { !$0.terminal && !SportFrontText.showsLive($0) && SportFrontBannerRules.inRow($0) && $0.start >= front.now
+-                && $0.nextRound != true }
++            // PigTV#621: a fixture past its listed start stays here until it is in Live now or over (a card made from the
++            // guide alone leaves at its start, as before).
++            .filter { !$0.terminal && !SportFrontText.inLiveNow($0, at: front.now) && SportFrontBannerRules.inRow($0)
++                && ($0.start >= front.now || $0.dataSource != "guide") && $0.nextRound != true }
+             .sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+     }
+ 
+diff --git a/PigKit/Sources/SportCore/SportUpcomingPaging.swift b/PigKit/Sources/SportCore/SportUpcomingPaging.swift
+index dc871da..ff97d11 100644
+--- a/PigKit/Sources/SportCore/SportUpcomingPaging.swift
++++ b/PigKit/Sources/SportCore/SportUpcomingPaging.swift
+@@ -490,8 +490,9 @@ nonisolated extension SportScheduleRules {
+     /// Upcoming from the server's pages: the near window's cards as `rows(_:cards:…)` lists them (the front page's own
+     /// copy when it has the card, which is kept fresh, never one now live or over; an F1 weekend one row),
+     /// then each season-schedule and calendar card as a planned row. Soonest first.
++    /// `asOf`: the front answer's own time, so the list and Live now divide the games alike; nil: the context's.
+     package static func rows(_ scope: Scope, upcoming items: [SportUpcomingItem], frontGames: [SportsGame],
+-                     context: Context, mark: (SportsGame) -> PigRecordingState?,
++                     asOf now: Double? = nil, context: Context, mark: (SportsGame) -> PigRecordingState?,
+                      plannedMark: (SportsGame) -> PigRecordingState? = { _ in nil }) -> [Row] {
+         let byID = Dictionary(frontGames.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+         // Codex R2 (medium): every item is resolved against the front page's cards first (ids match by contract:
+@@ -509,8 +510,9 @@ nonisolated extension SportScheduleRules {
+             return SportUpcomingItem(game: item.game, source: .schedule, listed: item.listed,
+                                      timeValid: item.timeValid && original.timeValid)
+         }
++        let now = now ?? context.now.timeIntervalSince1970 * 1000
+         let near = resolved.filter { !$0.planned }.map { byID[$0.id] ?? $0.game }
+-            .filter { !$0.terminal && !SportFrontText.showsLive($0) && SportFrontBannerRules.inRow($0) }
++            .filter { !$0.terminal && !SportFrontText.inLiveNow($0, at: now) && SportFrontBannerRules.inRow($0) }
+         var out = rows(scope, cards: near, context: context, mark: mark)
+         let shown = Set(out.map(\.id) + out.flatMap { $0.sessions.compactMap { $0.game?.id } })
+         out += resolved.filter { $0.planned && !shown.contains($0.id) }.compactMap { plannedRow($0, context: context, mark: plannedMark) }
+diff --git a/PigKit/Sources/SportUI/SportHomePage.swift b/PigKit/Sources/SportUI/SportHomePage.swift
+index 4588930..ed32352 100644
+--- a/PigKit/Sources/SportUI/SportHomePage.swift
++++ b/PigKit/Sources/SportUI/SportHomePage.swift
+@@ -911,7 +911,7 @@ struct SportHomePage: View {
+             #if os(tvOS)
+             let grid = SportLiveGridRules.tv(count: games.count)
+             SportLiveGridTVCard(title: title, count: SportHomeRules.gamesCount(games.count), pills: pills, games: games,
+-                                grid: grid, arriveAt: arrival) { game in
++                                now: front.now, grid: grid, arriveAt: arrival) { game in
+                 listTile(game, front: front, grid: grid)
+             }
+             #else
+diff --git a/PigKit/Sources/SportUI/SportLiveGrid.swift b/PigKit/Sources/SportUI/SportLiveGrid.swift
+index 3c2b5c4..54b6b3f 100644
+--- a/PigKit/Sources/SportUI/SportLiveGrid.swift
++++ b/PigKit/Sources/SportUI/SportLiveGrid.swift
+@@ -131,6 +131,8 @@ struct SportLiveGridTVCard<Tile: View>: View {
+     let count: String
+     let pills: SportHomeListPills
+     let games: [SportsGame]
++    /// The front answer's own time (`SportFront.now`).
++    let now: Double
+     let grid: SportLiveGridRules.Grid
+     var arriveAt: SportsGame.ID? = nil
+     @ViewBuilder let tile: (SportsGame) -> Tile
+@@ -138,13 +140,13 @@ struct SportLiveGridTVCard<Tile: View>: View {
+ 
+     private typealias R = SportListCardRules
+ 
+-    private var ordered: [SportsGame] { R.ordered(games, live: { SportFrontText.showsLive($0) }) }
++    private var ordered: [SportsGame] { R.ordered(games, live: { SportFrontText.inLiveNow($0, at: now) }) }
+ 
+     /// N4: the first live game, else the next to start, else the first.
+     private var arrival: SportsGame.ID? {
+         if let arriveAt, games.contains(where: { $0.id == arriveAt }) { return arriveAt }
+         let list = ordered
+-        return R.arrival(list, live: { SportFrontText.showsLive($0) }, upcoming: { !SportFrontText.showsLive($0) },
++        return R.arrival(list, live: { SportFrontText.inLiveNow($0, at: now) }, upcoming: { !SportFrontText.inLiveNow($0, at: now) },
+                          start: { $0.start }).map { list[$0].id }
+     }
+ 
+diff --git a/PigKit/Sources/SportUI/SportScheduleViews.swift b/PigKit/Sources/SportUI/SportScheduleViews.swift
+index 4cb9579..95e6fb5 100644
+--- a/PigKit/Sources/SportUI/SportScheduleViews.swift
++++ b/PigKit/Sources/SportUI/SportScheduleViews.swift
+@@ -272,7 +272,7 @@ struct SportUpcomingCard: View {
+     /// #437: a loader's pages as rows (the near window's cards, then the season's schedule and calendar cards).
+     private func pagedRows(_ loader: SportUpcomingLoader) -> [SportScheduleRules.Row] {
+         let planned = plannedRecord
+-        return SportScheduleRules.rows(scope, upcoming: loader.items, frontGames: front.games, context: context,
++        return SportScheduleRules.rows(scope, upcoming: loader.items, frontGames: front.games, asOf: front.now, context: context,
+                                        mark: { mark($0) },
+                                        plannedMark: { planned.mark($0, answered: presenter?.futureAnswer($0)) })
+     }
+diff --git a/PigTVTests/PlayerGamesTests.swift b/PigTVTests/PlayerGamesTests.swift
+index 73eae9c..5013c45 100644
+--- a/PigTVTests/PlayerGamesTests.swift
++++ b/PigTVTests/PlayerGamesTests.swift
+@@ -24,9 +24,9 @@ final class PlayerGamesTests: XCTestCase {
+     private static func game(_ id: String, league: String = "NFL", status: String = "live", followed: Bool = false,
+                              competitors: [[String: Any]]? = nil, scores: [String]? = ["7", "3"],
+                              channels: [[String: Any]]? = nil, recording: [String: Any]? = nil,
+-                             onAir: Bool? = nil, freshness: String = "fresh") -> [String: Any] {
++                             onAir: Bool? = nil, freshness: String = "fresh", start: Double = now - 600_000) -> [String: Any] {
+         var game: [String: Any] = [
+-            "id": id, "league": league, "title": "Game \(id)", "start": now - 600_000, "status": status,
++            "id": id, "league": league, "title": "Game \(id)", "start": start, "status": status,
+             "freshness": freshness, "progress": ["clock": "5:00", "period": 2],
+             "availability": "matched", "broadcastStatus": "on-tv",
+             "channels": channels ?? [channel("ch-\(id)", "Channel \(id)")], "events": [], "canWatch": true,
+@@ -52,7 +52,7 @@ final class PlayerGamesTests: XCTestCase {
+         let front = try Self.front([
+             Self.game("live"), Self.game("break", status: "break"), Self.game("suspended", status: "suspended"),
+             Self.game("onair", status: "scheduled", onAir: true),
+-            Self.game("later", status: "scheduled"), Self.game("done", status: "finished"),
++            Self.game("later", status: "scheduled", start: Self.now + 600_000), Self.game("done", status: "finished"),
+             Self.game("nochannel", channels: []),
+         ])
+         XCTAssertEqual(PlayerGames.list(front, hidden: false).map(\.id), ["live", "break", "suspended", "onair"])
+diff --git a/PigTVTests/SportStartGapTests.swift b/PigTVTests/SportStartGapTests.swift
+new file mode 100644
+index 0000000..05f594f
+--- /dev/null
++++ b/PigTVTests/SportStartGapTests.swift
+@@ -0,0 +1,113 @@
++import XCTest
++@testable import PigBase
++@testable import PigState
++@testable import SportCore
++
++/// maroge1990/PigTV#621: from a game's listed start until ESPN says play has begun (its status still `scheduled`, or
++/// `unknown` while ESPN goes unread), the game was in neither Live now nor Coming up, nor in the player's Live games:
++/// it left the Sport home at its start. It is now always in exactly one: Live now while a channel airs it, worded "On
++/// air" with no score, else Coming up.
++@MainActor
++final class SportStartGapTests: XCTestCase {
++    private static let id = "espn:football/nfl:401"
++    private static let minute: Double = 60_000
++
++    /// The 0381 answer with one game, `started` minutes ago (negative: to come), on a channel airing it unless `channel`
++    /// is false.
++    private func front(_ status: String, started minutes: Double, channel: Bool = true,
++                       change: (inout [String: Any]) -> Void = { _ in },
++                       answer: (inout [String: Any]) -> Void = { _ in }) throws -> SportFront {
++        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: SportFrontTests.fixture()) as? [String: Any])
++        let now = try XCTUnwrap(json["now"] as? Double)
++        var game = try XCTUnwrap((json["games"] as? [[String: Any]])?.first { $0["id"] as? String == Self.id })
++        let start = now - minutes * Self.minute
++        game["status"] = status
++        game["start"] = start
++        game["freshness"] = status == "unknown" ? "stale" : "fresh"
++        game["channels"] = channel
++            ? [["sourceId": 1, "id": "pos_1", "name": "ESPN HD", "start": start - 30 * Self.minute, "end": start + 200 * Self.minute]]
++            : []
++        change(&game)
++        json["games"] = [game]
++        answer(&json)
++        return try JSONDecoder().decode(SportFront.self, from: JSONSerialization.data(withJSONObject: json))
++    }
++
++    /// Where the home has the game: (Live now, Coming up).
++    private func home(_ front: SportFront) -> [Int] {
++        [SportHomeRules.live(front).count, SportHomeRules.comingUp(front).count]
++    }
++
++    func testAStartedGameOnAChannelIsInLiveNow() throws {
++        for status in ["scheduled", "unknown"] {
++            for minutes in [0.0, 1, 9, 60] {
++                XCTAssertEqual(home(try front(status, started: minutes)), [1, 0], "\(status), \(minutes) min after the start")
++            }
++        }
++        XCTAssertEqual(home(try front("scheduled", started: -1)), [0, 1], "control: a minute before")
++        XCTAssertEqual(home(try front("live", started: 9)), [1, 0], "control: under way")
++        XCTAssertEqual(home(try front("finished", started: 180)), [0, 0], "control: over")
++    }
++
++    func testAStartedGameWithNoChannelAiringItStaysInComingUp() throws {
++        for status in ["scheduled", "unknown"] {
++            XCTAssertEqual(home(try front(status, started: 9, channel: false)), [0, 1], "\(status), no channel")
++            let over = try front(status, started: 9, change: {
++                guard var channels = $0["channels"] as? [[String: Any]], let start = $0["start"] as? Double else { return }
++                channels[0]["end"] = start + Self.minute
++                $0["channels"] = channels
++            })
++            XCTAssertEqual(home(over), [0, 1], "\(status), its broadcast has ended")
++        }
++    }
++
++    /// A card the server made from the guide alone is a programme's title, not a fixture: in neither, as before.
++    func testAStartedGuideCardIsNotAFixture() throws {
++        let f = try front("unknown", started: 9, change: { $0["dataSource"] = "guide" })
++        XCTAssertEqual(home(f), [0, 0])
++        XCTAssertEqual(PlayerGames.list(f, hidden: false, now: SportFrontText.date(f.now)).count, 0)
++    }
++
++    /// "On air", never "Live", no start time that has gone, and no score.
++    func testItsCardClaimsNoPlay() throws {
++        for scores in ["fresh", "unavailable"] {
++            for status in ["scheduled", "unknown"] {
++                let f = try front(status, started: 9, answer: { $0["scores"] = scores })
++                let game = try XCTUnwrap(f.games.first)
++                let now = SportFrontText.date(f.now)
++                XCTAssertEqual(SportHomeRules.liveStatus(game, in: f, hidden: false, now: now), "On air", "\(status), \(scores)")
++                XCTAssertNil(SportHomeRules.scores(game, in: f, hidden: false), "\(status), \(scores)")
++            }
++        }
++        // Coverage flagged on air before play, its start now past: no "starts 3:10 pm".
++        let flagged = try front("scheduled", started: 2, change: { $0["onAir"] = true })
++        XCTAssertEqual(SportFrontText.cardClock(try XCTUnwrap(flagged.games.first), in: flagged, hidden: false), "On air")
++    }
++
++    func testThePlayersLiveGamesListItWithoutCountingItLive() throws {
++        for status in ["scheduled", "unknown"] {
++            let f = try front(status, started: 9)
++            let rows = PlayerGames.list(f, hidden: false, now: SportFrontText.date(f.now))
++            XCTAssertEqual(rows.map(\.id), [Self.id], status)
++            XCTAssertEqual(rows.first?.clock, "On air", status)
++            XCTAssertEqual(PlayerGames.liveCount(rows), 0, "\(status): on air, not known to be under way")
++            XCTAssertEqual(rows.first?.sides?.compactMap(\.score) ?? [], [], status)
++        }
++        let off = try front("scheduled", started: 9, channel: false)
++        XCTAssertEqual(PlayerGames.list(off, hidden: false, now: SportFrontText.date(off.now)).count, 0, "nothing to play it on")
++    }
++
++    /// All coming up (the server's pages) divides the games as the home does.
++    func testAllComingUpHasTheSameGames() throws {
++        func rows(_ front: SportFront) -> Int {
++            SportScheduleRules.rows(.all, upcoming: front.games.map { SportUpcomingItem(game: $0, source: .scoreboard) },
++                                    frontGames: front.games, asOf: front.now,
++                                    context: .init(now: SportFrontText.date(front.now)), mark: { _ in nil }).count
++        }
++        for status in ["scheduled", "unknown"] {
++            XCTAssertEqual(rows(try front(status, started: 9)), 0, "\(status): in Live now")
++            XCTAssertEqual(rows(try front(status, started: 9, channel: false)), 1, "\(status): not on a channel")
++        }
++        XCTAssertEqual(rows(try front("scheduled", started: -9)), 1, "control: to come")
++    }
++}
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 2db59da..35034ce 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -573,7 +573,9 @@ controls are not used for live play.
+   a side with no colour takes the league's (plum with no league). Neither side with a colour, a single event (F1, UFC,
+   tennis, golf) and a Catch up card keep the league gradient (with the rose tint on a followed game); the line art
+   (#424) draws over either. Catch up is built from the shared recordings list; Live now
+-  and Coming up from C-R. A card has no buttons: Select is `SportGamePress` (a Catch up card plays its own recording,
++  and Coming up from C-R: a fixture not over is always in one of the two (PigTV#621, `SportFrontText.inLiveNow`): past
++  its listed start with no word yet that play has begun, it is in Live now as "On air", with no score, while a channel
++  airs it, else in Coming up. A card has no buttons: Select is `SportGamePress` (a Catch up card plays its own recording,
+   `exact`), hold is `SportCardMenu`. All live games and All coming up open centred pop-ups, one `SportHomeListRequest`
+   per opening. All live games (1.20.0, L2b) draws each game as the Live now card (`SportLiveGridTile`: tints, line art,
+   star) at fixed sizes, never from the card's or pop-up's size (badge / name / score: Apple TV 52 / 29 / 40, 13-inch
+-- 
+2.43.0
+

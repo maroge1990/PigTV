@@ -1,0 +1,76 @@
+From 3244849223254fd2a100f12c736f04779fcce586 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 17:12:40 +0000
+Subject: [PATCH 05/17] Sport: what the Opus check found: "On air" before play
+ too with no scores feed, and Coming up never spoken as live
+
+Refs maroge1990/PigTV#621
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVi6Fd3uJXCQXi552t
+---
+ PigKit/Sources/SportCore/SportFrontBannerRules.swift |  4 ++--
+ PigKit/Sources/SportCore/SportScheduleRules.swift    |  2 +-
+ PigTVTests/SportStartGapTests.swift                  | 11 +++++++++++
+ 3 files changed, 14 insertions(+), 3 deletions(-)
+
+diff --git a/PigKit/Sources/SportCore/SportFrontBannerRules.swift b/PigKit/Sources/SportCore/SportFrontBannerRules.swift
+index cb88557..d713863 100644
+--- a/PigKit/Sources/SportCore/SportFrontBannerRules.swift
++++ b/PigKit/Sources/SportCore/SportFrontBannerRules.swift
+@@ -852,8 +852,8 @@ nonisolated package enum SportFrontBannerRules {
+     /// The short status an opened scoreboard adds: the live clock ("Q3 4:12", "2nd half 62'"), nothing more than LIVE
+     /// without the scores feed, or the start ("7:15 pm", "Thu 7:00 am").
+     package static func miniStatus(_ game: SportsGame, in front: SportFront, hidden: Bool, now: Date, calendar: Calendar = .current) -> String {
+-        // PigTV#621: started, but no word that play has begun: "On air" (with no scores feed too), never "Live".
+-        if SportFrontText.startedOnAir(game, at: front.now) { return SportFrontText.cardClock(game, in: front, hidden: hidden, calendar: calendar) }
++        // PigTV#621: on air with no word that play has begun: "On air" (with no scores feed too), never "Live".
++        if !SportStatus.underWay(game.status), SportFrontText.inLiveNow(game, at: front.now) { return SportFrontText.cardClock(game, in: front, hidden: hidden, calendar: calendar) }
+         if SportFrontText.showsLive(game) {
+             if front.scoresUnavailable { return "" }
+             return SportFrontText.cardClock(game, in: front, hidden: hidden, calendar: calendar)
+diff --git a/PigKit/Sources/SportCore/SportScheduleRules.swift b/PigKit/Sources/SportCore/SportScheduleRules.swift
+index e309235..97754a7 100644
+--- a/PigKit/Sources/SportCore/SportScheduleRules.swift
++++ b/PigKit/Sources/SportCore/SportScheduleRules.swift
+@@ -170,7 +170,7 @@ nonisolated package enum SportScheduleRules {
+         let when = SportHomeRules.when(game.start, calendar: context.calendar)
+         let sessions = group.count > 1 ? weekendSessions(group) : slots(game, context: context)
+         return Row(id: game.id, start: game.start, day: when.day, time: when.time,
+-                   live: SportFrontText.inLiveNow(game, at: context.now.timeIntervalSince1970 * 1000), art: art, title: title,
++                   live: SportStatus.underWay(game.status), art: art, title: title,
+                    subtitle: subtitle.isEmpty ? nil : subtitle, followed: followed(group),
+                    competition: top.competition, league: game.league, sport: context.sport(game.league),
+                    teams: twoSided ? game.competitors.map(\.name) : [],
+diff --git a/PigTVTests/SportStartGapTests.swift b/PigTVTests/SportStartGapTests.swift
+index b96527f..28d451e 100644
+--- a/PigTVTests/SportStartGapTests.swift
++++ b/PigTVTests/SportStartGapTests.swift
+@@ -87,6 +87,9 @@ final class SportStartGapTests: XCTestCase {
+         let noScores = try front("scheduled", started: 2, change: { $0["onAir"] = true }, answer: { $0["scores"] = "unavailable" })
+         XCTAssertEqual(SportHomeRules.liveStatus(try XCTUnwrap(noScores.games.first), in: noScores, hidden: false,
+                                                  now: SportFrontText.date(noScores.now)), "On air", "never Live")
++        let before = try front("scheduled", started: -20, change: { $0["onAir"] = true }, answer: { $0["scores"] = "unavailable" })
++        XCTAssertTrue(SportHomeRules.liveStatus(try XCTUnwrap(before.games.first), in: before, hidden: false,
++                                                now: SportFrontText.date(before.now)).hasPrefix("On air · starts"), "nor before play")
+     }
+ 
+     func testThePlayersLiveGamesListItWithoutCountingItLive() throws {
+@@ -102,6 +105,14 @@ final class SportStartGapTests: XCTestCase {
+         XCTAssertEqual(PlayerGames.list(off, hidden: false, now: SportFrontText.date(off.now)).count, 0, "nothing to play it on")
+     }
+ 
++    /// A game to come in the answer is never spoken as live because the clock has since passed its start.
++    func testARowOfComingUpIsNotLiveWhenOnlyTheClockHasMoved() throws {
++        let f = try front("scheduled", started: -1)
++        let rows = SportScheduleRules.rows(.all, cards: SportHomeRules.comingUp(f),
++                                           context: .init(now: SportFrontText.date(f.now + 2 * Self.minute)), mark: { _ in nil })
++        XCTAssertEqual(rows.map(\.live), [false])
++    }
++
+     /// All coming up (the server's pages) divides the games as the home does.
+     func testAllComingUpHasTheSameGames() throws {
+         func rows(_ front: SportFront, paged: Bool = true) -> Int {
+-- 
+2.43.0
+

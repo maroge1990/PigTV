@@ -1,0 +1,159 @@
+From 6c93afa5d78ea218cb0acd748d431ad3c3f464ed Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 17:03:21 +0000
+Subject: [PATCH 04/17] Sport: the reminder's question, what Codex found:
+ nothing late or cancelled shows
+
+A cancelled timer or a queued update never acts, and the keys go back only when the question had them. The screen tests ask
+over the player's own cover and over a recording.
+
+Refs maroge1990/PigTV#626
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVi6Fd3uJXCQXi552t
+---
+ .../Sources/PigKit/WatchReminderAlert.swift   | 34 +++++++++++++++----
+ PigKit/Sources/PigState/AppModel.swift        |  5 +--
+ PigTVUITests/WatchReminderUITests.swift       | 13 ++++++-
+ 3 files changed, 42 insertions(+), 10 deletions(-)
+
+diff --git a/PigKit/Sources/PigKit/WatchReminderAlert.swift b/PigKit/Sources/PigKit/WatchReminderAlert.swift
+index 004ed2f..5e0aea7 100644
+--- a/PigKit/Sources/PigKit/WatchReminderAlert.swift
++++ b/PigKit/Sources/PigKit/WatchReminderAlert.swift
+@@ -31,19 +31,26 @@ private struct WatchReminderAlert: UIViewRepresentable {
+     }
+ 
+     func updateUIView(_ view: SceneView, context: Context) {
+-        let coordinator = context.coordinator
+-        // Not during the view update: a window's presentation runs layout.
+-        Task { coordinator.show(asked, app: app, over: view) }
++        let coordinator = context.coordinator, app = app
++        view.attached = { [weak view] in if let view { coordinator.show(app.askedWatch, app: app, over: view) } }
++        // Not during the view update: a window's presentation runs layout. Read again then: it may have gone meanwhile.
++        Task { [weak view] in if let view { coordinator.show(app.askedWatch, app: app, over: view) } }
+     }
+ 
+-    static func dismantleUIView(_ view: SceneView, coordinator: Coordinator) { coordinator.close() }
++    static func dismantleUIView(_ view: SceneView, coordinator: Coordinator) {
++        view.attached = nil
++        coordinator.end()
++    }
+ 
+     /// Remembers its window: a full-screen cover takes the page under it out of the window.
+     final class SceneView: UIView {
+         private(set) weak var lastWindow: UIWindow?
++        var attached: (() -> Void)?
+         override func didMoveToWindow() {
+             super.didMoveToWindow()
+-            if let window { lastWindow = window }
++            guard let window, window !== lastWindow else { return }
++            lastWindow = window
++            Task { [weak self] in self?.attached?() }
+         }
+     }
+ 
+@@ -51,9 +58,10 @@ private struct WatchReminderAlert: UIViewRepresentable {
+         private var shown: WatchReminder?
+         private var window: UIWindow?
+         private weak var under: UIWindow?
++        private var ended = false
+ 
+         func show(_ asked: WatchReminder?, app: AppModel, over view: SceneView) {
+-            guard asked != shown else { return }
++            guard !ended, asked != shown else { return }
+             close()
+             guard let asked, let under = view.lastWindow, let scene = under.windowScene else { return }
+             shown = asked
+@@ -80,14 +88,21 @@ private struct WatchReminderAlert: UIViewRepresentable {
+             window.rootViewController?.present(alert, animated: true)
+         }
+ 
++        /// The view has gone: nothing asked later shows from it.
++        func end() {
++            ended = true
++            close()
++        }
++
+         /// Takes the question off the screen and gives the keys (the Apple TV's focus) back to the app's window.
+         func close() {
+             shown = nil
+             guard let window else { return }
+             self.window = nil
++            let hadKeys = window.isKeyWindow
+             window.isHidden = true
+             window.windowScene = nil
+-            under?.makeKey()
++            if hadKeys { under?.makeKey() }
+         }
+     }
+ }
+@@ -99,6 +114,11 @@ enum WatchReminderFixture {
+         guard let seconds = ProcessInfo.processInfo.environment["PIGTV_UI_TEST_REMIND"].flatMap(Double.init),
+               let row = app.browse.flatMap({ $0.guide.count > 3 ? $0.guide[3] : nil }) else { return }
+         let start = (Date().timeIntervalSince1970 + seconds) * 1000
++        // PIGTV_UI_TEST_REMIND_OVER=recording: with a recording's player open, as the app presents it.
++        if ProcessInfo.processInfo.environment["PIGTV_UI_TEST_REMIND_OVER"] == "recording",
++           let recording = app.browse?.recordings.first(where: { $0.status == "completed" }) {
++            app.presenter.present(.recordingPlayer(recording))
++        }
+         app.remindWhenStarts(SportEvent(id: "reminder", title: "Packers v Bears", league: "NFL", startTime: start,
+                                         endTime: start + 3 * 3_600_000,
+                                         channels: [SportEventChannel(sourceId: row.sourceId, rawID: row.rawID, name: row.name)]))
+diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
+index 9aab621..8cf95f4 100644
+--- a/PigKit/Sources/PigState/AppModel.swift
++++ b/PigKit/Sources/PigState/AppModel.swift
+@@ -1231,7 +1231,7 @@ final package class AppModel: ChangeSuppressing {
+             // The question goes with the airing: Watch could no longer play it.
+             app.pendingWatchTask = Task { [weak app] in
+                 do { try await Task.sleep(for: .seconds(max(0, asked.ends.timeIntervalSinceNow))) } catch { return }
+-                guard let app, app.askedWatch == asked else { return }
++                guard !Task.isCancelled, let app, app.askedWatch == asked else { return }
+                 app.cancelPendingWatch()
+             }
+         }
+@@ -1268,7 +1268,8 @@ final package class AppModel: ChangeSuppressing {
+         pendingWatchTask = Task { [weak self] in
+             let wait = max(0, pending.at.timeIntervalSinceNow)
+             do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+-            guard let self, self.pendingWatch == pending else { return }
++            // Cancelled as it woke: a newer one for the same game may be waiting, and equal to this one.
++            guard !Task.isCancelled, let self, self.pendingWatch == pending else { return }
+             self.pendingWatch = nil
+             then(self)
+         }
+diff --git a/PigTVUITests/WatchReminderUITests.swift b/PigTVUITests/WatchReminderUITests.swift
+index 45208ab..614a87e 100644
+--- a/PigTVUITests/WatchReminderUITests.swift
++++ b/PigTVUITests/WatchReminderUITests.swift
+@@ -44,7 +44,9 @@ final class WatchReminderUITests: XCTestCase {
+ 
+     /// Over the player, itself a cover over the tabs: Not now leaves it as it was, with the remote's focus back on it.
+     @MainActor func testItAsksOverThePlayerAndNotNowLeavesItPlaying() throws {
+-        let app = launch("player-tuning", remind: 6)
++        // The link opens the player as the app does, in its full-screen cover.
++        let app = launch("tab-guide", remind: 14, ["PIGTV_UI_TEST_DASHBOARD_PLAY": "1",
++                                                   "PIGTV_UI_TEST_OPEN_URL": "3|pigtv://play?sourceId=1&id=ch4&name=Sky%20Sports%20F1"])
+         let tuning = app.staticTexts["Tuning…"]
+         XCTAssertTrue(tuning.waitForExistence(timeout: 15))
+         choose("Not now", in: question(app))
+@@ -55,6 +57,15 @@ final class WatchReminderUITests: XCTestCase {
+         #endif
+     }
+ 
++    /// Over a recording's player: Not now leaves the recording open.
++    @MainActor func testItAsksOverARecordingAndNotNowLeavesItOpen() throws {
++        let app = launch("tab-guide", remind: 10, ["PIGTV_UI_TEST_REMIND_OVER": "recording"])
++        let grid = app.collectionViews["guide.grid"]
++        XCTAssertTrue(waitUntil(8) { !grid.isHittable }, "the recording's player covers the guide")
++        choose("Not now", in: question(app))
++        XCTAssertFalse(waitUntil(2) { grid.exists && grid.isHittable }, "the recording is still open")
++    }
++
+     /// Over the tabs, with nothing playing: nothing plays until Watch, which opens the player on the game's channel.
+     @MainActor func testWatchOpensThePlayerOnlyWhenPressed() throws {
+         let app = launch("tab-guide", remind: 10, ["PIGTV_UI_TEST_DASHBOARD_PLAY": "1"])
+-- 
+2.43.0
+

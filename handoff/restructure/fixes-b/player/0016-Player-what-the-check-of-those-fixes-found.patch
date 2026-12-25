@@ -1,0 +1,114 @@
+From e2fde49eb68634c394acb10987ed6ff31731fa48 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:43:08 +0000
+Subject: [PATCH 16/18] Player: what the check of those fixes found
+
+A recording whose file is still being finished has an end already, so going too far stops short of it there too, and Back from
+a scrub goes exactly where it was. The old stream's last report no longer counts for the one that replaces it after a long pause.
+
+Refs maroge1990/PigTV#616
+Refs maroge1990/PigTV#628
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ PigKit/Sources/PigState/PlaybackModel.swift   |  2 ++
+ .../Sources/PlayerUI/RecordingPlayback.swift  | 12 ++++++-----
+ PigKit/Sources/PlayerUI/RecordingPlayer.swift |  2 +-
+ PigTVTests/LiveReconnectTests.swift           | 21 +++++++++++++++++++
+ 4 files changed, 31 insertions(+), 6 deletions(-)
+
+diff --git a/PigKit/Sources/PigState/PlaybackModel.swift b/PigKit/Sources/PigState/PlaybackModel.swift
+index 984eb95..cb7e925 100644
+--- a/PigKit/Sources/PigState/PlaybackModel.swift
++++ b/PigKit/Sources/PigState/PlaybackModel.swift
+@@ -915,7 +915,9 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         guard !ended else { return }
+         setPaused(status == .paused)
+         updateWatchTime(playing: status == .playing)
++        let item = itemGeneration
+         livePauseChanged(paused: status == .paused)
++        guard itemGeneration == item else { return } // the stream is starting again: this was the old one's
+         switch status {
+         case .playing:
+             cancelWaitTimers()
+diff --git a/PigKit/Sources/PlayerUI/RecordingPlayback.swift b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+index e028142..10ab515 100644
+--- a/PigKit/Sources/PlayerUI/RecordingPlayback.swift
++++ b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+@@ -712,9 +712,10 @@ final class RecordingPlayerModel: ObservableObject {
+         player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+     }
+ 
+-    /// PigTV #628: the end closes the player, so going too far while looking for a moment stops short of it.
++    /// PigTV #628: the end closes the player, so going too far while looking for a moment stops short of it. A recording that
++    /// is still growing has no end yet.
+     private func viewersTarget(_ time: Double, in timeline: RecordingTimeline) -> Double {
+-        watchingLive ? time : RecordingTimeline.shortOfTheEnd(time, current: timeline.elapsed, end: timeline.end)
++        watchingLive && player.currentItem?.duration.isNumeric != true ? time : RecordingTimeline.shortOfTheEnd(time, current: timeline.elapsed, end: timeline.end)
+     }
+ 
+     var paused: Bool { player.rate == 0 }
+@@ -727,10 +728,11 @@ final class RecordingPlayerModel: ObservableObject {
+     }
+ 
+     /// #378: seeks to `time` inside the recording: exact for a click, a commit or a cancel; within a second for a scan's
+-    /// step or a scrub's preview.
+-    func seek(toTime time: Double, exact: Bool = true) {
++    /// step or a scrub's preview. `back`: to where it was before a scrub, so with no margin at the end.
++    func seek(toTime time: Double, exact: Bool = true, back: Bool = false) {
+         guard let timeline = timeline(), time.isFinite else { return }
+-        let target = viewersTarget(min(max(0, time), timeline.end), in: timeline)
++        let within = min(max(0, time), timeline.end)
++        let target = back ? within : viewersTarget(within, in: timeline)
+         aimStart(at: target)
+         guard let send = seekQueue.request(target, exact: exact) else { return } // waits for the one in flight
+         sendSeek(send)
+diff --git a/PigKit/Sources/PlayerUI/RecordingPlayer.swift b/PigKit/Sources/PlayerUI/RecordingPlayer.swift
+index ee84484..74e8e18 100644
+--- a/PigKit/Sources/PlayerUI/RecordingPlayer.swift
++++ b/PigKit/Sources/PlayerUI/RecordingPlayer.swift
+@@ -277,7 +277,7 @@ struct RecordingPlayerView: View {
+             model.seek(toTime: time)
+             model.play()
+         case .cancel(let origin):
+-            model.seek(toTime: origin)
++            model.seek(toTime: origin, back: true)
+             if pausedToScrub { model.play() }
+         }
+         model.transportActive = transport.scanning || transport.scrubbing
+diff --git a/PigTVTests/LiveReconnectTests.swift b/PigTVTests/LiveReconnectTests.swift
+index c617aad..a7bd5b0 100644
+--- a/PigTVTests/LiveReconnectTests.swift
++++ b/PigTVTests/LiveReconnectTests.swift
+@@ -78,6 +78,27 @@ final class LiveReconnectTests: XCTestCase {
+         _ = await playback.stop()
+     }
+ 
++    /// PigTV #616: played on after half an hour's pause, the stream starts again as a reconnect does, whatever the old one's
++    /// player says first: before, the player's view went, and Picture in Picture with it.
++    func testAfterHalfAnHoursPauseItReconnects() async throws {
++        guard HLSFixture.isComplete else { throw XCTSkip("no fixture") }
++        let server = try FakePigTVServer()
++        defer { server.http.stop() }
++        let channel = Channel(rawID: "harness-long", sourceId: 1, name: "Harness", logo: nil, category: nil, now: nil, next: nil)
++        let playback = PlaybackModel(channel: channel, client: try server.client())
++        playback.start()
++        try await waitFor("playing") { playback.hasPlayed }
++        let first = playback.player.currentItem
++        playback.livePauseChanged(paused: true, now: Date().addingTimeInterval(-31 * 60))
++        playback.timeControlChanged(.playing)
++        XCTAssertTrue(playback.reconnecting)
++        XCTAssertFalse(playback.ready)
++        try await waitFor("the new stream playing") { !playback.reconnecting && playback.player.currentItem !== first }
++        XCTAssertNil(playback.error)
++        XCTAssertNotNil(playback.player.currentItem)
++        _ = await playback.stop()
++    }
++
+     /// PigTV #616: the Apple TV player's icon kept its own idea of a pause: one it had not made itself (a call, Siri, the
+     /// stream started again after a long pause) left it wrong until the next press.
+     func testThePausedIconFollowsThePlayer() async throws {
+-- 
+2.43.0
+

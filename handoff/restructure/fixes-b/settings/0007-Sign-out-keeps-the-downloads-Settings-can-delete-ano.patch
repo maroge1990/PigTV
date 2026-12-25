@@ -1,0 +1,1823 @@
+From 8af900e190c7efc512c532dc0b590a77b402447a Mon Sep 17 00:00:00 2001
+From: audit <a@b>
+Date: Fri, 25 Dec 2026 04:54:33 +0000
+Subject: [PATCH 7/8] Sign out keeps the downloads; Settings can delete another
+ account's
+
+Sign out, and another account signing in, deleted every download on an iPhone or iPad. They stay now, shown to nobody, and
+are there when the same person signs in again, at this address or another of the same server. Transfers stop and the resume
+data, which holds the sign-in's token, goes. Settings, Account says how many downloads this account cannot see there are and
+how large, never what, and deletes them after asking; it also clears a list that cannot be read, as Sign out did. Each
+download notes its account's number, server id and username, and is shown only where all three agree; the saved sign-in,
+taken again by the server, renews them.
+
+Refs #645
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSSCCvoaqhJ24ZuxBL
+---
+ PigKit/Package.swift                          |   2 +-
+ PigKit/Sources/PigState/AppModel.swift        |  28 +-
+ .../RecordingsCore/RecordingDownloads.swift   | 413 ++++++++++----
+ .../RecordingsUI/RecordingDownloadsView.swift |   2 +-
+ PigKit/Sources/SettingsUI/SettingsView.swift  | 107 ++++
+ PigTVTests/RecordingDownloadsTests.swift      | 524 +++++++++++++-----
+ PigTVTests/SettingsPhoneTests.swift           |  25 +
+ docs/ARCHITECTURE.md                          |  11 +-
+ 8 files changed, 852 insertions(+), 260 deletions(-)
+
+diff --git a/PigKit/Package.swift b/PigKit/Package.swift
+index 060d205..500232b 100644
+--- a/PigKit/Package.swift
++++ b/PigKit/Package.swift
+@@ -30,7 +30,7 @@ let areas: [(name: String, uses: [String])] = [
+     ("RecordingsUI", ["PigBase", "SportCore", "RecordingsCore", "PlayerCore", "GuideCore", "PigState", "PlayerUI", "SportUI"]),
+     ("GuideUI", ["PigShared", "PigBase", "SportCore", "RecordingsCore", "PlayerCore", "GuideCore", "SearchCore", "PigState", "PlayerUI", "SportUI", "RecordingsUI"]),
+     ("SearchUI", ["PigBase", "SportCore", "PlayerCore", "GuideCore", "SearchCore", "PigState", "PlayerUI", "SportUI", "RecordingsUI", "GuideUI"]),
+-    ("SettingsUI", ["PigShared", "PigBase", "SportCore", "PlayerCore", "GuideCore", "PigState", "PlayerUI", "SportUI", "GuideUI"]),
++    ("SettingsUI", ["PigShared", "PigBase", "SportCore", "RecordingsCore", "PlayerCore", "GuideCore", "PigState", "PlayerUI", "SportUI", "GuideUI"]),
+     ("PigKit", ["PigShared", "PigBase", "SportCore", "RecordingsCore", "PlayerCore", "PigState", "PlayerUI", "SportUI", "RecordingsUI", "GuideUI", "SearchUI", "SettingsUI"]),
+ ]
+ 
+diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
+index ae15d15..4eb0065 100644
+--- a/PigKit/Sources/PigState/AppModel.swift
++++ b/PigKit/Sources/PigState/AppModel.swift
+@@ -323,7 +323,7 @@ final package class AppModel: ChangeSuppressing {
+         self.browse?.presenter = presenter
+         self.user = resolvedUser
+         #if os(iOS)
+-        RecordingDownloads.shared.signedIn(candidate, username: resolvedUser.username) // a different account's downloads go
++        RecordingDownloads.shared.signedIn(candidate, username: resolvedUser.username) // a different account's downloads are not shown
+         #endif
+         password = ""
+         pairing = nil
+@@ -485,6 +485,30 @@ final package class AppModel: ChangeSuppressing {
+         return APIClient.fingerprint(token: token)
+     }
+ 
++    /// Settings › Account: the downloads on this device that this account cannot see (nil: none, and on the Apple TV).
++    package var unseenDownloads: RecordingDownloads.Unseen? {
++        #if os(iOS)
++        RecordingDownloads.shared.unseen
++        #else
++        nil
++        #endif
++    }
++
++    package func deleteUnseenDownloads(_ asked: RecordingDownloads.Unseen) {
++        if !RecordingDownloads.shared.delete(asked) {
++            error = "This device couldn’t delete all of the downloads. Free some space, then try again."
++        }
++    }
++
++    /// Sign out's question says that this account's downloads stay.
++    package var keepsDownloadsAtSignOut: Bool {
++        #if os(iOS)
++        RecordingDownloads.shared.ownCount > 0
++        #else
++        false
++        #endif
++    }
++
+     /// `chooseServer`: signed out from "Use a different server", so Sign in asks for the server first.
+     package func logout(chooseServer: Bool = false) async {
+         if let currentPlayback { await endPlayback(currentPlayback) }
+@@ -498,7 +522,7 @@ final package class AppModel: ChangeSuppressing {
+         do {
+             if let client { try keychain.remove(for: client.address) }
+             #if os(iOS)
+-            RecordingDownloads.shared.removeAll() // offline downloads belong to the signed-in account
++            RecordingDownloads.shared.signOut() // the downloads stay, shown to nobody until their account is back
+             #endif
+             clearSession()
+             if chooseServer { signInAtServer = true }
+diff --git a/PigKit/Sources/RecordingsCore/RecordingDownloads.swift b/PigKit/Sources/RecordingsCore/RecordingDownloads.swift
+index 56f7d1a..8ea6924 100644
+--- a/PigKit/Sources/RecordingsCore/RecordingDownloads.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingDownloads.swift
+@@ -9,9 +9,10 @@ import SportCore
+ // `recordings/{id}/playback` → `media.mp4`) downloaded to this device in a background URLSession, so it plays later with no
+ // network. Downloads go on over Wi-Fi only, carry on while the app is in the background or suspended, and resume after an
+ // interruption (the server answers with a strong ETag and honours If-Range). Each download belongs to one server and
+-// account (its scope); only the signed-in account's are shown, offline too (the owner, kept beside the saved sign-in), a
+-// different account signing in removes the others', and Sign out deletes everything. The same server at another address
+-// (#645, `ServerInfo.serverId`) is the same account's still; where the app cannot tell, the files are kept and not shown.
++// account (its scope); only the signed-in account's are shown, offline too (the owner, kept beside the saved sign-in).
++// The same server at another address (#645, `ServerInfo.serverId`) is the same account's still. Any other's stay on the
++// device, not shown, through Sign out and another account's sign-in (Mark, 25 Dec 2026), until that account is back or
++// Settings › Account deletes them.
+ // The files live in Application Support (never purged by the system), excluded from backups.
+ //
+ // Every transfer is an attempt with its own id (in the task's description and the manifest) and its own file name, so a
+@@ -26,6 +27,20 @@ nonisolated package struct RecordingOfflineMedia: Sendable, Equatable {
+     package var offline = false
+ }
+ 
++/// A signed-in account: its server and number (`RecordingDownloadRules.scope`), with the server's id and the username that
++/// name it at any address.
++nonisolated package struct RecordingDownloadAccount: Equatable, Sendable {
++    package let scope: String
++    package var server: String?
++    package var username: String?
++
++    package init(scope: String, server: String?, username: String?) {
++        self.scope = scope
++        self.server = server?.isEmpty == false ? server : nil
++        self.username = username?.isEmpty == false ? username : nil
++    }
++}
++
+ /// One downloaded (or downloading) recording, as saved in the manifest.
+ nonisolated package struct RecordingDownload: Codable, Equatable, Identifiable, Sendable {
+     package enum State: String, Codable, Sendable {
+@@ -38,7 +53,7 @@ nonisolated package struct RecordingDownload: Codable, Equatable, Identifiable,
+ 
+     package let recording: Recording
+     /// `RecordingDownloadRules.scope`: the server and account it belongs to.
+-    package let scope: String
++    private(set) package var scope: String
+     package var state: State
+     package var received: Int64 = 0
+     package var expected: Int64 = 0
+@@ -55,6 +70,25 @@ nonisolated package struct RecordingDownload: Codable, Equatable, Identifiable,
+     package var finished: Date?
+ 
+     package var id: String { RecordingDownloadRules.key(scope: scope, id: recording.id) }
++    /// Whose it is, wherever they sign in: their server's id (4.24.0) and username, from their last sign-in. Nil from before
++    /// they were kept, when Sign out deleted everything: then the last account at that address made it.
++    private(set) package var server: String?
++    private(set) package var username: String?
++
++    /// Notes what `account` knows of itself; what it does not say is kept.
++    package func stamped(_ account: RecordingDownloadAccount) -> RecordingDownload {
++        guard let username = account.username else { return self }
++        var item = self
++        item.username = username
++        item.server = account.server ?? server
++        return item
++    }
++    /// The same download under another scope; its file keeps the name it has.
++    package func moved(to scope: String) -> RecordingDownload {
++        var item = self
++        item.scope = scope
++        return item
++    }
+     package var fraction: Double? { expected > 0 ? min(1, max(0, Double(received) / Double(expected))) : nil }
+ }
+ 
+@@ -70,33 +104,27 @@ nonisolated package enum RecordingDownloadRules {
+     package static func scope(key: String) -> String? { key.lastIndex(of: "#").map { String(key[..<$0]) } }
+     /// The account a scope names (the Offline screen's player keeps that account's saved positions).
+     package static func accountID(scope: String) -> Int? { scope.split(separator: "|").last.flatMap { Int($0) } }
+-    /// The server's address a scope names (everything before its last "|").
+-    package static func address(scope: String) -> String? { scope.lastIndex(of: "|").map { String(scope[..<$0]) } }
+-
+-    package enum Kinship: Equatable, Sendable {
+-        /// The same account of the same server.
+-        case same
+-        /// Another account: its downloads go.
+-        case other
+-        /// The same account number at another address, not known to be the same account of the same server: kept, never shown.
+-        case unknown
++    /// The server's address a scope names (everything before its last "|", less what `outOfTheWay` put after a space).
++    package static func address(scope: String) -> String? {
++        scope.lastIndex(of: "|").map { String(scope[..<$0].prefix { $0 != " " }) }
+     }
+ 
+-    /// Who a scope's account is at any address (server 4.24.0): the server's id and the username together. The number alone
+-    /// is not enough: two copies of a server have one id and can give a number to different people.
+-    package static func identity(serverID: String?, username: String?) -> String? {
+-        guard let serverID, let username, !serverID.isEmpty, !username.isEmpty else { return nil }
+-        return "\(serverID)|\(username)"
++    /// #645: is this download this account's? The account number, the server's id and the username must all agree, at whatever
++    /// address: another server can answer at an address, two copies of a server have one id, and one put back from a backup
++    /// can give a number to someone else. Where an older server gives no id, the address stands for it. Whatever is not known
++    /// to be this account's is kept and not shown.
++    package static func isOwn(_ item: RecordingDownload, of account: RecordingDownloadAccount) -> Bool {
++        guard let number = accountID(scope: item.scope), number == accountID(scope: account.scope) else { return false }
++        let here = address(scope: item.scope) == address(scope: account.scope)
++        guard item.username != nil || item.server != nil else { return here }
++        guard let username = item.username, username == account.username else { return false }
++        guard let theirs = item.server, let ours = account.server else { return here }
++        return theirs == ours
+     }
+ 
+-    /// #645: how two scopes are related. `identities`: what each scope's last sign-in gave. Equal ones (and account numbers)
+-    /// are the same account; different ones prove nothing (one may be from before a backup was restored), so they delete
+-    /// nothing.
+-    package static func kinship(_ a: String, _ b: String, identities: [String: String]) -> Kinship {
+-        if a == b { return .same }
+-        guard let account = accountID(scope: a), account == accountID(scope: b) else { return .other }
+-        guard let mine = identities[a], mine == identities[b] else { return .unknown }
+-        return .same
++    /// A scope beside another's own, for a finished download whose key another account needs now.
++    package static func outOfTheWay(_ item: RecordingDownload) -> String {
++        "\(address(scope: item.scope) ?? "") \(item.attempt)|\(accountID(scope: item.scope) ?? 0)"
+     }
+ 
+     /// The same recording, not only the same number: a copy of a server has its id, and goes on to number its own.
+@@ -329,7 +357,13 @@ nonisolated package struct RecordingDownloadStore: Sendable {
+         return gone
+     }
+ 
+-    /// Sign out (Codex review of 412, M4): every file in the folder goes, the manifest too, whether it names them or not.
++    /// Every download's resume data goes: it holds the request it carries on, the sign-in's token with it.
++    package func clearResumeData() {
++        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
++        for name in names where name.hasSuffix(".resume") { try? FileManager.default.removeItem(at: file(name)) }
++    }
++
++    /// Every file in the folder goes, the manifest too, whether it names them or not (a list that cannot be read).
+     package func removeEverything() {
+         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+         for name in names { try? FileManager.default.removeItem(at: file(name)) }
+@@ -436,8 +470,15 @@ final package class RecordingDownloads {
+     /// only downloads shown, offline only while the saved sign-in is still that one (Codex review of 412, H2).
+     private(set) package var owner: String?
+     @ObservationIgnored private var ownerCredential: String?
+-    /// #645: `RecordingDownloadRules.identity` of each scope, from its last sign-in that gave one.
+-    @ObservationIgnored private var identities: [String: String] = [:]
++    /// The owner's server id and username, from its sign-in.
++    @ObservationIgnored private var account: RecordingDownloadAccount?
++    /// The names this sign-in had before the server gave it others, until every entry is on disk with the new ones.
++    @ObservationIgnored private var formerNames: [RecordingDownloadAccount] = []
++    /// Sign out was asked for, as told apart from an owner that cannot be read yet (iOS can start the app before the
++    /// device's first unlock).
++    @ObservationIgnored private var signedOut = false
++    /// Tests: a session that is not the background one.
++    @ObservationIgnored package var testSession: URLSession?
+ 
+     @ObservationIgnored private let store: RecordingDownloadStore
+     @ObservationIgnored private let defaults: UserDefaults
+@@ -456,22 +497,59 @@ final package class RecordingDownloads {
+     @ObservationIgnored private var unwritten: [String: String] = [:]
+     /// Outcome files written since the last manifest save.
+     @ObservationIgnored private var outcomesKept = false
+-    /// The manifest is there but could not be read: nothing is saved over it, reconciled or swept until Sign out.
++    /// The manifest is there but could not be read: nothing is saved over it, reconciled or swept until it reads
++    /// again, or the viewer deletes it all (`delete`).
+     private(set) package var manifestUnreadable = false
+     /// 1.17.0 (Q4): the downloads whose Remove waits on its Undo, by key (`removeWithUndo`): hidden, not yet removed.
+     private(set) package var removing: Set<String> = []
+     @ObservationIgnored package var commitRetryDelay: Duration = .seconds(1)
+     package static let ownerKey = "pigtv.downloads.owner"
+     package static let ownerCredentialKey = "pigtv.downloads.owner.credential"
+-    package static let identitiesKey = "pigtv.downloads.identities"
++    package static let ownerServerKey = "pigtv.downloads.owner.server"
++    package static let ownerUsernameKey = "pigtv.downloads.owner.username"
++    package static let formerNamesKey = "pigtv.downloads.owner.formerNames"
++    package static let signedOutKey = "pigtv.downloads.signedOut"
+ 
+     package init(store: RecordingDownloadStore = .standard, defaults: UserDefaults = .standard) {
+         self.store = store
+         self.defaults = defaults
++        readOwner()
++        if signedOut { store.clearResumeData() } // the app was killed as it signed out
++        if !loadManifest() { retryManifestLater() }
++    }
++
++    private func readOwner() {
++        signedOut = defaults.bool(forKey: Self.signedOutKey)
++        guard !signedOut else { return } // killed half-way through Sign out: what is still there is nobody's
+         owner = defaults.string(forKey: Self.ownerKey)
+         ownerCredential = defaults.string(forKey: Self.ownerCredentialKey)
+-        identities = defaults.dictionary(forKey: Self.identitiesKey) as? [String: String] ?? [:]
+-        if !loadManifest() { retryManifestLater() }
++        account = owner.map {
++            RecordingDownloadAccount(scope: $0, server: defaults.string(forKey: Self.ownerServerKey),
++                                     username: defaults.string(forKey: Self.ownerUsernameKey))
++        }
++        let former = defaults.array(forKey: Self.formerNamesKey) as? [[String: String]] ?? []
++        formerNames = owner.map { scope in
++            former.map { RecordingDownloadAccount(scope: scope, server: $0["server"], username: $0["username"]) }
++        } ?? []
++    }
++
++    private func saveFormerNames() {
++        let former = formerNames.map { ["server": $0.server, "username": $0.username].compactMapValues { $0 } }
++        defaults.set(former.isEmpty ? nil : former, forKey: Self.formerNamesKey)
++    }
++
++    /// Notes the owner's names on its entries, those with its former names too, which are forgotten once that is on disk.
++    private func stampOwn() {
++        guard let account else { return }
++        for item in Array(items.values) where ours(item) {
++            let stamped = item.stamped(account)
++            guard stamped != item else { continue }
++            items[item.id] = stamped
++            commit(item.id)
++        }
++        guard !formerNames.isEmpty, !manifestUnreadable, !uncommitted else { return }
++        formerNames = []
++        saveFormerNames()
+     }
+ 
+     /// Reads the manifest into `items`, with the outcomes it missed. False (and `manifestUnreadable`) when it is there but
+@@ -483,6 +561,7 @@ final package class RecordingDownloads {
+             return false
+         }
+         manifestUnreadable = false
++        if owner == nil && !signedOut { readOwner() } // both could not be read before the first unlock
+         for item in loaded { items[item.id] = item }
+         for item in store.savedLeftovers() { leftovers["\(item.id)#\(item.attempt)"] = item } // an earlier launch's
+         // Outcomes the manifest missed (a finished, refused or stopped transfer whose manifest save failed: Codex final
+@@ -490,17 +569,19 @@ final package class RecordingDownloads {
+         let missed = store.outcomes()
+         for outcome in missed where items[outcome.id]?.attempt == outcome.attempt { items[outcome.id] = outcome }
+         let removed = store.removals()
+-        for (key, attempt) in removed where items[key]?.attempt == attempt {
+-            if let item = items[key], !store.remove(item) { keepLeftover(item) } // tried again, after a relaunch too
+-            items[key] = nil
++        // By attempt alone: a moved entry (`giveWay`) has another key in a manifest that missed the move.
++        let removedAttempts = Set(removed.map(\.attempt))
++        for item in Array(items.values) where removedAttempts.contains(item.attempt) {
++            if !store.remove(item) { keepLeftover(item) } // tried again, after a relaunch too
++            items[item.id] = nil
+         }
+         if !missed.isEmpty || !removed.isEmpty {
+             outcomesKept = true
+             save()
+         }
+-        // Another account's entries go after every load (Codex round 12 of #374: a retry kept only in memory dies with the
+-        // app); one whose removal cannot be saved yet is inert and tried again, as are files a replayed removal left.
+-        if !purgeOthers() || !leftovers.isEmpty { purgeOthersLater() }
++        // This account's entries take its names, and another's are set aside, after every load; what cannot be saved yet is
++        // tried again, as are files a replayed removal left.
++        if !setAsideOthers() || !leftovers.isEmpty { tidyLater() }
+         return true
+     }
+ 
+@@ -509,9 +590,8 @@ final package class RecordingDownloads {
+     /// (`adopt`), and becomes the download only if that attempt is still the current one; any other is swept.
+     package func retryManifest() {
+         guard manifestUnreadable, loadManifest() else { return }
+-        // Another account signed in while the list could not be read (Codex sign-off of round 10): its sign-in removed
+-        // nothing then, so the recovered entries that are not this account's go now, before anything is matched to them.
+-        // (loadManifest removed the other account's entries, or keeps trying: they are inert meanwhile, Codex round 11.)
++        // Another account may have signed in while the list could not be read (Codex sign-off of round 10): loadManifest
++        // set the others' entries aside before anything is matched to them.
+         guard activated, let session else { return } // activate() matches them once it runs
+         session.getAllTasks { [weak self] all in
+             guard let self else { return }
+@@ -525,44 +605,42 @@ final package class RecordingDownloads {
+     }
+ 
+     @ObservationIgnored package var manifestRetryDelay: Duration = .seconds(5)
+-    @ObservationIgnored private var purging = false
+-
+-    /// Is this entry the signed-in account's (or nobody signed in yet)?
+-    private func ours(_ item: RecordingDownload) -> Bool { owner == nil || kinship(item.scope) == .same }
++    @ObservationIgnored private var tidying = false
+ 
+-    /// How a scope is related to the signed-in account's.
+-    private func kinship(_ scope: String) -> RecordingDownloadRules.Kinship {
+-        guard let owner else { return .unknown }
+-        return RecordingDownloadRules.kinship(scope, owner, identities: identities)
++    /// Is this entry the signed-in account's? Nobody's while signed out.
++    private func ours(_ item: RecordingDownload) -> Bool {
++        guard let account else { return false }
++        return RecordingDownloadRules.isOwn(item, of: account) || formerNames.contains { RecordingDownloadRules.isOwn(item, of: $0) }
+     }
+ 
+-    /// Removes every entry of another account; false while any removal could not be saved. #645: one that may be this
+-    /// account's, reached at another address, is kept; only its transfer stops.
++    /// The account's entries take its names; every other stays, not shown, with nothing of its sign-in left running; true
++    /// once that is on disk.
+     @discardableResult
+-    package func purgeOthers() -> Bool {
+-        var all = true
+-        for item in Array(items.values) where !ours(item) {
+-            let kept = kinship(item.scope) == .unknown
+-            // Its transfer stops at once, whether or not the removal can be saved yet (Codex round 13 of #374): it ran on
+-            // the other account's sign-in.
+-            let preparation = preparing.removeValue(forKey: item.id)
+-            preparation?.cancel()
+-            let transfer = tasks.removeValue(forKey: item.id)
+-            transfer?.cancel()
+-            if preparation != nil || transfer != nil || item.state == .preparing || item.state == .downloading {
+-                // Kept (removal not saved) it must not wait for a task that is gone: if its account signs in again, it can
+-                // be downloaded again (Codex round 14 of #374).
+-                items[item.id]?.state = .failed
+-                items[item.id]?.resumable = false
+-                items[item.id]?.problem = "The download was interrupted. Try again."
+-            }
+-            if kept {
+-                if items[item.id] != item { commit(item.id) }
+-                continue
+-            }
+-            if !remove(items[item.id] ?? item) { all = false }
++    package func setAsideOthers() -> Bool {
++        if uncommitted { writeAgain() }
++        stampOwn()
++        for item in Array(items.values) where !ours(item) { setAside(item) }
++        return !uncommitted
++    }
++
++    /// Stops a download whose account is not signed in (any more): its transfer ran on that sign-in, and its resume data
++    /// holds it. What had landed is kept; the rest can be downloaded again once its account is back.
++    private func setAside(_ item: RecordingDownload) {
++        preparing.removeValue(forKey: item.id)?.cancel()
++        tasks.removeValue(forKey: item.id)?.cancel()
++        guard item.state != .done else { return }
++        store.clearResumeData(key: item.id)
++        // One whose file landed while the list could not be read is done.
++        var kept = RecordingDownloadRules.reconciled(
++            item, hasTask: false, hasResumeData: false,
++            fileSize: store.size(RecordingDownloadRules.fileName(key: item.id, attempt: item.attempt)))
++        if kept.resumable {
++            kept.resumable = false
++            kept.problem = "The download was interrupted. Try again."
+         }
+-        return all
++        guard kept != item else { return }
++        items[item.id] = kept
++        commit(item.id)
+     }
+ 
+     /// Files of removed downloads that could not be deleted yet, by key and attempt (Codex round 13 of #374).
+@@ -583,19 +661,19 @@ final package class RecordingDownloads {
+         return leftovers.isEmpty
+     }
+ 
+-    /// Tries again, until it holds, to remove other accounts' entries and to delete removed downloads' files.
+-    private func purgeOthersLater() {
+-        guard !purging else { return }
+-        purging = true
++    /// Tries again, until it holds, to save what was set aside and to delete removed downloads' files.
++    private func tidyLater() {
++        guard !tidying else { return }
++        tidying = true
+         Task { @MainActor [weak self] in
+             while true {
+                 guard let delay = self?.manifestRetryDelay else { return }
+                 try? await Task.sleep(for: delay)
+                 guard let model = self else { return }
+-                // Both every time (Codex round 14 of #374): deleting a leftover can free the room a removal needs.
+-                let purged = model.purgeOthers()
++                // Both every time (Codex round 14 of #374): deleting a leftover can free the room a save needs.
++                let saved = model.setAsideOthers()
+                 let cleaned = model.cleanUp()
+-                if purged && cleaned { model.purging = false; return }
++                if saved && cleaned { model.tidying = false; return }
+             }
+         }
+     }
+@@ -619,7 +697,7 @@ final package class RecordingDownloads {
+     package func activate() {
+         guard !activated else { return }
+         activated = true
+-        let session = makeSession()
++        let session = testSession ?? makeSession()
+         self.session = session
+         session.getAllTasks { [weak self] all in
+             guard let self else { return }
+@@ -651,13 +729,17 @@ final package class RecordingDownloads {
+         return URLSession(configuration: configuration, delegate: RecordingDownloadDelegate(owner: self), delegateQueue: nil)
+     }
+ 
+-    /// Does a key name the signed-in account?
+-    private func isOurs(key: String) -> Bool { RecordingDownloadRules.scope(key: key).map { kinship($0) == .same } ?? false }
++    /// Is a transfer's key the signed-in account's? One the list does not name (or cannot be read) only at its own address.
++    private func isOurs(key: String) -> Bool {
++        items[key].map(ours) ?? (owner != nil && RecordingDownloadRules.scope(key: key) == owner)
++    }
+ 
+     package func reattach(_ running: [(String, String, URLSessionDownloadTask)]) {
+         // Another account's transfer stops whatever the list says, even while it cannot be read (Codex round 14 of #374):
+         // its key names its account, and it ran on that account's sign-in.
+-        let theirs = { (key: String) in self.owner != nil && !self.isOurs(key: key) }
++        // Signed out, every one is.
++        if owner == nil, !signedOut, manifestUnreadable { return } // neither can be read yet: nobody can tell
++        let theirs = { (key: String) in !self.isOurs(key: key) }
+         for (key, _, task) in running where theirs(key) { task.cancel() }
+         guard !manifestUnreadable else { return } // its transfers, files and outcomes are left as they are
+         for (key, attempt, task) in running where !theirs(key) {
+@@ -684,9 +766,8 @@ final package class RecordingDownloads {
+     // MARK: Reading
+ 
+     package func list(scope: String) -> [RecordingDownload] {
+-        let theirs = items.values.filter {
+-            RecordingDownloadRules.kinship($0.scope, scope, identities: identities) == .same && !removing.contains($0.id)
+-        }
++        guard scope == owner else { return [] }
++        let theirs = items.values.filter { ours($0) && !removing.contains($0.id) }
+         // #645: a recording finished at one address and stopped at another is there: only the finished one is listed.
+         return RecordingDownloadRules.ordered(theirs.filter { item in
+             item.state != .failed || !theirs.contains { $0.state == .done && RecordingDownloadRules.isSame($0.recording, item.recording) }
+@@ -708,22 +789,22 @@ final package class RecordingDownloads {
+     }
+ 
+     package func item(_ recording: Recording, client: APIClient) -> RecordingDownload? {
+-        guard let key = self.key(recording, client: client) else { return nil }
+-        return removing.contains(key) ? nil : items[key]
++        guard let key = self.key(recording, client: client), !removing.contains(key), let item = items[key] else { return nil }
++        return ours(item) ? item : nil
+     }
+ 
+     /// The key a recording's download has, or would get. #645: one made at another address of this server is this
+     /// recording's too, unless this address has one of its own (a finished one counts first).
+     private func key(_ recording: Recording, client: APIClient) -> String? {
+-        guard let scope = Self.scope(client) else { return nil }
++        guard let scope = Self.scope(client), scope == owner else { return nil }
+         let own = RecordingDownloadRules.key(scope: scope, id: recording.id)
+-        if items[own]?.state == .done { return own }
++        let here = items[own].flatMap { ours($0) ? $0 : nil }
++        if here?.state == .done { return own }
+         let elsewhere = items.values.filter {
+-            $0.scope != scope && RecordingDownloadRules.isSame($0.recording, recording)
+-                && RecordingDownloadRules.kinship($0.scope, scope, identities: identities) == .same
++            $0.scope != scope && RecordingDownloadRules.isSame($0.recording, recording) && ours($0)
+         }.sorted { $0.id < $1.id }
+         if let done = elsewhere.first(where: { $0.state == .done }) { return done.id }
+-        return items[own] == nil ? elsewhere.first?.id ?? own : own
++        return here == nil ? elsewhere.first?.id ?? own : own
+     }
+ 
+     /// The media for a finished download whose file is still there.
+@@ -750,19 +831,39 @@ final package class RecordingDownloads {
+ 
+     // MARK: Changing
+ 
+-    /// A sign-in finished (restored, typed or paired): its account owns the downloads from now on; any other account's
+-    /// (the saved sign-in was replaced without Sign out) are removed.
++    /// A sign-in finished (restored, typed or paired): its account's downloads are shown from now on, and any
++    /// other's are set aside.
+     package func signedIn(_ client: APIClient, username: String? = nil) {
+         guard let scope = Self.scope(client) else { return }
+-        if let identity = RecordingDownloadRules.identity(serverID: client.info?.serverId, username: username), identities[scope] != identity {
+-            identities[scope] = identity
+-            defaults.set(identities, forKey: Self.identitiesKey)
++        if owner == nil && !signedOut { readOwner() } // it could not be read at launch, before the first unlock
++        var next = RecordingDownloadAccount(scope: scope, server: client.info?.serverId, username: username)
++        if let last = account, last.scope == scope, ownerCredential == client.credentialFingerprint {
++            // The same sign-in, taken again by the server: the same person, whatever the server calls itself or them now (put
++            // back from a backup, renamed).
++            next.server = next.server ?? last.server
++            next.username = next.username ?? last.username
++            if next != last { formerNames.append(last) }
++        } else {
++            formerNames = []
++            if manifestUnreadable {
++                // Whose the transfers are cannot be told, and the last sign-in may have been another's.
++                store.clearResumeData()
++                cancelUnheldTransfers()
++            }
+         }
++        account = next
+         owner = scope
+         ownerCredential = client.credentialFingerprint
++        signedOut = false
++        // The credential goes first and comes last: an app killed in between has no sign-in to show anything to.
++        if defaults.string(forKey: Self.ownerCredentialKey) != ownerCredential { defaults.removeObject(forKey: Self.ownerCredentialKey) }
++        saveFormerNames()
+         defaults.set(scope, forKey: Self.ownerKey)
++        defaults.set(next.server, forKey: Self.ownerServerKey)
++        defaults.set(next.username, forKey: Self.ownerUsernameKey)
++        defaults.removeObject(forKey: Self.signedOutKey)
+         defaults.set(ownerCredential, forKey: Self.ownerCredentialKey)
+-        if !purgeOthers() { purgeOthersLater() }
++        if !setAsideOthers() { tidyLater() }
+         cancelOthersTransfers()
+     }
+ 
+@@ -789,11 +890,24 @@ final package class RecordingDownloads {
+     /// May this recording's download start (or start again)? Not while it is there or on its way. #645: one that stopped at
+     /// this server's other address goes first, as its resume data asks there: it starts again at this one.
+     package func mayStart(_ recording: Recording, client: APIClient) -> Bool {
+-        guard let key = self.key(recording, client: client), let existing = items[key] else { return true }
++        guard let key = self.key(recording, client: client), let existing = items[key], ours(existing) else { return true }
+         guard existing.state == .failed else { return false }
+         return existing.scope == Self.scope(client) || remove(existing)
+     }
+ 
++    /// Another person's download under the key a new one needs (another server answered at this address): what they finished
++    /// stays, beside it, in the same save as the new one. One that stopped has nothing to keep.
++    package func giveWay(at key: String) {
++        guard let theirs = items[key], !ours(theirs) else { return }
++        items[key] = nil
++        guard theirs.state == .done else {
++            if !store.remove(theirs) { keepLeftover(theirs) }
++            return
++        }
++        let moved = theirs.moved(to: RecordingDownloadRules.outOfTheWay(theirs))
++        items[moved.id] = moved
++    }
++
+     /// Starts (or restarts) a download: the server prepares the file, then the transfer runs in the background.
+     package func download(_ recording: Recording, client: APIClient) {
+         // An unreadable list takes no new download: nothing could be saved, so nothing is asked of the server either.
+@@ -808,9 +922,12 @@ final package class RecordingDownloads {
+         }
+         activate()
+         guard RecordingDownloadRules.canDownload(recording), let scope = Self.scope(client), let session else { return }
+-        if owner != scope || ownerCredential != client.credentialFingerprint { signedIn(client) }
++        if owner != scope || ownerCredential != client.credentialFingerprint {
++            signedIn(client, username: owner == scope ? account?.username : nil)
++        }
+         guard mayStart(recording, client: client) else { return }
+         let key = RecordingDownloadRules.key(scope: scope, id: recording.id)
++        giveWay(at: key)
+         if let existing = items[key], existing.resumable, let data = store.resumeData(key: key) {
+             // Room for the whole file (Codex round 6 of #374): a resume the server cannot honour starts again from zero.
+             let left = max(0, existing.expected) + RecordingDownloadRules.committed(Array(items.values), excluding: key)
+@@ -832,6 +949,7 @@ final package class RecordingDownloads {
+         if let existing = items[key] { store.remove(existing) } // a failed attempt's leftovers
+         let expected = Int64(recording.file_size_bytes ?? 0)
+         var item = RecordingDownload(recording: recording, scope: scope, state: .preparing, expected: expected)
++        if let account { item = item.stamped(account) }
+         let others = RecordingDownloadRules.committed(Array(items.values), excluding: key)
+         guard RecordingDownloadRules.hasRoom(expected: expected + others, available: store.availableBytes()) else {
+             item.state = .failed
+@@ -914,7 +1032,7 @@ final package class RecordingDownloads {
+         unwritten[item.id] = nil
+         if !store.remove(current) { // removed, but a file is still there: deleted again until it goes
+             keepLeftover(current)
+-            purgeOthersLater()
++            tidyLater()
+         }
+         return true
+     }
+@@ -948,26 +1066,79 @@ final package class RecordingDownloads {
+     /// The Undo toast's words: "Download removed: The Chase".
+     nonisolated package static func removedWords(_ item: RecordingDownload) -> String { "Download removed: \(item.recording.title)" }
+ 
+-    /// Sign out: every download goes, and every file in the folder with them; the owner is forgotten.
+-    package func removeAll() {
++    /// Sign out: every download stays, shown to nobody until its account is back (Mark, 25 Dec 2026: before, all were
++    /// deleted). Nothing of the sign-in does: transfers stop, and the resume data, which holds its token, goes.
++    package func signOut() {
+         removing = []
+-        for task in preparing.values { task.cancel() }
+-        for task in tasks.values { task.cancel() }
+-        preparing = [:]
+-        tasks = [:]
+-        items = [:]
+-        unwritten = [:]
+-        manifestUnreadable = false // Sign out: everything goes, the unreadable manifest too
+-        store.removeEverything()
+-        save()
+         owner = nil
++        account = nil
++        formerNames = []
+         ownerCredential = nil
+-        defaults.removeObject(forKey: Self.ownerKey)
+-        defaults.removeObject(forKey: Self.ownerCredentialKey)
+-        identities = [:]
+-        defaults.removeObject(forKey: Self.identitiesKey)
++        signedOut = true
++        defaults.set(true, forKey: Self.signedOutKey) // first: a launch that finds it finishes what is left
++        for key in [Self.ownerCredentialKey, Self.ownerKey, Self.ownerServerKey, Self.ownerUsernameKey, Self.formerNamesKey] {
++            defaults.removeObject(forKey: key)
++        }
++        for item in Array(items.values) { setAside(item) }
++        if uncommitted { tidyLater() }
++        store.clearResumeData() // also what a list that cannot be read names
++        cancelUnheldTransfers()
++    }
++
++    /// Cancels every transfer of the session that this list does not hold (those of a list that could not be read).
++    private func cancelUnheldTransfers() {
++        guard let session else { return }
++        session.getAllTasks { [weak self] all in
++            Task { @MainActor in self?.cancelUnheld(all) }
++        }
++    }
++
++    /// Read when the scan is applied, so an older scan never cancels a newer sign-in's download.
++    package func cancelUnheld(_ all: [URLSessionTask]) {
++        for task in all where !tasks.values.contains(where: { $0 === task }) { task.cancel() }
+     }
+ 
++    // MARK: Settings › Account
++
++    /// What is on this device that the signed-in account cannot see.
++    package enum Unseen: Equatable, Sendable {
++        /// Other accounts' finished downloads (or this one's, from an address not known to be this server's).
++        case others(count: Int, bytes: Int64)
++        /// The list cannot be read, so nobody can tell whose anything is.
++        case unreadable
++    }
++
++    package var unseen: Unseen? {
++        if manifestUnreadable { return .unreadable }
++        guard owner != nil else { return nil }
++        let others = items.values.filter { !ours($0) && $0.state == .done }
++        return others.isEmpty ? nil : .others(count: others.count, bytes: others.reduce(0) { $0 + $1.received })
++    }
++
++    /// Deletes what the viewer was asked about, never this account's own from a list that reads again meanwhile; false when
++    /// any of it could not be.
++    @discardableResult
++    package func delete(_ asked: Unseen) -> Bool {
++        switch asked {
++        case .others:
++            guard owner != nil else { return false }
++            var all = true
++            for item in Array(items.values) where !ours(item) { if !remove(item) { all = false } }
++            return all
++        case .unreadable:
++            guard manifestUnreadable else { return true }
++            store.removeEverything()
++            guard store.read() != nil else { return false }
++            manifestUnreadable = false
++            cancelUnheldTransfers()
++            save() // no list at all reads as an empty one, so a save that fails changes nothing
++            return true
++        }
++    }
++
++    /// How many finished downloads the signed-in account has here (Sign out's question says they stay).
++    package var ownCount: Int { items.values.filter { ours($0) && $0.state == .done }.count }
++
+     /// The manifest saved; once it is, every outcome kept beside it is in it, and they go.
+     @discardableResult
+     private func save() -> Bool {
+diff --git a/PigKit/Sources/RecordingsUI/RecordingDownloadsView.swift b/PigKit/Sources/RecordingsUI/RecordingDownloadsView.swift
+index ed9c8eb..a0c054c 100644
+--- a/PigKit/Sources/RecordingsUI/RecordingDownloadsView.swift
++++ b/PigKit/Sources/RecordingsUI/RecordingDownloadsView.swift
+@@ -182,7 +182,7 @@ struct RecordingDownloadButton: View {
+ /// Words and symbols for the downloads (pure, `RecordingDownloadsTests`).
+ nonisolated enum RecordingDownloadsText {
+     /// The downloads list on this device could not be read (Codex round 7 of #374): kept as it is, nothing deleted.
+-    static let unreadable = "This device couldn’t read its list of downloads. They’re kept as they are; signing out removes them."
++    static let unreadable = "This device couldn’t read its list of downloads. They’re kept as they are. When you’re connected, you can delete them in Settings › Account."
+ 
+     static func progress(_ item: RecordingDownload?) -> String {
+         guard let item, item.state == .downloading, let fraction = item.fraction else { return "Preparing…" }
+diff --git a/PigKit/Sources/SettingsUI/SettingsView.swift b/PigKit/Sources/SettingsUI/SettingsView.swift
+index be81669..56baaf3 100644
+--- a/PigKit/Sources/SettingsUI/SettingsView.swift
++++ b/PigKit/Sources/SettingsUI/SettingsView.swift
+@@ -7,6 +7,7 @@ import PigShared
+ import PigState
+ import PlayerCore
+ import PlayerUI
++import RecordingsCore
+ import SportCore
+ import SportUI
+ 
+@@ -825,6 +826,9 @@ struct SettingsAccountPage: View {
+         SettingsPageBody(title: "Account", showsTitle: showsTitle) {
+             #if os(iOS)
+             if PadIdiom.isPad { padAccount } else { accountRows }
++            if let unseen = model.unseenDownloads {
++                Section { UnseenDownloadsRow(unseen: unseen) { model.deleteUnseenDownloads($0) } }
++            }
+             #else
+             accountRows
+             #endif
+@@ -997,6 +1001,12 @@ struct SettingsAccountPage: View {
+                  : "You will need to pair or sign in again on this device.")
+                 .font(SettingsType.confirmBody).foregroundStyle(Color.pigSecondary)
+                 .fixedSize(horizontal: false, vertical: true)
++            if model.keepsDownloadsAtSignOut {
++                Text("Your downloads stay on this device, hidden, and come back when you sign in again.")
++                    .font(SettingsType.confirmBody).foregroundStyle(Color.pigSecondary)
++                    .fixedSize(horizontal: false, vertical: true)
++                    .accessibilityIdentifier("settings.account.downloadsStay")
++            }
+             HStack(spacing: PigSpacing.s) {
+                 confirmButtons(reason)
+             }
+@@ -1019,6 +1029,103 @@ struct SettingsAccountPage: View {
+     }
+ }
+ 
++#if os(iOS)
++/// The downloads on this device that this account cannot see: how many and how large, never what they are. Delete asks in
++/// the row, as Sign out does.
++struct UnseenDownloadsRow: View {
++    let unseen: RecordingDownloads.Unseen
++    let delete: (RecordingDownloads.Unseen) -> Void
++    /// What the row is asking about: what it says, and what Delete deletes.
++    @State private var asking: RecordingDownloads.Unseen?
++
++    var body: some View {
++        Group {
++            // Only while it is still what is there (the list may read again, or a sign-in may tell whose they are).
++            if let asking, asking == unseen { question(asking) } else { summary }
++        }
++        .listRowBackground(Color.pigRaised)
++    }
++
++    private var summary: some View {
++        HStack(spacing: PigSpacing.m) {
++            VStack(alignment: .leading, spacing: PigSpacing.xxs) {
++                Text(UnseenDownloadsText.title(unseen)).foregroundStyle(Color.pigText)
++                Text(UnseenDownloadsText.detail(unseen)).font(.subheadline).pigFigures().foregroundStyle(Color.pigSecondary)
++            }
++            .fixedSize(horizontal: false, vertical: true)
++            .frame(maxWidth: .infinity, alignment: .leading)
++            .accessibilityElement(children: .combine)
++            .accessibilityIdentifier("settings.account.unseenDownloads")
++            Button("Delete") { ask(unseen) }
++                .buttonStyle(SettingsPadButtonStyle(width: SettingsPadButtons.rowAction))
++                .accessibilityLabel("Delete: \(UnseenDownloadsText.title(unseen))")
++                .accessibilityIdentifier("settings.account.deleteDownloads")
++        }
++    }
++
++    private func question(_ asked: RecordingDownloads.Unseen) -> some View {
++        let width = PadIdiom.isPad ? SettingsPadButtons.pair : SettingsPadButtons.phonePair
++        return VStack(alignment: .leading, spacing: SettingsMetrics.confirmSpacing) {
++            Text(UnseenDownloadsText.question(asked)).font(SettingsType.confirmTitle).foregroundStyle(Color.pigText)
++                .accessibilityAddTraits(.isHeader)
++            Text(UnseenDownloadsText.consequence(asked)).font(SettingsType.confirmBody).foregroundStyle(Color.pigSecondary)
++                .fixedSize(horizontal: false, vertical: true)
++            SettingsPadPair {
++                Button("Keep") { ask(nil) }
++                    .buttonStyle(SettingsPadButtonStyle(width: width, primary: true))
++                    .accessibilityIdentifier("settings.account.keepDownloads")
++                Button("Delete") {
++                    ask(nil)
++                    delete(asked)
++                }
++                .buttonStyle(SettingsPadButtonStyle(width: width))
++                .accessibilityIdentifier("settings.account.confirmDeleteDownloads")
++            }
++        }
++        .padding(SettingsMetrics.confirmPadding)
++        .frame(maxWidth: .infinity, alignment: .leading)
++        .accessibilityElement(children: .contain)
++        .accessibilityIdentifier("settings.account.deleteDownloads.confirm")
++    }
++
++    private func ask(_ asked: RecordingDownloads.Unseen?) {
++        withAnimation(PigMotion.standard) { asking = asked }
++    }
++}
++#endif
++
++/// The words for the downloads this account cannot see: never a title.
++nonisolated enum UnseenDownloadsText {
++    static func title(_ unseen: RecordingDownloads.Unseen) -> String {
++        switch unseen {
++        case .others: "Downloads from another account or server"
++        case .unreadable: "Downloads that can’t be read"
++        }
++    }
++
++    static func detail(_ unseen: RecordingDownloads.Unseen) -> String {
++        switch unseen {
++        case .others(let count, let bytes): "\(count) · \(RecordingDownloadRules.bytes(bytes))"
++        case .unreadable: "This device couldn’t read its list of downloads."
++        }
++    }
++
++    static func question(_ unseen: RecordingDownloads.Unseen) -> String {
++        switch unseen {
++        case .others(count: 1, bytes: _): "Delete 1 download?"
++        case .others(let count, _): "Delete \(count) downloads?"
++        case .unreadable: "Delete every download on this device?"
++        }
++    }
++
++    static func consequence(_ unseen: RecordingDownloads.Unseen) -> String {
++        switch unseen {
++        case .others: "Downloaded with another account or at another server address. Nothing is deleted from the server."
++        case .unreadable: "Yours too: PigTV can’t tell whose they are. Nothing is deleted from the server."
++        }
++    }
++}
++
+ // C-F: one persistent Labs switch (default off) with its one-line
+ // explanation. #405: the app's switch (`PigSwitch`), never "On"/"Off" words: on
+ // the TV a surface row (Select flips it), on touch the whole row is tapped.
+diff --git a/PigTVTests/RecordingDownloadsTests.swift b/PigTVTests/RecordingDownloadsTests.swift
+index b44ca0a..88a1220 100644
+--- a/PigTVTests/RecordingDownloadsTests.swift
++++ b/PigTVTests/RecordingDownloadsTests.swift
+@@ -25,6 +25,14 @@ final class RecordingDownloadsTests: XCTestCase {
+         try await super.tearDown()
+     }
+ 
++    /// The defaults of a device where account 1 signed in last, at `address` unless told where.
++    private func signedInDefaults(_ there: String? = nil) throws -> UserDefaults {
++        let address = try there.map { try ServerAddress($0) } ?? address
++        let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
++        defaults.set(RecordingDownloadRules.scope(address: address, accountID: 1), forKey: RecordingDownloads.ownerKey)
++        return defaults
++    }
++
+     private func recording(_ id: Int, status: String = "completed", size: Double? = 2_000_000_000) throws -> Recording {
+         let size = size.map { ",\"file_size_bytes\":\($0)" } ?? ""
+         return try JSONDecoder().decode(Recording.self, from: Data(#"{"id":\#(id),"title":"Game \#(id)","channel_name":"Fox","started_at":1765000000000,"status":"\#(status)"\#(size)}"#.utf8))
+@@ -246,18 +254,11 @@ final class RecordingDownloadsTests: XCTestCase {
+         model.remove(kept)
+         XCTAssertFalse(FileManager.default.fileExists(atPath: store.file(kept.fileName!).path))
+         XCTAssertEqual(Set(RecordingDownloads(store: store, defaults: defaults).list(scope: mine).map(\.recording.id)), [2], "saved")
+-        // Codex review of 412 (M4): Sign out deletes every file in the folder, named in the manifest or not, and the owner.
+-        try Data([1]).write(to: store.file("stray.mp4"))
+-        model.removeAll()
+-        XCTAssertTrue(RecordingDownloads(store: store, defaults: defaults).items.isEmpty)
+-        XCTAssertFalse(FileManager.default.fileExists(atPath: store.file("stray.mp4").path))
+-        XCTAssertNil(model.owner)
+-        XCTAssertNil(defaults.string(forKey: RecordingDownloads.ownerKey))
+     }
+ 
+     /// Codex review of 412 (H2): the Offline screen shows only the account signed in last; a different account signing in
+-    /// on the same server removes the other's downloads.
+-    func testOnlyTheSignedInAccountsDownloadsAreShownAndKept() throws {
++    /// on the same server never sees the other's downloads, which stay (Mark, 25 Dec 2026).
++    func testOnlyTheSignedInAccountsDownloadsAreShown() throws {
+         let store = RecordingDownloadStore(folder: folder)
+         let first = RecordingDownloadRules.scope(address: address, accountID: 1)
+         let second = RecordingDownloadRules.scope(address: address, accountID: 2)
+@@ -268,11 +269,10 @@ final class RecordingDownloadsTests: XCTestCase {
+         XCTAssertTrue(model.list(server: address, credential: APIClient.fingerprint(token: "t")).isEmpty, "no owner known: nothing offline")
+         model.signedIn(APIClient(address: address, token: "t", accountID: 1))
+         XCTAssertEqual(model.list(server: address, credential: APIClient.fingerprint(token: "t")).map(\.recording.id), [1])
+-        XCTAssertEqual(model.items.values.map(\.recording.id), [1], "account 2's removed when account 1 signed in")
+         XCTAssertTrue(model.list(server: try ServerAddress("http://elsewhere:3000"), credential: APIClient.fingerprint(token: "t")).isEmpty)
+         model.signedIn(APIClient(address: address, token: "t", accountID: 2))
+-        XCTAssertTrue(model.items.isEmpty, "account 1's removed when account 2 signed in")
+-        XCTAssertTrue(model.list(server: address, credential: APIClient.fingerprint(token: "t")).isEmpty)
++        XCTAssertEqual(model.list(server: address, credential: APIClient.fingerprint(token: "t")).map(\.recording.id), [2])
++        XCTAssertEqual(model.items.count, 2)
+         XCTAssertEqual(defaults.string(forKey: RecordingDownloads.ownerKey), second)
+     }
+ 
+@@ -291,8 +291,8 @@ final class RecordingDownloadsTests: XCTestCase {
+     private let away = "http://100.64.0.9:3000"
+ 
+     /// A finished download, its file on disk, made by the account signed in at `atHome`.
+-    private func finished(_ id: Int, account: Int = 1, in store: RecordingDownloadStore) throws -> RecordingDownload {
+-        let scope = RecordingDownloadRules.scope(address: try ServerAddress(atHome), accountID: account)
++    private func finished(_ id: Int, account: Int = 1, at there: String? = nil, in store: RecordingDownloadStore) throws -> RecordingDownload {
++        let scope = RecordingDownloadRules.scope(address: try ServerAddress(there ?? atHome), accountID: account)
+         var item = RecordingDownload(recording: try recording(id), scope: scope, state: .done)
+         let name = RecordingDownloadRules.fileName(key: item.id, attempt: item.attempt)
+         let source = FileManager.default.temporaryDirectory.appendingPathComponent("tmp-\(UUID().uuidString)")
+@@ -352,7 +352,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         XCTAssertTrue(onDisk(film, in: store))
+         XCTAssertTrue(shown().isEmpty)
+         XCTAssertNil(model.item(try recording(1), client: tailnet))
+-        XCTAssertTrue(model.purgeOthers(), "nothing left to try again")
++        XCTAssertTrue(model.setAsideOthers(), "nothing left to try again")
+ 
+         let relaunched = RecordingDownloads(store: store, defaults: defaults)
+         relaunched.reattach([])
+@@ -366,19 +366,22 @@ final class RecordingDownloadsTests: XCTestCase {
+         XCTAssertTrue(onDisk(film, in: store))
+     }
+ 
+-    /// Another account's go, whether or not the server gave its id.
+-    func testAnotherAccountAtAnotherAddressStillRemovesTheDownloads() throws {
++    /// Another account never sees them, whether or not the server gave its id; they are there when their account is back.
++    func testAnotherAccountNeverSeesTheDownloadsAndTheyStay() throws {
+         for server in ["one", "two", nil] {
+             let store = RecordingDownloadStore(folder: folder.appendingPathComponent(server ?? "none", isDirectory: true))
+             let film = try finished(1, in: store)
+             store.save([film])
+             let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
+-            model.signedIn(try client(atHome, server: "one"), username: "viewer")
++            let mine = try client(atHome, server: "one")
++            model.signedIn(mine, username: "viewer")
+             let next = try client(away, account: 2, server: server)
+-            model.signedIn(next, username: "viewer")
+-            XCTAssertTrue(model.items.isEmpty, "server \(server ?? "unknown")")
+-            XCTAssertFalse(onDisk(film, in: store))
++            model.signedIn(next, username: "sam")
++            XCTAssertTrue(model.list(scope: try XCTUnwrap(RecordingDownloads.scope(next))).isEmpty, "server \(server ?? "unknown")")
+             XCTAssertNil(model.item(try recording(1), client: next))
++            XCTAssertTrue(onDisk(film, in: store))
++            model.signedIn(mine, username: "viewer")
++            XCTAssertEqual(model.item(try recording(1), client: mine)?.state, .done)
+         }
+     }
+ 
+@@ -398,22 +401,159 @@ final class RecordingDownloadsTests: XCTestCase {
+         }
+     }
+ 
+-    /// A server that was given an older copy of its data makes a new id: until every address has said it, the old id kept for
+-    /// one of them is no proof of another server (Opus review of #645).
+-    func testAChangedServerIdDeletesNothing() throws {
++    /// A server that was given an older copy of its data makes a new id, and an account can be renamed: the saved sign-in it
++    /// takes again is the same person's. With a new sign-in nobody can tell, so they are kept and not shown.
++    func testTheSameSignInKeepsTheDownloadsWhateverTheServerCallsItselfOrTheAccount() throws {
++        for (server, name) in [("two", "viewer"), ("one", "renamed")] {
++            let store = RecordingDownloadStore(folder: folder.appendingPathComponent(server, isDirectory: true))
++            let film = try finished(1, in: store)
++            store.save([film])
++            let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
++            let model = RecordingDownloads(store: store, defaults: defaults)
++            model.signedIn(try client(atHome, server: "one"), username: "viewer")
++            let relaunched = RecordingDownloads(store: store, defaults: defaults)
++            let now = try client(atHome, server: server)
++            relaunched.signedIn(now, username: name)
++            XCTAssertEqual(relaunched.item(try recording(1), client: now)?.state, .done)
++            relaunched.signOut()
++            let back = try client(away, server: server, token: "new")
++            relaunched.signedIn(back, username: name)
++            XCTAssertEqual(relaunched.item(try recording(1), client: back)?.state, .done, "known by its new name")
++            let old = try client(atHome, server: "one", token: "newer")
++            relaunched.signedIn(old, username: "viewer")
++            XCTAssertNil(relaunched.item(try recording(1), client: old))
++            XCTAssertTrue(onDisk(film, in: store))
++        }
++    }
++
++    /// The list could not be read while someone else signed in at the same address, with the same number: once it reads,
++    /// what is in it is still the first one's (Opus review), and nothing of their sign-in was left.
++    func testAListThatReadsAgainIsStillItsOwners() throws {
+         let store = RecordingDownloadStore(folder: folder)
+         let film = try finished(1, in: store)
+         store.save([film])
+-        let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
++        let mine = try client(atHome, server: "one")
++        RecordingDownloads(store: store, defaults: defaults).signedIn(mine, username: "viewer")
++        let manifest = folder.appendingPathComponent("manifest.json")
++        let good = try Data(contentsOf: manifest)
++        try Data("{not json".utf8).write(to: manifest)
++        store.saveResumeData(Data([1]), key: film.id)
++        let model = RecordingDownloads(store: store, defaults: defaults)
++        let sam = try client(atHome, server: "two", token: "sam's")
++        model.signedIn(sam, username: "sam")
++        XCTAssertNil(store.resumeData(key: film.id))
++        try good.write(to: manifest)
++        model.retryManifest()
++        XCTAssertNil(model.item(try recording(1), client: sam))
++        model.signedIn(try client(atHome, server: "one", token: "new"), username: "viewer")
++        XCTAssertEqual(model.item(try recording(1), client: mine)?.state, .done)
++        XCTAssertTrue(onDisk(film, in: store))
++    }
++
++    /// A sign-in made while the list cannot be read is noted on it once it reads (second Opus review): downloads from before
++    /// the names were kept never pass to whoever signs in after a Sign out.
++    func testAListThatReadsAgainTakesTheNamesOfTheSignInMadeMeanwhile() throws {
++        let store = RecordingDownloadStore(folder: folder)
++        let film = try finished(1, in: store)
++        store.save([film])
++        let manifest = folder.appendingPathComponent("manifest.json")
++        let good = try Data(contentsOf: manifest)
++        try Data("{not json".utf8).write(to: manifest)
++        let model = RecordingDownloads(store: store, defaults: try signedInDefaults(atHome))
+         model.signedIn(try client(atHome, server: "one"), username: "viewer")
+-        model.signedIn(try client(away, server: "one"), username: "viewer")
+-        let tailnet = try client(away, server: "two")
+-        model.signedIn(tailnet, username: "viewer")
++        try good.write(to: manifest)
++        model.retryManifest()
++        XCTAssertEqual(store.load().first?.username, "viewer", "saved")
++        model.signOut()
++        let sam = try client(atHome, server: "two", token: "sam's")
++        model.signedIn(sam, username: "sam")
++        XCTAssertNil(model.item(try recording(1), client: sam))
+         XCTAssertTrue(onDisk(film, in: store))
+-        XCTAssertNil(model.item(try recording(1), client: tailnet), "not known to be this server's")
+-        model.signedIn(try client(atHome, server: "two"), username: "viewer")
+-        model.signedIn(tailnet, username: "viewer")
+-        XCTAssertEqual(model.item(try recording(1), client: tailnet)?.state, .done)
++    }
++
++    /// The same sign-in is given another server id or username while the list cannot be read, or while nothing can be saved,
++    /// and the app is started again: its downloads are still its own.
++    func testANewNameThatCouldNotBeSavedKeepsTheDownloads() throws {
++        for unreadable in [true, false] {
++            let store = RecordingDownloadStore(folder: folder.appendingPathComponent("\(unreadable)", isDirectory: true))
++            let film = try finished(1, in: store)
++            store.save([film])
++            let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
++            RecordingDownloads(store: store, defaults: defaults).signedIn(try client(atHome, server: "one"), username: "viewer")
++            let manifest = store.folder.appendingPathComponent("manifest.json")
++            let good = try Data(contentsOf: manifest)
++            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: store.folder.path) }
++            if unreadable {
++                try Data("{not json".utf8).write(to: manifest)
++            } else {
++                try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: store.folder.path)
++                try Data([1]).write(to: store.outcomesFolder)
++            }
++            let renamed = try client(atHome, server: "two")
++            do {
++                let model = RecordingDownloads(store: store, defaults: defaults)
++                model.signedIn(renamed, username: "renamed")
++            } // and the app is killed
++            if unreadable {
++                try good.write(to: manifest)
++            } else {
++                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: store.folder.path)
++                try FileManager.default.removeItem(at: store.outcomesFolder)
++            }
++            XCTAssertEqual(store.load().first?.username, "viewer", "nothing was saved")
++            let relaunched = RecordingDownloads(store: store, defaults: defaults)
++            XCTAssertEqual(relaunched.item(try recording(1), client: renamed)?.state, .done, "unreadable: \(unreadable)")
++            XCTAssertEqual(store.load().first?.username, "renamed")
++            XCTAssertNil(defaults.array(forKey: RecordingDownloads.formerNamesKey), "the old name is done with")
++            XCTAssertTrue(onDisk(film, in: store))
++        }
++    }
++
++    /// Download pressed for a recording whose key another person's finished film has: that film stays theirs, on disk and in
++    /// the saved list, and the new download is this account's.
++    func testADownloadNeverReplacesAnotherPersonsFilm() async throws {
++        let store = RecordingDownloadStore(folder: folder)
++        let there = "http://pigtv.invalid:3000" // asked for real, and never there
++        let film = try finished(1, at: there, in: store)
++        store.save([film])
++        let model = RecordingDownloads(store: store, defaults: try signedInDefaults(there))
++        let session = URLSession(configuration: .ephemeral)
++        defer { session.invalidateAndCancel() }
++        model.testSession = session
++        model.signedIn(try client(there, server: "one"), username: "viewer")
++        model.signOut()
++        let nowhere = try client(there, server: "two", token: "sam's")
++        model.signedIn(nowhere, username: "sam")
++        model.download(try recording(1), client: nowhere)
++        XCTAssertEqual(model.items[film.id]?.username, "sam")
++        XCTAssertTrue(onDisk(film, in: store))
++        XCTAssertEqual(store.load().first { $0.username == "viewer" }?.fileName, film.fileName)
++        XCTAssertEqual(model.unseen, .others(count: 1, bytes: film.received))
++        // Removed while the manifest missed the move: it is told by its attempt, so the film does not come back without its file.
++        let missed = RecordingDownloadStore(folder: folder.appendingPathComponent("missed", isDirectory: true))
++        var old = film
++        old.attempt = "once"
++        missed.save([old])
++        XCTAssertTrue(missed.saveRemoval(key: "a moved key", attempt: "once"))
++        XCTAssertTrue(RecordingDownloads(store: missed, defaults: try signedInDefaults(there)).items.isEmpty)
++    }
++
++    /// The app was killed as it signed out: the next launch finishes it.
++    func testALaunchAfterAHalfDoneSignOutLeavesNoToken() throws {
++        let store = RecordingDownloadStore(folder: folder)
++        store.prepare()
++        try Data("{not json".utf8).write(to: folder.appendingPathComponent("manifest.json"))
++        store.saveResumeData(Data([1]), key: "any")
++        let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
++        defaults.set(true, forKey: RecordingDownloads.signedOutKey)
++        defaults.set(RecordingDownloadRules.scope(address: address, accountID: 1), forKey: RecordingDownloads.ownerKey) // not yet removed
++        let model = RecordingDownloads(store: store, defaults: defaults)
++        XCTAssertNil(store.resumeData(key: "any"))
++        XCTAssertNil(model.owner)
++        let running = URLSession.shared.downloadTask(with: try XCTUnwrap(URL(string: "https://example.invalid/a.mp4")))
++        model.reattach([(RecordingDownloadRules.key(scope: RecordingDownloadRules.scope(address: address, accountID: 1), id: 1), "a", running)])
++        XCTAssertNotEqual(running.state, .suspended, "it ran on the sign-in that has ended")
+     }
+ 
+     /// Finished at one address, stopped at the other: the list has the finished one only, and nothing starts again.
+@@ -430,20 +570,163 @@ final class RecordingDownloadsTests: XCTestCase {
+         XCTAssertFalse(model.mayStart(try recording(1), client: tailnet))
+     }
+ 
+-    /// Sign out is as it was: everything goes, what is kept unseen too, and the accounts' identities are forgotten.
+-    func testSignOutRemovesDownloadsKeptForAnotherAddressToo() throws {
++    // MARK: Sign out keeps them (Mark, 25 Dec 2026)
++
++    /// Before: Sign out deleted every download. They stay, seen by nobody, and the same person has them back at this
++    /// address, and at another of the same server.
++    func testSignOutKeepsTheDownloadsForTheSamePerson() throws {
++        for back in [atHome, away] {
++            let store = RecordingDownloadStore(folder: folder.appendingPathComponent(UUID().uuidString, isDirectory: true))
++            let film = try finished(1, in: store)
++            store.save([film])
++            let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
++            let model = RecordingDownloads(store: store, defaults: defaults)
++            model.signedIn(try client(atHome, server: "one"), username: "viewer")
++            XCTAssertEqual(model.ownCount, 1)
++            model.signOut()
++            XCTAssertNil(model.owner)
++            XCTAssertNil(defaults.string(forKey: RecordingDownloads.ownerKey))
++            XCTAssertNil(defaults.string(forKey: RecordingDownloads.ownerCredentialKey))
++            XCTAssertTrue(onDisk(film, in: store))
++            XCTAssertTrue(model.list(server: try ServerAddress(atHome), credential: APIClient.fingerprint(token: "t")).isEmpty, "signed out")
++            XCTAssertEqual(model.ownCount, 0)
++
++            let relaunched = RecordingDownloads(store: store, defaults: defaults)
++            relaunched.reattach([])
++            XCTAssertTrue(onDisk(film, in: store), "a relaunch while signed out keeps it")
++            let returned = try client(back, server: "one", token: "new")
++            relaunched.signedIn(returned, username: "viewer")
++            XCTAssertEqual(relaunched.item(try recording(1), client: returned)?.state, .done, back)
++            XCTAssertNil(relaunched.unseen)
++        }
++    }
++
++    /// Nothing of the sign-in stays: a transfer stops, and the resume data, which holds its token, goes.
++    func testSignOutStopsTransfersAndForgetsTheirSignIn() throws {
++        let store = RecordingDownloadStore(folder: folder)
++        let scope = RecordingDownloadRules.scope(address: try ServerAddress(atHome), accountID: 1)
++        var running = RecordingDownload(recording: try recording(1), scope: scope, state: .downloading)
++        running.attempt = "now"
++        var paused = RecordingDownload(recording: try recording(2), scope: scope, state: .failed)
++        paused.resumable = true
++        paused.problem = "Paused: the connection to the server was lost. Tap to carry on."
++        store.save([running, paused, RecordingDownload(recording: try recording(3), scope: scope, state: .preparing)])
++        let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        let home = try client(atHome, server: "one")
++        model.signedIn(home, username: "viewer")
++        let task = URLSession.shared.downloadTask(with: try XCTUnwrap(URL(string: "https://example.invalid/media.mp4")))
++        model.reattach([(running.id, "now", task)])
++        store.saveResumeData(Data([1]), key: paused.id)
++        store.saveResumeData(Data([1]), key: "a download no list names")
++        model.signOut()
++        XCTAssertNotEqual(task.state, .suspended, "cancelled")
++        XCTAssertNotEqual(task.state, .running)
++        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.hasSuffix(".resume") })
++        XCTAssertEqual(store.load().map(\.state), [.failed, .failed, .failed], "saved")
++        XCTAssertFalse(store.load().contains(where: \.resumable))
++        // Its finish arrives late: nothing is kept.
++        let landed = FileManager.default.temporaryDirectory.appendingPathComponent("landed-\(UUID().uuidString)")
++        try Data([2]).write(to: landed)
++        model.adopt(landed, key: running.id, attempt: "now")
++        XCTAssertEqual(model.items[running.id]?.state, .failed)
++        XCTAssertNil(store.size(RecordingDownloadRules.fileName(key: running.id, attempt: "now")))
++        model.signedIn(home, username: "viewer")
++        XCTAssertEqual(model.item(try recording(2), client: home)?.problem, "The download was interrupted. Try again.")
++        XCTAssertTrue(model.mayStart(try recording(1), client: home))
++    }
++
++    /// A scan of the session's tasks cancels only those the list does not hold.
++    func testSignOutsScanNeverCancelsANewerDownload() throws {
++        let store = RecordingDownloadStore(folder: folder)
++        var item = RecordingDownload(recording: try recording(1), scope: RecordingDownloadRules.scope(address: address, accountID: 1),
++                                     state: .downloading)
++        item.attempt = "now"
++        store.save([item])
++        let model = RecordingDownloads(store: store, defaults: try signedInDefaults())
++        let held = URLSession.shared.downloadTask(with: try XCTUnwrap(URL(string: "https://example.invalid/a.mp4")))
++        let stray = URLSession.shared.downloadTask(with: try XCTUnwrap(URL(string: "https://example.invalid/b.mp4")))
++        model.reattach([(item.id, "now", held)])
++        model.cancelUnheld([held, stray])
++        XCTAssertEqual(held.state, .suspended)
++        XCTAssertNotEqual(stray.state, .suspended)
++    }
++
++    /// Settings says how many of another account's there are and how large, and deletes those alone.
++    func testAnotherAccountsDownloadsAreCountedAndDeleted() throws {
++        let store = RecordingDownloadStore(folder: folder)
++        let theirs = [try finished(1, in: store), try finished(2, in: store)].map { item in
++            var item = item
++            item.received = 1_000
++            return item
++        }
++        let stopped = RecordingDownload(recording: try recording(4), scope: theirs[0].scope, state: .failed)
++        let own = try finished(3, account: 2, in: store)
++        store.save(theirs + [stopped, own])
++        let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
++        let model = RecordingDownloads(store: store, defaults: defaults)
++        model.signedIn(try client(atHome, server: "one"), username: "viewer")
++        XCTAssertEqual(model.unseen, .others(count: 1, bytes: own.received))
++        model.signOut()
++        XCTAssertNil(model.unseen, "nobody is signed in to ask")
++        let sam = try client(atHome, account: 2, server: "one")
++        model.signedIn(sam, username: "sam")
++        let asked = try XCTUnwrap(model.unseen)
++        XCTAssertEqual(asked, .others(count: 2, bytes: 2_000), "one that stopped has no file")
++        XCTAssertTrue(model.delete(asked))
++        XCTAssertNil(model.unseen)
++        XCTAssertFalse(onDisk(theirs[0], in: store) || onDisk(theirs[1], in: store))
++        XCTAssertEqual(store.load().map(\.id), [own.id], "the stopped one goes with them, this account's stays")
++        XCTAssertTrue(onDisk(own, in: store))
++    }
++
++    /// Another server at the same address can give its account the same number. Once Sign out keeps the files, the number
++    /// and the address alone would show one person's to the other.
++    func testAnotherServersAccountAtTheSameAddressSeesNothing() throws {
+         let store = RecordingDownloadStore(folder: folder)
+         let film = try finished(1, in: store)
+         store.save([film])
+         let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
+         let model = RecordingDownloads(store: store, defaults: defaults)
+-        model.signedIn(try client(away, server: "one"), username: "viewer")
++        let mine = try client(atHome, server: "one")
++        model.signedIn(mine, username: "viewer")
++        model.signOut()
++        // The server's id and the username must both agree (Opus review: either alone showed them), and an older server's
++        // missing id does not excuse another username.
++        for (server, name) in [("one", "sam"), ("two", "viewer"), (nil, "sam")] as [(String?, String)] {
++            let other = try client(atHome, server: server, token: "\(server ?? "")\(name)")
++            model.signedIn(other, username: name)
++            XCTAssertNil(model.item(try recording(1), client: other), "\(server ?? "no id") \(name)")
++            XCTAssertNotNil(model.unseen)
++        }
++        let sam = try client(atHome, server: "two", token: "sam's")
++        model.signedIn(sam, username: "sam")
++        XCTAssertNil(model.item(try recording(1), client: sam))
++        XCTAssertTrue(model.list(server: try ServerAddress(atHome), credential: APIClient.fingerprint(token: "sam's")).isEmpty)
++        XCTAssertEqual(model.unseen, .others(count: 1, bytes: film.received))
+         XCTAssertTrue(onDisk(film, in: store))
+-        XCTAssertNotNil(defaults.dictionary(forKey: RecordingDownloads.identitiesKey))
+-        model.removeAll()
+-        XCTAssertFalse(onDisk(film, in: store))
+-        XCTAssertTrue(store.load().isEmpty)
+-        XCTAssertNil(defaults.dictionary(forKey: RecordingDownloads.identitiesKey))
++
++        let relaunched = RecordingDownloads(store: store, defaults: defaults)
++        relaunched.reattach([])
++        XCTAssertNil(relaunched.item(try recording(1), client: sam))
++        XCTAssertTrue(onDisk(film, in: store))
++        relaunched.signedIn(mine, username: "viewer")
++        let back = try XCTUnwrap(relaunched.item(try recording(1), client: mine))
++        XCTAssertNotNil(relaunched.media(back))
++
++        // Sam downloads their own recording 1: the key is needed, and the first one's film stays, still theirs.
++        relaunched.signedIn(sam, username: "sam")
++        XCTAssertTrue(relaunched.mayStart(try recording(1), client: sam))
++        relaunched.giveWay(at: film.id)
++        XCTAssertNil(relaunched.items[film.id])
++        XCTAssertTrue(relaunched.setAsideOthers())
++        relaunched.signedIn(try client(away, server: "one", token: "new"), username: "viewer")
++        let returned = try client(atHome, server: "one", token: "newer")
++        relaunched.signedIn(returned, username: "viewer")
++        let theirs = try XCTUnwrap(relaunched.item(try recording(1), client: returned))
++        XCTAssertNotNil(relaunched.media(theirs))
++        XCTAssertEqual(RecordingDownloadRules.address(scope: theirs.scope), RecordingDownloadRules.address(scope: film.scope))
++        relaunched.reattach([])
++        XCTAssertTrue(onDisk(film, in: store), "the sweep keeps it")
+     }
+ 
+     /// A transfer on its way carries on for the same server, and stops (its entry kept) where the server is not known.
+@@ -454,7 +737,7 @@ final class RecordingDownloadsTests: XCTestCase {
+             var item = RecordingDownload(recording: try recording(1), scope: scope, state: .downloading)
+             item.attempt = "now"
+             store.save([item])
+-            let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++            let model = RecordingDownloads(store: store, defaults: try signedInDefaults(atHome))
+             let home = try client(atHome, server: known ? "one" : nil)
+             model.signedIn(home, username: "viewer")
+             let task = URLSession.shared.downloadTask(with: try XCTUnwrap(URL(string: "https://example.invalid/media.mp4")))
+@@ -479,7 +762,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         item.resumable = true
+         store.save([item])
+         store.saveResumeData(Data([9]), key: item.id)
+-        let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        let model = RecordingDownloads(store: store, defaults: try signedInDefaults(atHome))
+         let home = try client(atHome, server: "one")
+         model.signedIn(home, username: "viewer")
+         XCTAssertTrue(model.mayStart(try recording(1), client: home))
+@@ -499,7 +782,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         var item = RecordingDownload(recording: try recording(1), scope: scope, state: .downloading, expected: 100)
+         item.attempt = "new"
+         store.save([item])
+-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
++        let defaults = try signedInDefaults()
+         let model = RecordingDownloads(store: store, defaults: defaults)
+         store.saveResumeData(Data([9]), key: item.id)
+ 
+@@ -523,8 +806,8 @@ final class RecordingDownloadsTests: XCTestCase {
+         XCTAssertEqual(model.items[item.id]?.fileName, newName)
+         XCTAssertNil(store.resumeData(key: item.id))
+ 
+-        // Removed (or signed out) before the finish arrives: the file goes, nothing comes back.
+-        model.removeAll()
++        // Removed before the finish arrives: the file goes, nothing comes back.
++        model.remove(try XCTUnwrap(model.items[item.id]))
+         let lateName = RecordingDownloadRules.fileName(key: item.id, attempt: "late")
+         store.prepare()
+         try Data([3]).write(to: store.file(lateName))
+@@ -541,7 +824,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         var item = RecordingDownload(recording: try recording(1), scope: scope, state: .downloading)
+         item.attempt = "now"
+         store.save([item])
+-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
++        let defaults = try signedInDefaults()
+         let model = RecordingDownloads(store: store, defaults: defaults)
+         let tmp = FileManager.default.temporaryDirectory
+         let late = tmp.appendingPathComponent("late-\(UUID().uuidString)")
+@@ -566,7 +849,7 @@ final class RecordingDownloadsTests: XCTestCase {
+     /// Codex review of 412 (M3): the session can finish delivering before iOS hands over its completion handler (it is
+     /// reconnected at launch): the handler is then called as soon as it comes, else once the events are handled.
+     func testBackgroundCompletionIsCalledOnceTheEventsAreHandled() throws {
+-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
++        let defaults = try signedInDefaults()
+         let model = RecordingDownloads(store: RecordingDownloadStore(folder: folder), defaults: defaults)
+         var calls = 0
+         model.eventsFinished()
+@@ -591,7 +874,7 @@ final class RecordingDownloadsTests: XCTestCase {
+             var item = RecordingDownload(recording: try recording(1), scope: scope, state: .downloading, expected: 100)
+             item.attempt = "now"
+             XCTAssertTrue(store.save([item]))
+-            let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++            let model = RecordingDownloads(store: store, defaults: try signedInDefaults())
+             model.commitRetryDelay = .milliseconds(1)
+             let saved = try blockManifest(folder)
+ 
+@@ -605,7 +888,7 @@ final class RecordingDownloadsTests: XCTestCase {
+ 
+             // Relaunch: the old manifest (still "downloading") is back; the refusal's words win, then the manifest has them.
+             try unblockManifest(folder, saved)
+-            let relaunched = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++            let relaunched = RecordingDownloads(store: store, defaults: try signedInDefaults())
+             XCTAssertEqual(relaunched.items[item.id]?.state, .failed)
+             XCTAssertEqual(relaunched.items[item.id]?.problem, RecordingDownloadRules.problem(status: 403))
+             XCTAssertEqual(store.load().first?.problem, RecordingDownloadRules.problem(status: 403), "folded into the manifest")
+@@ -621,7 +904,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         var item = RecordingDownload(recording: try recording(1), scope: scope, state: .downloading)
+         item.attempt = "now"
+         XCTAssertTrue(store.save([item]))
+-        let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        let model = RecordingDownloads(store: store, defaults: try signedInDefaults())
+         model.commitRetryDelay = .milliseconds(200)
+         let saved = try blockManifest(folder)
+         try Data([1]).write(to: store.outcomesFolder) // the outcome folder's name taken by a file
+@@ -640,7 +923,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         second.attempt = "two"
+         second.state = .downloading
+         XCTAssertTrue(store.save([second]))
+-        let stuck = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        let stuck = RecordingDownloads(store: store, defaults: try signedInDefaults())
+         stuck.commitRetryDelay = .milliseconds(1)
+         _ = try blockManifest(folder)
+         var stuckCalls = 0
+@@ -658,7 +941,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         var item = RecordingDownload(recording: try recording(1), scope: scope, state: .downloading)
+         item.attempt = "now"
+         XCTAssertTrue(store.save([item]))
+-        let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        let model = RecordingDownloads(store: store, defaults: try signedInDefaults())
+         model.commitRetryDelay = .milliseconds(200)
+         let saved = try blockManifest(folder)
+         try Data([1]).write(to: store.outcomesFolder) // the outcome folder's name taken by a file
+@@ -672,7 +955,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         XCTAssertEqual(calls, 1, "told once the outcome's own file held")
+         XCTAssertEqual(store.outcomes().first?.problem, RecordingDownloadRules.problem(status: 403))
+         try unblockManifest(folder, saved)
+-        let relaunched = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        let relaunched = RecordingDownloads(store: store, defaults: try signedInDefaults())
+         XCTAssertEqual(relaunched.items[item.id]?.problem, RecordingDownloadRules.problem(status: 403))
+     }
+ 
+@@ -684,7 +967,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         var item = RecordingDownload(recording: try recording(1), scope: scope, state: .downloading)
+         item.attempt = "now"
+         XCTAssertTrue(store.save([item]))
+-        let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        let model = RecordingDownloads(store: store, defaults: try signedInDefaults())
+         let saved = try blockManifest(folder)
+         let landed = FileManager.default.temporaryDirectory.appendingPathComponent("landed-\(UUID().uuidString)")
+         try Data([2, 2, 2]).write(to: landed)
+@@ -695,7 +978,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         model.remove(done)
+         XCTAssertFalse(FileManager.default.fileExists(atPath: media.path), "the file went")
+         try unblockManifest(folder, saved)
+-        let relaunched = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        let relaunched = RecordingDownloads(store: store, defaults: try signedInDefaults())
+         XCTAssertNil(relaunched.items[item.id], "not brought back")
+         XCTAssertTrue(store.load().isEmpty, "and the manifest says so")
+     }
+@@ -711,7 +994,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         _ = try store.adopt(source, name: name)
+         item.fileName = name
+         XCTAssertTrue(store.save([item]))
+-        let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        let model = RecordingDownloads(store: store, defaults: try signedInDefaults())
+         let saved = try blockManifest(folder)
+         try Data([1]).write(to: store.outcomesFolder) // the record's folder name taken by a file
+         XCTAssertFalse(model.remove(item))
+@@ -720,7 +1003,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         XCTAssertTrue(FileManager.default.fileExists(atPath: store.file(name).path), "its file is kept")
+         try FileManager.default.removeItem(at: store.outcomesFolder)
+         try unblockManifest(folder, saved)
+-        let relaunched = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        let relaunched = RecordingDownloads(store: store, defaults: try signedInDefaults())
+         XCTAssertEqual(relaunched.items[item.id]?.state, .done, "and it plays after a relaunch")
+     }
+ 
+@@ -760,7 +1043,7 @@ final class RecordingDownloadsTests: XCTestCase {
+     /// Codex round 6 of #374: each send settles only its own revision: an older send that lands after a newer save never
+     /// clears it, and a newer send that fails leaves it waiting.
+     func testAnOlderSendNeverSettlesANewerPosition() throws {
+-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
++        let defaults = try signedInDefaults()
+         let key = "pigtv.resume.ab.7"
+         let b = try XCTUnwrap(RecordingResume.beginSend(10, resumeKey: key, keep: true, defaults: defaults))
+         let c = try XCTUnwrap(RecordingResume.beginSend(20, resumeKey: key, keep: true, defaults: defaults))
+@@ -789,7 +1072,7 @@ final class RecordingDownloadsTests: XCTestCase {
+     }
+ 
+     /// Codex round 7 of #374: a manifest that is there but cannot be read deletes nothing: no file is swept, nothing is
+-    /// saved over it, until Sign out.
++    /// saved over it, by Sign out either; the viewer can delete it all from Settings.
+     func testAnUnreadableManifestDeletesNothing() throws {
+         let store = RecordingDownloadStore(folder: folder)
+         let scope = RecordingDownloadRules.scope(address: address, accountID: 1)
+@@ -803,21 +1086,40 @@ final class RecordingDownloadsTests: XCTestCase {
+         let manifest = folder.appendingPathComponent("manifest.json")
+         let garbage = Data("{not json".utf8)
+         try garbage.write(to: manifest)
+-        let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        let model = RecordingDownloads(store: store, defaults: try signedInDefaults())
+         XCTAssertTrue(model.manifestUnreadable)
+         XCTAssertTrue(model.items.isEmpty)
+-        model.removeAll() // Sign out still removes everything
+-        XCTAssertFalse(model.manifestUnreadable)
++        model.signOut()
++        XCTAssertTrue(model.manifestUnreadable)
++        XCTAssertTrue(FileManager.default.fileExists(atPath: store.file(name).path))
+ 
+-        // Without Sign out: the relaunch's reconcile and sweep leave the file and the manifest alone.
+-        try Data(repeating: 1, count: 10).write(to: source)
+-        _ = try store.adopt(source, name: name)
+-        try garbage.write(to: manifest)
++        // The relaunch's reconcile and sweep leave the file and the manifest alone.
+         let again = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
+         again.reattach([])
+         XCTAssertTrue(FileManager.default.fileExists(atPath: store.file(name).path), "its file is kept")
+         XCTAssertEqual(try Data(contentsOf: manifest), garbage, "the manifest is not saved over")
+         XCTAssertNil(store.read())
++        // Signed out, a transfer still running is nobody's.
++        let running = URLSession.shared.downloadTask(with: try XCTUnwrap(URL(string: "https://example.invalid/a.mp4")))
++        again.reattach([(item.id, item.attempt, running)])
++        XCTAssertEqual(running.state, .suspended, "no owner and no Sign out: it cannot be read yet, so nobody can tell")
++        again.signOut()
++        again.reattach([(item.id, item.attempt, running)])
++        XCTAssertNotEqual(running.state, .suspended)
++
++        XCTAssertEqual(again.unseen, .unreadable)
++        XCTAssertTrue(again.delete(.unreadable))
++        XCTAssertFalse(again.manifestUnreadable)
++        XCTAssertNil(again.unseen)
++        XCTAssertFalse(FileManager.default.fileExists(atPath: store.file(name).path))
++        XCTAssertEqual(store.read(), [])
++        // The list reads again before Delete is pressed: nothing goes.
++        try Data([1]).write(to: store.file(name))
++        XCTAssertTrue(store.save([item]))
++        let readable = RecordingDownloads(store: store, defaults: try signedInDefaults())
++        XCTAssertTrue(readable.delete(.unreadable))
++        XCTAssertEqual(readable.items.count, 1)
++        XCTAssertTrue(FileManager.default.fileExists(atPath: store.file(name).path))
+     }
+ 
+     /// Codex round 10 of #374: a transfer that finishes while the manifest cannot be read is kept under its attempt's own
+@@ -831,7 +1133,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         let manifest = folder.appendingPathComponent("manifest.json")
+         let good = try Data(contentsOf: manifest)
+         try Data("{not json".utf8).write(to: manifest) // a read fails once
+-        let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        let model = RecordingDownloads(store: store, defaults: try signedInDefaults())
+         XCTAssertTrue(model.manifestUnreadable)
+         let tmp = FileManager.default.temporaryDirectory
+         let landed = tmp.appendingPathComponent("landed-\(UUID().uuidString)")
+@@ -858,8 +1160,8 @@ final class RecordingDownloadsTests: XCTestCase {
+     }
+ 
+     /// Codex sign-off of round 10 of #374: another account signed in while the list could not be read; once it reads, the
+-    /// other account's entries and their kept files go, never come back as downloads.
+-    func testARecoveredListKeepsNothingOfAnotherAccount() throws {
++    /// other account's entries stay theirs, a file that landed meanwhile too.
++    func testARecoveredListShowsNothingOfAnotherAccount() throws {
+         let store = RecordingDownloadStore(folder: folder)
+         var item = RecordingDownload(recording: try recording(1), scope: RecordingDownloadRules.scope(address: address, accountID: 1),
+                                      state: .downloading)
+@@ -877,57 +1179,20 @@ final class RecordingDownloadsTests: XCTestCase {
+         try good.write(to: manifest)
+         model.retryManifest()
+         model.reattach([])
+-        XCTAssertNil(model.items[item.id])
+-        XCTAssertFalse(FileManager.default.fileExists(atPath: store.file(RecordingDownloadRules.fileName(key: item.id, attempt: "now")).path))
+-        XCTAssertTrue(store.load().isEmpty)
++        XCTAssertNil(model.item(try recording(1), client: APIClient(address: address, token: "t", accountID: 2)))
++        XCTAssertEqual(model.unseen, .others(count: 1, bytes: 3))
++        XCTAssertEqual(store.load().map(\.state), [.done], "saved")
++        XCTAssertNotNil(model.media(try XCTUnwrap(model.items[item.id])), "there for its own account")
+     }
+ 
+-    /// Codex round 11 of #374: the list reads again while the disk is still too full to save the other account's removal.
+-    /// That entry stays inert (no finish, no reconcile) and its removal is tried again until it holds.
+-    func testAnotherAccountsEntryWhoseRemovalCannotBeSavedStaysInertUntilItGoes() async throws {
++    /// Codex rounds 11 and 12 of #374: another account's entry that could not be saved as it was set aside is saved once
++    /// the disk can take it, after a relaunch too, with no new sign-in.
++    func testAnotherAccountsEntryIsSavedOnceTheDiskRecovers() async throws {
+         let store = RecordingDownloadStore(folder: folder)
+         var item = RecordingDownload(recording: try recording(1), scope: RecordingDownloadRules.scope(address: address, accountID: 1),
+                                      state: .downloading)
+         item.attempt = "now"
+         XCTAssertTrue(store.save([item]))
+-        let manifest = folder.appendingPathComponent("manifest.json")
+-        let good = try Data(contentsOf: manifest)
+-        try Data("{not json".utf8).write(to: manifest)
+-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
+-        defaults.set(RecordingDownloadRules.scope(address: address, accountID: 2), forKey: RecordingDownloads.ownerKey)
+-        let model = RecordingDownloads(store: store, defaults: defaults)
+-        model.manifestRetryDelay = .milliseconds(100)
+-        let landed = FileManager.default.temporaryDirectory.appendingPathComponent("landed-\(UUID().uuidString)")
+-        try Data([2, 2, 2]).write(to: landed)
+-        model.adopt(landed, key: item.id, attempt: "now")
+-        let kept = store.file(RecordingDownloadRules.fileName(key: item.id, attempt: "now"))
+-
+-        try good.write(to: manifest) // readable again, but nothing can be written yet
+-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+-        try Data([1]).write(to: store.outcomesFolder) // the removal record's folder name taken by a file
+-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+-        model.retryManifest()
+-        model.reattach([])
+-        XCTAssertNotEqual(model.items[item.id]?.state, .done, "another account's transfer never becomes a download")
+-
+-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+-        try FileManager.default.removeItem(at: store.outcomesFolder) // the disk recovers
+-        for _ in 0..<750 where model.items[item.id] != nil { try await Task.sleep(for: .milliseconds(20)) }
+-        XCTAssertNil(model.items[item.id], "removed once it can be saved")
+-        XCTAssertFalse(FileManager.default.fileExists(atPath: kept.path))
+-        XCTAssertTrue(store.load().isEmpty)
+-    }
+-
+-    /// Codex round 12 of #374: another account's entry whose removal could not be saved is removed after a relaunch too,
+-    /// with no new sign-in, once the disk can take it (the retry is not kept only in memory).
+-    func testAnotherAccountsEntryGoesAfterARelaunchOnceTheDiskRecovers() async throws {
+-        let store = RecordingDownloadStore(folder: folder)
+-        var item = RecordingDownload(recording: try recording(1), scope: RecordingDownloadRules.scope(address: address, accountID: 1),
+-                                     state: .downloading)
+-        item.attempt = "now"
+-        XCTAssertTrue(store.save([item]))
+-        let kept = store.file(RecordingDownloadRules.fileName(key: item.id, attempt: "now"))
+-        try Data([2, 2, 2]).write(to: kept)
+         let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
+         defaults.set(RecordingDownloadRules.scope(address: address, accountID: 2), forKey: RecordingDownloads.ownerKey)
+         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path) // nothing can be written
+@@ -938,17 +1203,16 @@ final class RecordingDownloadsTests: XCTestCase {
+         let relaunched = RecordingDownloads(store: store, defaults: defaults)
+         relaunched.manifestRetryDelay = .milliseconds(100)
+         relaunched.reattach([])
+-        XCTAssertNotEqual(relaunched.items[item.id]?.state, .done, "inert meanwhile")
++        XCTAssertEqual(relaunched.items[item.id]?.state, .failed)
++        XCTAssertEqual(store.load().first?.state, .downloading, "not saved yet")
+         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+         try FileManager.default.removeItem(at: store.outcomesFolder) // the disk recovers; nobody signs in
+-        for _ in 0..<750 where relaunched.items[item.id] != nil { try await Task.sleep(for: .milliseconds(20)) }
+-        XCTAssertNil(relaunched.items[item.id])
+-        XCTAssertFalse(FileManager.default.fileExists(atPath: kept.path))
+-        XCTAssertTrue(store.load().isEmpty)
++        for _ in 0..<750 where store.load().first?.state != .failed { try await Task.sleep(for: .milliseconds(20)) }
++        XCTAssertEqual(store.load().first?.state, .failed)
+     }
+ 
+     /// Codex round 13 of #374: another account signs in while nothing can be written; the old account's transfer stops at
+-    /// once all the same (it ran on that account's sign-in), and its entry stays inert until the removal holds.
++    /// once all the same (it ran on that account's sign-in), and its entry stays, stopped.
+     func testAnAccountSwitchStopsTheOtherAccountsTransferEvenWhenNothingCanBeWritten() throws {
+         let store = RecordingDownloadStore(folder: folder)
+         var item = RecordingDownload(recording: try recording(1), scope: RecordingDownloadRules.scope(address: address, accountID: 1),
+@@ -963,12 +1227,12 @@ final class RecordingDownloadsTests: XCTestCase {
+         XCTAssertEqual(model.items[item.id]?.state, .downloading)
+ 
+         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+-        try Data([1]).write(to: store.outcomesFolder) // neither the manifest nor a removal record can be written
++        try Data([1]).write(to: store.outcomesFolder) // neither the manifest nor an outcome file can be written
+         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+         model.signedIn(APIClient(address: address, token: "t", accountID: 2))
+         XCTAssertNotEqual(running.state, .suspended, "the old account's transfer was cancelled")
+         XCTAssertNotEqual(running.state, .running)
+-        XCTAssertNotNil(model.items[item.id], "kept (inert) until its removal can be saved")
++        XCTAssertEqual(model.items[item.id]?.state, .failed)
+     }
+ 
+     /// Codex round 13 of #374: a removal saved in its own record while the download's file cannot be deleted yet; the file
+@@ -983,7 +1247,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         item.fileName = name
+         try Data([2, 2, 2]).write(to: store.file(name))
+         XCTAssertTrue(store.save([item]))
+-        let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        let model = RecordingDownloads(store: store, defaults: try signedInDefaults())
+         model.manifestRetryDelay = .milliseconds(100)
+         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path) // the sibling stays writable
+         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+@@ -1026,7 +1290,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         XCTAssertTrue(store.saveRemoval(key: item.id, attempt: "now")) // saved before the app was killed
+         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+-        let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        let model = RecordingDownloads(store: store, defaults: try signedInDefaults())
+         model.manifestRetryDelay = .milliseconds(100)
+         XCTAssertNil(model.items[item.id])
+         XCTAssertTrue(FileManager.default.fileExists(atPath: store.file(name).path))
+@@ -1049,7 +1313,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         try Data([1]).write(to: store.outcomesFolder)
+         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+         model.signedIn(APIClient(address: address, token: "t", accountID: 2))
+-        XCTAssertNotNil(model.items[item.id], "kept: its removal could not be saved")
++        XCTAssertNotNil(model.items[item.id])
+         model.signedIn(APIClient(address: address, token: "t", accountID: 1))
+         XCTAssertEqual(model.items[item.id]?.state, .failed, "not stuck in Preparing: it can be downloaded again")
+     }
+@@ -1069,7 +1333,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         XCTAssertTrue(store.saveRemoval(key: item.id, attempt: "now"))
+         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
++        let defaults = try signedInDefaults()
+         do { _ = RecordingDownloads(store: store, defaults: defaults) } // replayed, file still there, then killed
+         // The manifest save held (it no longer names the download, and the removal record went): only the leftover record
+         // knows the file is still to delete.
+@@ -1124,7 +1388,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         let store = RecordingDownloadStore(folder: folder)
+         store.prepare()
+         try Data("{not json".utf8).write(to: folder.appendingPathComponent("manifest.json"))
+-        let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        let model = RecordingDownloads(store: store, defaults: try signedInDefaults())
+         let server = try FakePigTVServer()
+         defer { server.http.stop() }
+         model.download(try recording(1), client: try server.client())
+@@ -1162,7 +1426,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         var item = RecordingDownload(recording: try recording(1), scope: scope, state: .downloading, expected: 4_000_000_000)
+         item.attempt = "now"
+         XCTAssertTrue(store.save([item]))
+-        let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        let model = RecordingDownloads(store: store, defaults: try signedInDefaults())
+         model.stopped(item.id, attempt: "now", error: URLError(.cancelled), resumeData: nil)
+         XCTAssertEqual(model.items[item.id]?.state, .failed)
+         XCTAssertEqual(RecordingDownloadRules.committed(Array(model.items.values), excluding: "other"), 0, "its room given back")
+@@ -1253,7 +1517,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         old.state = .failed
+         old.problem = "old"
+         XCTAssertTrue(store.saveOutcome(old))
+-        let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        let model = RecordingDownloads(store: store, defaults: try signedInDefaults())
+         XCTAssertEqual(model.items[item.id]?.attempt, "new")
+         XCTAssertNil(model.items[item.id]?.problem)
+         XCTAssertTrue(store.outcomes().isEmpty, "cleared once the manifest is saved")
+@@ -1270,7 +1534,7 @@ final class RecordingDownloadsTests: XCTestCase {
+ 
+     /// Codex round 4 of #374: a queued offline send whose position a newer save settled meanwhile sends nothing.
+     func testAQueuedOfflineSendSettledMeanwhileSendsNothing() async throws {
+-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
++        let defaults = try signedInDefaults()
+         let key = "pigtv.resume.ab.6"
+         RecordingResume.setPending(40, resumeKey: key, defaults: defaults)
+         let queued = try XCTUnwrap(RecordingResume.pending(key, defaults: defaults))
+@@ -1290,7 +1554,7 @@ final class RecordingDownloadsTests: XCTestCase {
+     /// Codex final check of 419 (M6): the offline position is its own record with a revision; a send clears only the
+     /// revision it sent, never a newer offline save.
+     func testAnOfflinePositionIsClearedOnlyByTheRevisionSent() throws {
+-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
++        let defaults = try signedInDefaults()
+         let key = "pigtv.resume.ab.5"
+         XCTAssertNil(RecordingResume.pending(key, defaults: defaults))
+         RecordingResume.setPending(40, resumeKey: key, defaults: defaults)
+diff --git a/PigTVTests/SettingsPhoneTests.swift b/PigTVTests/SettingsPhoneTests.swift
+index b07d509..2d25cfc 100644
+--- a/PigTVTests/SettingsPhoneTests.swift
++++ b/PigTVTests/SettingsPhoneTests.swift
+@@ -4,6 +4,7 @@ import XCTest
+ @testable import PigBase
+ @testable import PigShared
+ @testable import PigState
++@testable import RecordingsCore
+ @testable import SettingsUI
+ @testable import SportCore
+ @testable import SportUI
+@@ -182,6 +183,30 @@ final class SettingsPhoneTests: XCTestCase {
+         XCTAssertLessThanOrEqual(leave.maxX, 390 - 16)
+         try await press(screen, "settings.account.stay")
+         try await screen.until("the row is back") { screen.exists("settings.account.signOut") }
++        XCTAssertFalse(screen.exists("settings.account.unseenDownloads"), "nothing hidden on this device")
++    }
++
++    /// Another account's downloads: how many and how large, never a title, and Delete asks in the row.
++    func testDownloadsThisAccountCannotSeeAreDeletedOnlyAfterAsking() async throws {
++        XCTAssertEqual(UnseenDownloadsText.title(.others(count: 6, bytes: 12_000_000_000)), "Downloads from another account or server")
++        XCTAssertTrue(UnseenDownloadsText.detail(.others(count: 6, bytes: 12_000_000_000)).hasPrefix("6 · 12"))
++        XCTAssertEqual(UnseenDownloadsText.question(.others(count: 6, bytes: 1)), "Delete 6 downloads?")
++        XCTAssertEqual(UnseenDownloadsText.question(.others(count: 1, bytes: 1)), "Delete 1 download?")
++        XCTAssertTrue(UnseenDownloadsText.consequence(.unreadable).hasPrefix("Yours too"))
++
++        let there = RecordingDownloads.Unseen.others(count: 6, bytes: 12_000_000_000)
++        var deleted: [RecordingDownloads.Unseen] = []
++        let shown = try HostedScreen(Form { UnseenDownloadsRow(unseen: there) { deleted.append($0) } }, size: CGSize(width: 390, height: 844))
++        screen = shown
++        let row = try await shown.find("settings.account.unseenDownloads")
++        XCTAssertTrue(row.label.contains("another account or server") && row.label.contains("6 · 12"), row.label)
++        try await press(shown, "settings.account.deleteDownloads")
++        try await press(shown, "settings.account.keepDownloads")
++        try await shown.until("the row is back") { shown.exists("settings.account.unseenDownloads") }
++        XCTAssertTrue(deleted.isEmpty)
++        try await press(shown, "settings.account.deleteDownloads")
++        try await press(shown, "settings.account.confirmDeleteDownloads")
++        XCTAssertEqual(deleted, [there])
+     }
+ }
+ #endif
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 6934a3d..727b7cb 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -477,17 +477,18 @@ controls are not used for live play.
+   hands iOS's completion to the session (`handleEventsForBackgroundURLSession`) and reconnects it at launch. An
+   interruption keeps the system's resume data (the server's `ETag`/`If-Range`), so "Resume download" carries on. The
+   manifest and files live in Application Support/Downloads (excluded from backups; file names are hashes); each download is
+-  scoped to its server and account, and Sign out deletes them all. An account is known at any
+-  address by the `serverId`, its number and its username together (#645, `RecordingDownloadRules.kinship`): its downloads
+-  stay, another account number's go, and the same
+-  number's at an address not known to be this server are kept but not shown (Sign out removes them). An id never decides where a saved sign-in goes. Play on a downloaded recording (Recordings, its page, a
++  scoped to its server and account. Sign out, and another account's sign-in, keep the files and show them to nobody until
++  that account is back (`signOut`, `setAsideOthers`: transfers stop and the resume data, which holds the token, goes);
++  Settings › Account says how many of another account there are and how large, never what, and deletes them after asking. Each download
++  notes its account's number, `serverId` and username (#645, `RecordingDownloadRules.isOwn`): all three must agree, at
++  whatever address, or it is not shown (an older server gives no id: then the address must). The saved sign-in taken again by the server is the same person whatever the names say now, and renews them. An id never decides where a saved sign-in goes. Play on a downloaded recording (Recordings, its page, a
+   Sport card) plays the file (`RecordingOfflineMedia`): no preparation, the saved breaks, positions still to the server.
+   **Downloads** in the Recordings header lists them (`RecordingDownloadsPage`). The Offline screen offers **Watch
+   downloads** when the saved server has any; that play asks the server nothing (this device's saved position only), and
+   the automatic retry waits while the page is open. An offline play's position is kept apart from the ordinary local key
+   (`RecordingResume.pending`, with a revision) until the server takes it on the next signed-in play. A finished, refused or
+   stopped transfer is saved to the manifest, or (when that write fails) to the defaults until a manifest save holds it,
+-  before iOS is told the events are handled. A download is kept only when it came from the exact URL asked for (query too). Before a transfer starts, a HEAD request that refuses redirects checks that the server answers the address itself and gives the real size, which must fit beside the other downloads and a 1 GB reserve. A downloaded recording's position, signed in or not, waits as a revision until the server takes it. Position sends go one at a time per recording, across players (`PositionSends`). A manifest that is there but unreadable is left alone (nothing saved over it or swept) until Sign out. Tests: `RecordingDownloadsTests`, `RealPlaybackTests` (a downloaded file
++  before iOS is told the events are handled. A download is kept only when it came from the exact URL asked for (query too). Before a transfer starts, a HEAD request that refuses redirects checks that the server answers the address itself and gives the real size, which must fit beside the other downloads and a 1 GB reserve. A downloaded recording's position, signed in or not, waits as a revision until the server takes it. Position sends go one at a time per recording, across players (`PositionSends`). A manifest that is there but unreadable is left alone (nothing saved over it or swept, by Sign out either) until it reads again or Settings › Account deletes everything. Tests: `RecordingDownloadsTests`, `RealPlaybackTests` (a downloaded file
+   plays with its saved breaks; an offline play sends nothing).
+ 
+ ## Labs and stream info
+-- 
+2.43.0
+

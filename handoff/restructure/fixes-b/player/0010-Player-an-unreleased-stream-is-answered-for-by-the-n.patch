@@ -1,0 +1,235 @@
+From 9f121965b6455bf2914f4dd35e79f792e82ca7b0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:29:30 +0000
+Subject: [PATCH 10/18] Player: an unreleased stream is answered for by the
+ next play
+
+A Watch waiting for Start over's release tuned whatever its answer; it now releases that stream first, and says so when it
+can't. And a play made long after such a failure opened on that old error: it asks once more, then plays.
+
+Refs maroge1990/PigTV#616
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ PigKit/Sources/PigState/AppModel.swift      |  3 +-
+ PigKit/Sources/PigState/PlaybackModel.swift | 34 +++++++++++++++---
+ PigTVTests/PlayerButtonsTests.swift         | 40 ++++++++++++++++++---
+ PigTVTests/RealPlaybackTests.swift          | 39 ++++++++++++++++++++
+ 4 files changed, 105 insertions(+), 11 deletions(-)
+
+diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
+index ac2fac4..b63b40f 100644
+--- a/PigKit/Sources/PigState/AppModel.swift
++++ b/PigKit/Sources/PigState/AppModel.swift
+@@ -705,7 +705,7 @@ final package class AppModel: ChangeSuppressing {
+     /// (its failure is shown, as `endPlayback` reports it), as a switch made at once stops before its resolve. Before, a
+     /// switch waiting for the release played whatever its answer.
+     private func afterStartOverRelease(needsRelease: Bool = false, _ play: @escaping @MainActor (AppModel) -> Void) -> Bool {
+-        guard let release = startOverRelease?.task else { return false }
++        guard let (release, leaving) = startOverRelease.map({ ($0.task, $0.playback) }) else { return false }
+         cancelHandoff()
+         handoffGeneration &+= 1
+         let generation = handoffGeneration
+@@ -714,6 +714,7 @@ final package class AppModel: ChangeSuppressing {
+             guard let self, self.handoffGeneration == generation, !Task.isCancelled, !self.sessionEnding else { return }
+             self.pendingHandoff = nil
+             if needsRelease && !released { return }
++            if !released { self.closedBeforeHandoff = leaving } // PigTV #616: the play made now answers for it first
+             play(self)
+         }
+         return true
+diff --git a/PigKit/Sources/PigState/PlaybackModel.swift b/PigKit/Sources/PigState/PlaybackModel.swift
+index 1d281cb..491e15a 100644
+--- a/PigKit/Sources/PigState/PlaybackModel.swift
++++ b/PigKit/Sources/PigState/PlaybackModel.swift
+@@ -50,6 +50,11 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+     /// 1.12.0 Codex R2 #6: the play a switch replaces (`replacing`). Its stop is the prerequisite; a stream release it could
+     /// not confirm stops this play before its resolve.
+     private var replaced: PlaybackModel?
++    /// PigTV #616: this play's stop has ended without the server confirming its stream's release.
++    private var releaseFailed = false
++    /// The play replaced had already failed to release its stream when this one was made, however long ago: it is asked again
++    /// before that failure is this play's.
++    private var asksReleaseAgain = false
+ 
+     /// 1.12.0 Codex R2 #6: a switch (Quality, a zap, This game): `old` stops, and its stream is released, before this
+     /// play resolves. When the server does not confirm that release, nothing is resolved: this play takes over the
+@@ -57,6 +62,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+     /// release does) and only then resolves.
+     package func replacing(_ old: PlaybackModel) {
+         replaced = old
++        asksReleaseAgain = old.releaseFailed
+         prerequisite = Task { _ = await old.stop() }
+     }
+ 
+@@ -68,6 +74,17 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         sessionID = left
+         old.sessionID = nil
+     }
++
++    /// Asks for the release of the session taken over. -> whether nothing is left of it.
++    private func releaseAdopted() async -> Bool {
++        guard let left = sessionID else { return true }
++        do { try await client.release(left) }
++        catch PigTVError.http(404) { /* expired session */ }
++        catch { return false }
++        sessionID = nil
++        return true
++    }
++
+     /// R11: told while this play is resolving, so no warm request runs then.
+     weak package var warmer: ChannelWarmer?
+     /// R11: the resolve adopted a stream the app warmed earlier.
+@@ -554,10 +571,14 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+                 if let failure = await old.stop() {
+                     adoptUnreleased(from: old)
+                     guard !ended else { return }
+-                    reconnecting = false
+-                    error = failure
+-                    canRetry = true
+-                    return
++                    let released = asksReleaseAgain ? await releaseAdopted() : false
++                    guard !ended else { return }
++                    if !released {
++                        reconnecting = false
++                        error = failure
++                        canRetry = true
++                        return
++                    }
+                 }
+             }
+             guard !ended else { return }
+@@ -1469,7 +1490,10 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+             if let sessionID {
+                 do { try await client.release(sessionID) }
+                 catch PigTVError.http(404) { /* session already expired */ }
+-                catch { return "Playback stopped on this device, but the server did not confirm releasing its stream. Check PigTV before starting another stream." }
++                catch {
++                    releaseFailed = true
++                    return "Playback stopped on this device, but the server did not confirm releasing its stream. Check PigTV before starting another stream."
++                }
+                 self.sessionID = nil
+             }
+             return nil
+diff --git a/PigTVTests/PlayerButtonsTests.swift b/PigTVTests/PlayerButtonsTests.swift
+index 1ea938d..6dbd5a3 100644
+--- a/PigTVTests/PlayerButtonsTests.swift
++++ b/PigTVTests/PlayerButtonsTests.swift
+@@ -791,10 +791,8 @@ final class StartOverHandoffTests: XCTestCase {
+         XCTAssertEqual(kept, 1, "kept once its play is made")
+     }
+ 
+-    /// 1.12.0 Codex V2 (R2 #6): a switch waiting for Start over's release plays nothing when the server does not confirm
+-    /// that release (its failure is shown), as a switch made at once resolves nothing then. Before, the waiting switch
+-    /// resolved the next feed while the old provider session might still exist.
+-    func testASwitchWaitingForAReleaseTheServerRefusesPlaysNothing() async throws {
++    /// Start over is waiting for a release that the server is going to refuse.
++    private func startOverRefused() async throws -> (AppModel, BrowseModel, FakePigTVServer, refuse: Locked<Bool>) {
+         guard HLSFixture.isComplete else { throw XCTSkip("no fixture") }
+         let refuse = Locked(false)
+         let server = try FakePigTVServer(routes: .init { request in
+@@ -824,10 +822,18 @@ final class StartOverHandoffTests: XCTestCase {
+         while !playback.ready && Date() < end { try await Task.sleep(for: .milliseconds(20)) }
+         XCTAssertTrue(playback.ready, "the play is resolved")
+         let recording = try XCTUnwrap(PlayerButtonsFixture.recordNow(playback.channel, in: browse))
+-        let resolvesBefore = server.resolves.count
+         refuse.value = true
+         app.startOver(playback, recording: recording)
+         try await Task.sleep(for: .milliseconds(100))
++        return (app, browse, server, refuse)
++    }
++
++    /// 1.12.0 Codex V2 (R2 #6): a switch waiting for Start over's release plays nothing when the server does not confirm
++    /// that release (its failure is shown), as a switch made at once resolves nothing then. Before, the waiting switch
++    /// resolved the next feed while the old provider session might still exist.
++    func testASwitchWaitingForAReleaseTheServerRefusesPlaysNothing() async throws {
++        let (app, browse, server, _) = try await startOverRefused()
++        let resolvesBefore = server.resolves.count
+         var kept = 0
+         XCTAssertTrue(app.switchPlayback(to: browse.asChannel(browse.guide[3])) { kept += 1 })
+         try await Task.sleep(for: .milliseconds(1500))
+@@ -837,6 +843,30 @@ final class StartOverHandoffTests: XCTestCase {
+         XCTAssertNotNil(app.error, "the release's failure is shown")
+     }
+ 
++    /// PigTV #616: so does a Watch, in its own player. Before, it tuned as if that stream had been released.
++    func testAWatchWaitingForAReleaseTheServerRefusesTunesOnlyOnceItIsReleased() async throws {
++        let (app, browse, server, refuse) = try await startOverRefused()
++        let resolvesBefore = server.resolves.count
++        let wanted = browse.asChannel(browse.guide[3])
++        app.beginPlayback(wanted)
++        let end = Date().addingTimeInterval(10)
++        while app.playback?.channel.id != wanted.id && Date() < end { try await Task.sleep(for: .milliseconds(20)) }
++        let next = try XCTUnwrap(app.playback)
++        XCTAssertEqual(next.channel.id, wanted.id)
++        XCTAssertNil(app.error, "said in the player instead")
++        app.playerAppeared(next)
++        next.start()
++        while next.error == nil && Date() < end { try await Task.sleep(for: .milliseconds(20)) }
++        XCTAssertNotNil(next.error)
++        XCTAssertTrue(next.canRetry)
++        XCTAssertEqual(server.resolves.count, resolvesBefore, "no resolve while the stream may still exist")
++        refuse.value = false
++        next.retry()
++        let later = Date().addingTimeInterval(10)
++        while !next.ready && Date() < later { try await Task.sleep(for: .milliseconds(20)) }
++        XCTAssertTrue(next.ready, "Try again released it first")
++    }
++
+     func testGoingToTheBackgroundDuringTheReleaseDropsIt() async throws {
+         let (app, _, playback, recording) = try await playing(releaseDelay: 0.6)
+         app.startOver(playback, recording: recording)
+diff --git a/PigTVTests/RealPlaybackTests.swift b/PigTVTests/RealPlaybackTests.swift
+index 3581139..784ffc0 100644
+--- a/PigTVTests/RealPlaybackTests.swift
++++ b/PigTVTests/RealPlaybackTests.swift
+@@ -1879,6 +1879,45 @@ final class RealPlaybackTests: XCTestCase {
+         await app.endPlayback(second)
+     }
+ 
++    /// PigTV #616: that link was cancelled (the app left, say), and the next Watch, however much later, opened on the old
++    /// failure though the server was well again. It asks for that release once more, then plays.
++    func testAWatchLongAfterACancelledLinkPlays() async throws {
++        try requireFixture()
++        let refuse = Locked(true)
++        let server = try FakePigTVServer(resolve: { count, _ in
++            var answer = FakePigTVServer.decision(session: "s\(count)")
++            if count == 1 { answer.delay = 0.5 }
++            return answer
++        }, routes: .init(answer: { request in
++            request.method == "DELETE" && request.path == "/api/playback/s1" && refuse.value
++                ? .json(#"{"error":"The stream could not be released."}"#, status: 500) : nil
++        }))
++        defer { server.http.stop() }
++        let app = AppModel()
++        app.configureClientForTesting(try server.client())
++        app.beginPlayback(channel())
++        let first = try XCTUnwrap(app.playback)
++        showPlayer(app, first)
++        try await waitFor("the first resolve") { server.resolves.count == 1 }
++        let closed = closePlayer(app, first)
++        app.playOverCovers { $0.beginPlayback(self.channel()) }
++        app.cancelHandoff()
++        await closed.value
++        XCTAssertNil(app.playback)
++        XCTAssertNotNil(app.error, "control: its release failed")
++        refuse.value = false
++        app.beginPlayback(channel())
++        let second = try XCTUnwrap(app.playback)
++        showPlayer(app, second)
++        try await waitFor("the channel playing, or an error") { isPlaying(second) || second.error != nil }
++        XCTAssertNil(second.error)
++        let order = server.http.requests.map { "\($0.method) \($0.path)" }
++        let released = try XCTUnwrap(order.lastIndex(of: "DELETE /api/playback/s1"))
++        let resolved = try XCTUnwrap(order.lastIndex(of: "POST /api/playback/resolve"))
++        XCTAssertLessThan(released, resolved, "released before the next resolve")
++        await app.endPlayback(second)
++    }
++
+     /// 1.12.0 Codex R2 #6: a switch (the Quality list's among them) whose previous stream the server does not confirm
+     /// releasing resolves nothing: the new play shows the release's failure with Try again, which releases that stream
+     /// again first and only then resolves. Before, the stop's answer was dropped and the next resolve went out while the
+-- 
+2.43.0
+

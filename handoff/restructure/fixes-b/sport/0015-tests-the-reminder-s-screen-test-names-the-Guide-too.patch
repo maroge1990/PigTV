@@ -1,0 +1,30 @@
+From 31d9afcf8ca4eac656571be3d7477a2aba4a4465 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:48:38 +0000
+Subject: [PATCH 15/17] tests: the reminder's screen test names the Guide too
+
+It looks for guide.grid since #626's second review, so the test picker must know that a Guide change can break it.
+
+Refs maroge1990/PigTV#626
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVi6Fd3uJXCQXi552t
+---
+ Tools/test-areas.json | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/Tools/test-areas.json b/Tools/test-areas.json
+index 659f877..7eefc3e 100644
+--- a/Tools/test-areas.json
++++ b/Tools/test-areas.json
+@@ -501,6 +501,7 @@
+    "areas": [
+     "SportCore",
+     "SportUI",
++    "GuideUI",
+     "PlayerCore",
+     "PlayerUI"
+    ],
+-- 
+2.43.0
+

@@ -1,0 +1,115 @@
+From 5c3f48f1764fe7633cd66c224fb71b527cde24f9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 04:41:55 +0000
+Subject: [PATCH 11/17] Sport: a finished game's press says when the recordings
+ can't be read
+
+A finished game, or a banner's Watch, pressed while the recordings list can't be read: before, nothing happened. The line
+at the foot of the screen (PigTV#618) says so.
+
+Also the test that was missing: "Record when it's listed" is not offered for a game that already has a recording.
+
+A Record that fails late is told since #618. The issue's last press (removing a follow deletes its rule before the follow
+is saved) is on the old follows page, which no screen opens any more; it goes with that page (PigTV#624).
+
+Refs maroge1990/PigTV#623
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVi6Fd3uJXCQXi552t
+---
+ .../Sources/SportUI/SportFrontBanners.swift   |  3 ++-
+ PigKit/Sources/SportUI/SportGameCard.swift    | 10 +++++++++-
+ PigTVTests/QuickRecordPressReadTests.swift    | 20 +++++++++++++++++++
+ PigTVTests/SportFrontBannersTests.swift       |  4 ++++
+ 4 files changed, 35 insertions(+), 2 deletions(-)
+
+diff --git a/PigKit/Sources/SportUI/SportFrontBanners.swift b/PigKit/Sources/SportUI/SportFrontBanners.swift
+index f76d0b4..2abe272 100644
+--- a/PigKit/Sources/SportUI/SportFrontBanners.swift
++++ b/PigKit/Sources/SportUI/SportFrontBanners.swift
+@@ -47,8 +47,9 @@ extension SportGamePress {
+                               asksLive: Bool = false, app: AppModel) -> Task<Void, Never>? {
+         guard let browse = app.browse else { return nil }
+         return Task {
++            guard let fresh = await browse.freshRecordings(maxAge: recordingsMaxAge) else { return tellUnread(app, browse) }
+             // Codex round 1 (medium): never one whose Delete is waiting on its Undo (or done).
+-            guard let fresh = await browse.freshRecordings(maxAge: recordingsMaxAge), app.browse === browse,
++            guard app.browse === browse,
+                   // Codex validate of round 1 (medium): the pressed copy went into Undo meanwhile: no other copy.
+                   !(recordingId.map { browse.recordingRemovalKeys.contains(PendingRemoval.key(.recording, $0)) } ?? false),
+                   let play = SportFrontBannerRules.play(action, gameId: gameId, recordingId: recordingId,
+diff --git a/PigKit/Sources/SportUI/SportGameCard.swift b/PigKit/Sources/SportUI/SportGameCard.swift
+index b9d6bbc..e1bc44f 100644
+--- a/PigKit/Sources/SportUI/SportGameCard.swift
++++ b/PigKit/Sources/SportUI/SportGameCard.swift
+@@ -196,12 +196,20 @@ package enum SportGamePress {
+     private static func choose(from browse: BrowseModel, app: AppModel,
+                                _ rule: @escaping ([Recording]) -> SportCardRules.Select) -> Task<Void, Never> {
+         Task {
+-            guard let fresh = await browse.freshRecordings(maxAge: recordingsMaxAge) else { return }
++            guard let fresh = await browse.freshRecordings(maxAge: recordingsMaxAge) else { return tellUnread(app, browse) }
+             guard app.browse === browse else { return }
+             play(rule(fresh), app: app, in: fresh)
+         }
+     }
+ 
++    package static let unreadWords = "Your recordings couldn’t be read, so nothing was opened. Try again in a moment."
++
++    /// PigTV#623: the recordings list could not be read at the press, so nothing plays: say so (before, a press did nothing).
++    static func tellUnread(_ app: AppModel, _ browse: BrowseModel) {
++        guard !browse.isRetired, app.browse === browse else { return }
++        app.presenter.tell(unreadWords)
++    }
++
+     /// How old the recordings list may be when a finished game's card is pressed.
+     package static let recordingsMaxAge: TimeInterval = 5
+ 
+diff --git a/PigTVTests/QuickRecordPressReadTests.swift b/PigTVTests/QuickRecordPressReadTests.swift
+index e15a5cd..3ca0ea5 100644
+--- a/PigTVTests/QuickRecordPressReadTests.swift
++++ b/PigTVTests/QuickRecordPressReadTests.swift
+@@ -56,6 +56,26 @@ final class QuickRecordPressReadTests: XCTestCase {
+         XCTAssertEqual(browse.actionError, PageWords.scheduleCheckFailed)
+     }
+ 
++    /// PigTV#623: a finished game, or a banner's Watch, pressed while the recordings list can't be read says so (before,
++    /// nothing happened); an ended session says nothing.
++    func testAFinishedGamesPressSaysWhenRecordingsCannotBeRead() async throws {
++        let (_, browse, _, http) = try makeFlow { _ in .json(#"{"error":"down"}"#, status: 500) }
++        defer { http.stop() }
++        let app = try XCTUnwrap(heldApp)
++        await SportGamePress.playFinished(gameId: "espn:afl:B", app: app)?.value
++        let first = try XCTUnwrap(app.presenter.notice)
++        XCTAssertEqual(first.text, SportGamePress.unreadWords)
++        app.presenter.noticeSeen(first.id)
++        await SportGamePress.playRecording(.watch, gameId: "espn:afl:B", recordingId: 1, app: app)?.value
++        let second = try XCTUnwrap(app.presenter.notice)
++        XCTAssertEqual(second.text, SportGamePress.unreadWords)
++        XCTAssertNil(app.presenter.presented)
++        app.presenter.noticeSeen(second.id)
++        browse.retirePrivateCaches()
++        await SportGamePress.playFinished(gameId: "espn:afl:B", app: app)?.value
++        XCTAssertNil(app.presenter.notice)
++    }
++
+     func testQuickRecordReadsAgainWhenItsPressReadIsSuperseded() async throws {
+         let posted = Locked(false), reads = Locked(0), row = cancellingRow, waiting = Locked(true)
+         // Read 1 (the press) shows the cancel but waits until the poll is in (#444: not a fixed time); read 2 (a poll)
+diff --git a/PigTVTests/SportFrontBannersTests.swift b/PigTVTests/SportFrontBannersTests.swift
+index 8587785..2c49909 100644
+--- a/PigTVTests/SportFrontBannersTests.swift
++++ b/PigTVTests/SportFrontBannersTests.swift
+@@ -549,6 +549,10 @@ final class SportFrontBannersTests: XCTestCase {
+         XCTAssertTrue(game.channels.isEmpty)
+         XCTAssertEqual(SportFutureRecord.offer(game, now: Self.now), .record)
+         XCTAssertTrue(SportFrontBannerRules.recordsWhenListed(game, now: Self.now))
++        // PigTV#623: nor for a game that has a recording already, though the guide no longer lists a channel for it.
++        var booked = game
++        booked.recording = SportsGame.RecordingMark(scheduleId: 9, status: "scheduled")
++        XCTAssertNil(SportFutureRecord.offer(booked, now: Self.now))
+ 
+         // Never for a game begun, one already set to record, an F1 weekend with no card id, or a card the front has.
+         var begun = event; begun.status = .live
+-- 
+2.43.0
+

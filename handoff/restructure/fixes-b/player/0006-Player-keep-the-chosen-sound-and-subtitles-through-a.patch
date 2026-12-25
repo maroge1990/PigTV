@@ -1,0 +1,250 @@
+From c04828a3fb45278578456e57f1a5fc483d51802f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:27:45 +0000
+Subject: [PATCH 06/18] Player: keep the chosen sound and subtitles through a
+ live reconnect
+
+A reconnect went back to the stream's own choice. The viewer's is chosen again in the new stream, and the old stream's list is
+never offered, or loaded late, for it.
+
+Refs maroge1990/PigTV#616
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ PigKit/Sources/PigState/PlaybackModel.swift   | 53 +++++++++++-
+ .../Sources/PlayerCore/RememberedTrack.swift  | 20 +++++
+ PigTVTests/LiveReconnectTests.swift           | 80 +++++++++++++++++++
+ PigTVTests/RememberedTrackTests.swift         | 14 ++++
+ 4 files changed, 163 insertions(+), 4 deletions(-)
+ create mode 100644 PigKit/Sources/PlayerCore/RememberedTrack.swift
+ create mode 100644 PigTVTests/LiveReconnectTests.swift
+ create mode 100644 PigTVTests/RememberedTrackTests.swift
+
+diff --git a/PigKit/Sources/PigState/PlaybackModel.swift b/PigKit/Sources/PigState/PlaybackModel.swift
+index 5db8d93..8c8078e 100644
+--- a/PigKit/Sources/PigState/PlaybackModel.swift
++++ b/PigKit/Sources/PigState/PlaybackModel.swift
+@@ -389,14 +389,51 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+     /// such as two "English" audio tracks, shared one id, so only the last could be chosen).
+     nonisolated package static func trackKey(_ group: String, index: Int) -> String { "\(group).\(index)" }
+ 
++    /// PigTV #616: the viewer's choices in this play, chosen again in each new item (a reconnect starts on the stream's own).
++    private var chosenAudio: RememberedTrack?
++    private var chosenSubtitle: SubtitleChoice?
++    private enum SubtitleChoice: Equatable { case off, track(RememberedTrack) }
++    /// The item the choices were last applied to: once each, so a later choice stands.
++    private weak var tracksRestored: AVPlayerItem?
++
+     package func loadTracks() async {
+         guard let item = player.currentItem else { return }
+         let asset = item.asset
+-        audioGroup = try? await asset.loadMediaSelectionGroup(for: .audible)
+-        subtitleGroup = try? await asset.loadMediaSelectionGroup(for: .legible)
++        let audio = try? await asset.loadMediaSelectionGroup(for: .audible)
++        let subtitles = try? await asset.loadMediaSelectionGroup(for: .legible)
++        // The item may have been replaced (a reconnect) while these loaded.
++        guard player.currentItem === item else { return }
++        audioGroup = audio
++        subtitleGroup = subtitles
++        if tracksRestored !== item {
++            tracksRestored = item
++            restoreTracks(item: item)
++        }
+         rebuildTracks(item: item)
+     }
+ 
++    private func restoreTracks(item: AVPlayerItem) {
++        if let audioGroup, let index = chosenAudio?.find(in: audioGroup.options.map(\.displayName)) {
++            item.select(audioGroup.options[index], in: audioGroup)
++        }
++        guard let subtitleGroup, let chosenSubtitle else { return }
++        switch chosenSubtitle {
++        case .off: item.select(nil, in: subtitleGroup)
++        case .track(let track):
++            if let index = track.find(in: subtitleGroup.options.map(\.displayName)) {
++                item.select(subtitleGroup.options[index], in: subtitleGroup)
++            }
++        }
++    }
++
++    private func clearTracks() {
++        if !audioTracks.isEmpty { audioTracks = [] }
++        if !subtitleTracks.isEmpty { subtitleTracks = [] }
++        audioGroup = nil
++        subtitleGroup = nil
++        trackOptions.removeAll()
++    }
++
+     private func rebuildTracks(item: AVPlayerItem) {
+         let selection = item.currentMediaSelection
+         trackOptions.removeAll()
+@@ -423,9 +460,15 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         guard let item = player.currentItem else { return }
+         if id == Self.subtitleOffID {
+             if let group = subtitleGroup { item.select(nil, in: group) }
++            chosenSubtitle = .off
+         } else if let option = trackOptions[id] {
+-            if let group = audioGroup, group.options.contains(option) { item.select(option, in: group) }
+-            else if let group = subtitleGroup { item.select(option, in: group) }
++            if let group = audioGroup, let index = group.options.firstIndex(of: option) {
++                item.select(option, in: group)
++                chosenAudio = RememberedTrack(index: index, name: option.displayName)
++            } else if let group = subtitleGroup, let index = group.options.firstIndex(of: option) {
++                item.select(option, in: group)
++                chosenSubtitle = .track(RememberedTrack(index: index, name: option.displayName))
++            }
+         }
+         rebuildTracks(item: item)
+     }
+@@ -795,6 +838,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         player.replaceCurrentItem(with: item)
+         ready = true
+         player.play()
++        if chosenAudio != nil || chosenSubtitle != nil { Task { await loadTracks() } }
+         startConflictPolling()
+     }
+ 
+@@ -1205,6 +1249,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         conflictTask?.cancel()
+         conflictTask = nil
+         cancelWaitTimers()
++        clearTracks()
+         itemPlayed = false
+         recordingPrompt = nil
+         player.pause()
+diff --git a/PigKit/Sources/PlayerCore/RememberedTrack.swift b/PigKit/Sources/PlayerCore/RememberedTrack.swift
+new file mode 100644
+index 0000000..3ad66a0
+--- /dev/null
++++ b/PigKit/Sources/PlayerCore/RememberedTrack.swift
+@@ -0,0 +1,20 @@
++import Foundation
++
++/// PigTV #616: a sound or subtitle track the viewer chose, found again in a reconnected stream (its options are new objects).
++/// Pure (`RememberedTrackTests`).
++nonisolated package struct RememberedTrack: Equatable, Sendable {
++    package let index: Int
++    package let name: String
++
++    package init(index: Int, name: String) {
++        self.index = index
++        self.name = name
++    }
++
++    /// Its place among `names`: where it was, else the only one of that name (two of the same name cannot be told apart).
++    package func find(in names: [String]) -> Int? {
++        if names.indices.contains(index), names[index] == name { return index }
++        let same = names.indices.filter { names[$0] == name }
++        return same.count == 1 ? same[0] : nil
++    }
++}
+diff --git a/PigTVTests/LiveReconnectTests.swift b/PigTVTests/LiveReconnectTests.swift
+new file mode 100644
+index 0000000..49d0bae
+--- /dev/null
++++ b/PigTVTests/LiveReconnectTests.swift
+@@ -0,0 +1,80 @@
++import XCTest
++import AVFoundation
++@testable import PigBase
++@testable import PigState
++@testable import PlayerCore
++
++/// PigTV #616: what a live play keeps when its stream is reconnected, with AVPlayer really playing the bundled fixture.
++@MainActor
++final class LiveReconnectTests: XCTestCase {
++    private func waitFor(_ what: String, timeout: TimeInterval = 20, _ condition: () -> Bool,
++                         file: StaticString = #filePath, line: UInt = #line) async throws {
++        let deadline = Date().addingTimeInterval(timeout)
++        while Date() < deadline {
++            if condition() { return }
++            try await Task.sleep(for: .milliseconds(50))
++        }
++        XCTFail("Timed out after \(timeout) s waiting for \(what)", file: file, line: line)
++        throw XCTSkip("timed out")
++    }
++
++    /// The fixture with English and French subtitles.
++    private func subtitledServer() throws -> FakePigTVServer {
++        try FakePigTVServer(routes: .init(answer: { request in
++            guard request.path.hasPrefix("/api/transcode/"), let name = request.path.split(separator: "/").last.map(String.init) else { return nil }
++            func text(_ text: String, _ type: String) -> LocalHTTPServer.Response {
++                .init(status: 200, contentType: type, body: Data(text.utf8))
++            }
++            let playlist = "application/vnd.apple.mpegurl"
++            switch name {
++            case "master.m3u8":
++                let master = String(decoding: HLSFixture.contents[name] ?? Data(), as: UTF8.self)
++                let lines = master.split(separator: "\n").flatMap { line -> [String] in
++                    guard line.hasPrefix("#EXT-X-STREAM-INF") else { return [String(line)] }
++                    return [("English", "en"), ("French", "fr")].map {
++                        #"#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="\#($0.0)",LANGUAGE="\#($0.1)",DEFAULT=NO,AUTOSELECT=YES,URI="subs-\#($0.1).m3u8""#
++                    } + [String(line) + #",SUBTITLES="subs""#]
++                }
++                return text(lines.joined(separator: "\n") + "\n", playlist)
++            case "subs-en.m3u8", "subs-fr.m3u8":
++                return text("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:6\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:6.0,\n"
++                            + name.replacingOccurrences(of: "m3u8", with: "vtt") + "\n#EXT-X-ENDLIST\n", playlist)
++            case "subs-en.vtt", "subs-fr.vtt":
++                return text("WEBVTT\n\n00:00.000 --> 00:06.000\n\(name)\n", "text/vtt")
++            default: return nil
++            }
++        }))
++    }
++
++    /// Before, a reconnect put the subtitles (and the sound) back on the stream's own choice.
++    func testTheViewersSubtitlesAreChosenAgainAfterAReconnect() async throws {
++        guard HLSFixture.isComplete else { throw XCTSkip("no fixture") }
++        let server = try subtitledServer()
++        defer { server.http.stop() }
++        let channel = Channel(rawID: "harness-subs", sourceId: 1, name: "Harness", logo: nil, category: nil, now: nil, next: nil)
++        let playback = PlaybackModel(channel: channel, client: try server.client())
++        playback.start()
++        try await waitFor("playing") { playback.hasPlayed }
++        await playback.loadTracks()
++        let french = try XCTUnwrap(playback.subtitleTracks.first { $0.name.hasPrefix("French") }, "\(playback.subtitleTracks)")
++        XCTAssertFalse(french.selected)
++        playback.selectTrack(french.id)
++        XCTAssertEqual(playback.subtitleTracks.first(where: \.selected)?.id, french.id, "control: chosen")
++        let first = playback.player.currentItem
++
++        playback.playbackFailed(detail: "Synthetic stop")
++        XCTAssertTrue(playback.subtitleTracks.isEmpty, "the old stream's choices are never offered for the new one")
++        try await waitFor("the reconnect") { playback.player.currentItem != nil && playback.player.currentItem !== first && !playback.reconnecting }
++        try await waitFor("the subtitles read again, by itself") { !playback.subtitleTracks.isEmpty }
++        XCTAssertEqual(playback.subtitleTracks.first(where: \.selected)?.name, french.name)
++
++        // Off is a choice too.
++        playback.selectTrack(PlaybackModel.subtitleOffID)
++        let second = playback.player.currentItem
++        playback.playbackFailed(detail: "Synthetic stop")
++        try await waitFor("the second reconnect") { playback.player.currentItem != nil && playback.player.currentItem !== second && !playback.reconnecting }
++        try await waitFor("the subtitles read again") { !playback.subtitleTracks.isEmpty }
++        XCTAssertEqual(playback.subtitleTracks.first(where: \.selected)?.id, PlaybackModel.subtitleOffID)
++        _ = await playback.stop()
++    }
++}
+diff --git a/PigTVTests/RememberedTrackTests.swift b/PigTVTests/RememberedTrackTests.swift
+new file mode 100644
+index 0000000..e6880f1
+--- /dev/null
++++ b/PigTVTests/RememberedTrackTests.swift
+@@ -0,0 +1,14 @@
++import XCTest
++@testable import PlayerCore
++
++/// PigTV #616: the viewer's sound or subtitle track in a reconnected stream.
++final class RememberedTrackTests: XCTestCase {
++    func testTheSameTrackIsFoundAgain() {
++        let second = RememberedTrack(index: 1, name: "English")
++        XCTAssertEqual(second.find(in: ["English", "English"]), 1, "two of one name: where it was")
++        XCTAssertEqual(second.find(in: ["French", "German", "English"]), 2, "moved")
++        XCTAssertNil(second.find(in: ["English", "French", "English"]), "two, and neither where it was")
++        XCTAssertNil(second.find(in: ["French"]))
++        XCTAssertNil(second.find(in: []))
++    }
++}
+-- 
+2.43.0
+

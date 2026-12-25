@@ -1,0 +1,420 @@
+From 506b20fb25d22dfb898342aa7b492a1e25cadeb0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:26:38 +0000
+Subject: [PATCH 05/18] Player: carry on after a phone call or Siri
+
+Mark's choice, 24 Dec 2026, on iPhone and iPad, for live TV and recordings: what the interruption stopped plays on by itself
+when the system says it may, and what was paused stays paused. What iOS does by itself is still to be seen on a device.
+
+Refs maroge1990/PigTV#627
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ .../PigBase/PlaybackInterruption.swift        | 44 ++++++++++
+ .../Sources/PigState/InterruptionWatch.swift  | 55 ++++++++++++
+ PigKit/Sources/PigState/PlaybackModel.swift   | 21 +++++
+ .../Sources/PlayerUI/RecordingPlayback.swift  | 20 +++++
+ PigTVTests/InterruptedPlayTests.swift         | 88 +++++++++++++++++++
+ PigTVTests/PlaybackInterruptionTests.swift    | 50 +++++++++++
+ docs/ARCHITECTURE.md                          |  5 ++
+ docs/areas/player.md                          |  1 +
+ 8 files changed, 284 insertions(+)
+ create mode 100644 PigKit/Sources/PigBase/PlaybackInterruption.swift
+ create mode 100644 PigKit/Sources/PigState/InterruptionWatch.swift
+ create mode 100644 PigTVTests/InterruptedPlayTests.swift
+ create mode 100644 PigTVTests/PlaybackInterruptionTests.swift
+
+diff --git a/PigKit/Sources/PigBase/PlaybackInterruption.swift b/PigKit/Sources/PigBase/PlaybackInterruption.swift
+new file mode 100644
+index 0000000..29dd7c1
+--- /dev/null
++++ b/PigKit/Sources/PigBase/PlaybackInterruption.swift
+@@ -0,0 +1,44 @@
++import Foundation
++
++/// PigTV #627 (Mark's choice, 24 Dec 2026): after a phone call or Siri, what was playing carries on by itself; what the
++/// viewer had paused stays paused. Only when the system says that it may resume, and only on screen (or in Picture in
++/// Picture): a call that took the whole screen may end while the app is still behind another. Pure
++/// (`PlaybackInterruptionTests`).
++nonisolated package struct PlaybackInterruption: Equatable, Sendable {
++    /// The interruption stopped it, and nothing has started or paused it since.
++    private var stoppedIt = false
++    /// The interruption is over and it may play: it waits for the app to be on screen.
++    private var waiting = false
++
++    package init() {}
++
++    /// An interruption began; `playing`: it had not been stopped yet (else `stopped` says so).
++    package mutating func began(playing: Bool) {
++        if playing { stoppedIt = true }
++        waiting = false
++    }
++
++    /// The player says that the interruption stopped it.
++    package mutating func stopped() {
++        stoppedIt = true
++        waiting = false
++    }
++
++    /// Anything else started or stopped it (the viewer, the end of the play): theirs to decide from then on.
++    package mutating func changed() { self = PlaybackInterruption() }
++
++    /// The interruption ended. -> true: play now.
++    package mutating func ended(mayResume: Bool, onScreen: Bool) -> Bool {
++        guard stoppedIt, mayResume else { changed(); return false }
++        guard onScreen else { waiting = true; return false }
++        changed()
++        return true
++    }
++
++    /// The app is on screen again. -> true: play now.
++    package mutating func cameOnScreen() -> Bool {
++        guard waiting else { return false }
++        changed()
++        return true
++    }
++}
+diff --git a/PigKit/Sources/PigState/InterruptionWatch.swift b/PigKit/Sources/PigState/InterruptionWatch.swift
+new file mode 100644
+index 0000000..4808387
+--- /dev/null
++++ b/PigKit/Sources/PigState/InterruptionWatch.swift
+@@ -0,0 +1,55 @@
++#if os(iOS)
++import AVFoundation
++import PigBase
++import UIKit
++
++/// PigTV #627: tells a player's owner when to play on after a phone call or Siri (`PlaybackInterruption` holds the rule).
++@MainActor
++final package class InterruptionWatch {
++    private var rule = PlaybackInterruption()
++    private var observers: [NSObjectProtocol] = []
++
++    /// `resume`: play again (the audio session has to be asked for first). `onScreen`: tests answer for the app.
++    package init(_ player: AVPlayer, onScreen: @escaping @MainActor () -> Bool = InterruptionWatch.appOnScreen,
++                 resume: @escaping @MainActor () -> Void) {
++        let center = NotificationCenter.default
++        observers = [
++            center.addObserver(forName: AVPlayer.rateDidChangeNotification, object: player, queue: .main) { @Sendable [weak self] note in
++                let reason = note.userInfo?[AVPlayer.rateDidChangeReasonKey]
++                let interrupted = (reason as? AVPlayer.RateDidChangeReason) == .audioSessionInterrupted
++                    || (reason as? String) == AVPlayer.RateDidChangeReason.audioSessionInterrupted.rawValue
++                MainActor.assumeIsolated {
++                    if interrupted { self?.rule.stopped() } else { self?.rule.changed() }
++                }
++            },
++            center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { @Sendable [weak self, weak player] note in
++                let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
++                let options = AVAudioSession.InterruptionOptions(rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
++                MainActor.assumeIsolated {
++                    guard let self, let player else { return }
++                    switch type {
++                    case .began: self.rule.began(playing: player.rate != 0)
++                    case .ended: if self.rule.ended(mayResume: options.contains(.shouldResume), onScreen: onScreen()) { resume() }
++                    default: break
++                    }
++                }
++            },
++            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { @Sendable [weak self] _ in
++                MainActor.assumeIsolated {
++                    if self?.rule.cameOnScreen() == true { resume() }
++                }
++            },
++        ]
++    }
++
++    package static func appOnScreen() -> Bool {
++        UIApplication.shared.applicationState != .background || PictureInPictureState.shared.active
++    }
++
++    /// The play is over.
++    package func stop() {
++        observers.forEach { NotificationCenter.default.removeObserver($0) }
++        observers = []
++    }
++}
++#endif
+diff --git a/PigKit/Sources/PigState/PlaybackModel.swift b/PigKit/Sources/PigState/PlaybackModel.swift
+index d4f19e7..5db8d93 100644
+--- a/PigKit/Sources/PigState/PlaybackModel.swift
++++ b/PigKit/Sources/PigState/PlaybackModel.swift
+@@ -179,6 +179,9 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+     private var failedNotification: NSObjectProtocol?
+     private var stallNotification: NSObjectProtocol?
+     private var catchUpObserver: Any?
++    #if os(iOS)
++    private var interruptions: InterruptionWatch?
++    #endif
+     /// #7 (D-36): this play is still building its hold at `LiveCatchUp.slowRate`.
+     private(set) package var catchingUp = false
+     @Published package var recordingPrompt: RecordingPrompt?
+@@ -786,6 +789,9 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+             }
+         }
+         transportSeekQueue.reset()
++        #if os(iOS)
++        if interruptions == nil { interruptions = InterruptionWatch(player) { [weak self] in self?.playAfterInterruption() } }
++        #endif
+         player.replaceCurrentItem(with: item)
+         ready = true
+         player.play()
+@@ -875,6 +881,18 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         }
+     }
+ 
++    /// PigTV #627: after a phone call or Siri that stopped it. A pause as far as the stream goes: one that lasted too long
++    /// goes to live, or starts again there (`livePauseChanged`).
++    private func playAfterInterruption() {
++        let generation = itemGeneration
++        Task {
++            try? await PlayerAudioSession.shared.use(by: id)
++            guard !ended else { await PlayerAudioSession.shared.letGo(by: id); return }
++            guard itemGeneration == generation, player.currentItem != nil else { return }
++            player.play()
++        }
++    }
++
+     /// #37 (C-W): a viewer's pause after the first picture tells the server (it keeps the stream up to 30 min) and
+     /// warns 2 minutes before the end; the resume tells it too, and goes to live (or starts again) when the paused point
+     /// has gone. `now` for tests.
+@@ -1354,6 +1372,9 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         if let stopTask { return await stopTask.value }
+         ended = true
+         stopping = true
++        #if os(iOS)
++        interruptions?.stop()
++        #endif
+         clearItem()
+         #if os(tvOS)
+         // #35: leaving the player gives the TV back its default mode; a channel that handed its mode to the next one
+diff --git a/PigKit/Sources/PlayerUI/RecordingPlayback.swift b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+index f2c07d1..0a0cc74 100644
+--- a/PigKit/Sources/PlayerUI/RecordingPlayback.swift
++++ b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+@@ -61,6 +61,9 @@ final class RecordingPlayerModel: ObservableObject {
+     var markersBudget: Duration = .seconds(3)
+     private var lastSkipped: Int?
+     private var generation = UUID()
++    #if os(iOS)
++    private var interruptions: InterruptionWatch?
++    #endif
+     /// This player in `PlayerAudioSession`.
+     private let soundID = UUID()
+     private var lastServerSave: Double?
+@@ -204,9 +207,23 @@ final class RecordingPlayerModel: ObservableObject {
+     }
+     #endif
+ 
++    /// PigTV #627: after a phone call or Siri that stopped it.
++    private func playAfterInterruption() {
++        let generation = generation
++        Task {
++            try? await PlayerAudioSession.shared.use(by: soundID)
++            guard !stopped else { await PlayerAudioSession.shared.letGo(by: soundID); return }
++            guard self.generation == generation, error == nil else { return }
++            play()
++        }
++    }
++
+     func start() {
+         guard !started, !stopped else { return }
+         started = true
++        #if os(iOS)
++        if interruptions == nil { interruptions = InterruptionWatch(player) { [weak self] in self?.playAfterInterruption() } }
++        #endif
+         error = nil
+         canRetry = false
+         let generation = UUID()
+@@ -917,6 +934,9 @@ final class RecordingPlayerModel: ObservableObject {
+ 
+     func stop() async {
+         stopped = true
++        #if os(iOS)
++        interruptions?.stop()
++        #endif
+         thumbnails?.stop()
+         let pending = startupTask
+         pending?.cancel()
+diff --git a/PigTVTests/InterruptedPlayTests.swift b/PigTVTests/InterruptedPlayTests.swift
+new file mode 100644
+index 0000000..6fafb09
+--- /dev/null
++++ b/PigTVTests/InterruptedPlayTests.swift
+@@ -0,0 +1,88 @@
++#if os(iOS)
++import XCTest
++import AVFoundation
++@testable import PigBase
++@testable import PigState
++@testable import PlayerUI
++@testable import RecordingsCore
++
++/// PigTV #627 with real plays: the notifications are posted as iOS posts them (a simulator has no phone calls).
++@MainActor
++final class InterruptedPlayTests: XCTestCase {
++    private var server: FakePigTVServer!
++
++    override func setUp() async throws {
++        guard HLSFixture.isComplete else { throw XCTSkip("no fixture") }
++        server = try FakePigTVServer()
++    }
++
++    override func tearDown() async throws { server?.http.stop() }
++
++    private func waitFor(_ what: String, timeout: TimeInterval = 15, _ condition: () -> Bool,
++                         file: StaticString = #filePath, line: UInt = #line) async throws {
++        let deadline = Date().addingTimeInterval(timeout)
++        while Date() < deadline {
++            if condition() { return }
++            try await Task.sleep(for: .milliseconds(50))
++        }
++        XCTFail("Timed out after \(timeout) s waiting for \(what)", file: file, line: line)
++        throw XCTSkip("timed out")
++    }
++
++    /// The call begins: iOS stops the player and says why, then tells the session.
++    private func interrupt(_ player: AVPlayer, wasPlaying: Bool) async throws {
++        if wasPlaying {
++            player.pause()
++            try await Task.sleep(for: .milliseconds(500)) // its own report, which names this test's pause, goes first
++            NotificationCenter.default.post(name: AVPlayer.rateDidChangeNotification, object: player, userInfo: [
++                AVPlayer.rateDidChangeReasonKey: AVPlayer.RateDidChangeReason.audioSessionInterrupted.rawValue,
++            ])
++        }
++        NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(),
++                                        userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue])
++    }
++
++    private func endInterruption() {
++        NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(), userInfo: [
++            AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue,
++            AVAudioSessionInterruptionOptionKey: AVAudioSession.InterruptionOptions.shouldResume.rawValue,
++        ])
++    }
++
++    private func check(_ player: AVPlayer, _ what: String) async throws {
++        try await interrupt(player, wasPlaying: true)
++        try await Task.sleep(for: .seconds(1))
++        XCTAssertEqual(player.rate, 0, "\(what): control: stopped by the call")
++        endInterruption()
++        try await waitFor("\(what) playing on after the call") { player.rate != 0 }
++
++        player.pause() // the viewer
++        try await Task.sleep(for: .milliseconds(500))
++        try await interrupt(player, wasPlaying: false)
++        endInterruption()
++        try await Task.sleep(for: .seconds(1))
++        XCTAssertEqual(player.rate, 0, "\(what): one paused before stays paused")
++    }
++
++    func testLiveTVCarriesOnAfterACall() async throws {
++        let channel = Channel(rawID: "harness-call", sourceId: 1, name: "Harness", logo: nil, category: nil, now: nil, next: nil)
++        let playback = PlaybackModel(channel: channel, client: try server.client())
++        playback.start()
++        try await waitFor("playing") { playback.hasPlayed }
++        try await check(playback.player, "live TV")
++        _ = await playback.stop()
++        endInterruption()
++        try await Task.sleep(for: .milliseconds(500))
++        XCTAssertEqual(playback.player.rate, 0, "a closed play never starts again")
++    }
++
++    func testARecordingCarriesOnAfterACall() async throws {
++        let recording = try JSONDecoder().decode(Recording.self, from: Data(#"{"id":4242,"title":"Harness","status":"completed","duration_sec":3600}"#.utf8))
++        let playback = RecordingPlayerModel(recording: recording, client: try server.client(), fromBeginning: true)
++        playback.start()
++        try await waitFor("playing") { playback.hasPlayed }
++        try await check(playback.player, "a recording")
++        await playback.stop()
++    }
++}
++#endif
+diff --git a/PigTVTests/PlaybackInterruptionTests.swift b/PigTVTests/PlaybackInterruptionTests.swift
+new file mode 100644
+index 0000000..761cbbb
+--- /dev/null
++++ b/PigTVTests/PlaybackInterruptionTests.swift
+@@ -0,0 +1,50 @@
++import XCTest
++@testable import PigBase
++
++/// PigTV #627: after a phone call or Siri, what was playing carries on; what was paused stays paused.
++final class PlaybackInterruptionTests: XCTestCase {
++    func testItPlaysOnOnlyIfTheInterruptionStoppedIt() {
++        var rule = PlaybackInterruption()
++        rule.stopped() // the player's own word, before the interruption is told
++        rule.began(playing: false)
++        XCTAssertTrue(rule.ended(mayResume: true, onScreen: true))
++        XCTAssertFalse(rule.ended(mayResume: true, onScreen: true), "once")
++
++        rule.began(playing: true) // told while it still plays
++        XCTAssertTrue(rule.ended(mayResume: true, onScreen: true))
++
++        rule.changed() // the viewer paused it before the call
++        rule.began(playing: false)
++        XCTAssertFalse(rule.ended(mayResume: true, onScreen: true))
++    }
++
++    func testOnlyWhenTheSystemSaysItMay() {
++        var rule = PlaybackInterruption()
++        rule.began(playing: true)
++        XCTAssertFalse(rule.ended(mayResume: false, onScreen: true))
++        XCTAssertFalse(rule.cameOnScreen())
++        XCTAssertFalse(rule.ended(mayResume: true, onScreen: true), "that interruption is over")
++    }
++
++    func testAPressDuringTheCallIsTheViewers() {
++        var rule = PlaybackInterruption()
++        rule.began(playing: true)
++        rule.changed()
++        XCTAssertFalse(rule.ended(mayResume: true, onScreen: true))
++    }
++
++    func testBehindAnotherAppItWaitsUntilItIsOnScreen() {
++        var rule = PlaybackInterruption()
++        XCTAssertFalse(rule.cameOnScreen())
++        rule.began(playing: true)
++        XCTAssertFalse(rule.cameOnScreen(), "the call is still on")
++        XCTAssertFalse(rule.ended(mayResume: true, onScreen: false))
++        XCTAssertTrue(rule.cameOnScreen())
++        XCTAssertFalse(rule.cameOnScreen(), "once")
++        rule.began(playing: true)
++        XCTAssertFalse(rule.ended(mayResume: true, onScreen: false))
++        rule.began(playing: false) // a second call before it was back
++        XCTAssertFalse(rule.cameOnScreen())
++        XCTAssertTrue(rule.ended(mayResume: true, onScreen: true), "after the second")
++    }
++}
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index c061969..0227b84 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -451,6 +451,11 @@ controls are not used for live play.
+   length (`RecordingResume.reachedEnd`; short of it, it broke off and is a stop, below). Its place, the end, is sent first.
+   One still being made stays open at the end of what there is, unless the server says it has finished by then. A place in
+   the last 30 s is never offered as Resume. Tests `RecordingStopTests`.
++- **After a phone call or Siri (PigTV #627, Mark's choice, 24 Dec 2026; iPhone and iPad, live TV and recordings).** What the
++  interruption stopped plays on when it ends, if the system says it may; what the viewer had paused stays paused
++  (`PlaybackInterruption`, fed by `InterruptionWatch`: the player's own reason for stopping, and the audio session's
++  interruption). Not behind another app, unless in Picture in Picture: then when PigTV is back. A live play still ends when
++  the app goes to the background, so a call that takes the whole screen ends it. Tests `PlaybackInterruptionTests`.
+ - **Offline downloads (Apple 420, server 0926, #374; iPad and iPhone only).** A finished recording's page has
+   **Download** (`RecordingDownloadButton`): `RecordingDownloads` (one background `URLSession`,
+   `au.markrogers.PigTV.recording-downloads`, Wi-Fi only) asks the server to prepare the same MP4 Play uses
+diff --git a/docs/areas/player.md b/docs/areas/player.md
+index 64aae6b..c378aa7 100644
+--- a/docs/areas/player.md
++++ b/docs/areas/player.md
+@@ -26,6 +26,7 @@ by itself). New playback code gets a test in `RealPlaybackTests`. Always the Cod
+ - Controls: `PlayerTVModelTests`, `PadPlayerModelTests`, `PlayerPhoneTests`, `PlayerButtonsTests`, `LiveViewingTests`, `PlayerSharedTests`, `PlayerRowPanelTests`, `PlayerGamesTests`
+ - Tracks and quality: `PlayerTrackKeyTests`, `PlayerQualityListTests`, `StreamInfoTests`
+ - Tuning, display, turning: `PlayerTuningCardTests`, `PlayerCoverTests`, `DisplayMode*Tests`, `OrientationLockTests`
++- A call or Siri, the sound: `PlaybackInterruptionTests`, `PlayerAudioSessionTests`
+ - Recordings: `RecordingStopTests` (stopping, ending), `RecordingPlaceTests`, `RecordingResumeTests`, `RecordingThumbnailsTests`; warming: `ChannelWarmerTests`
+ 
+ **Screen tests:** `PlayerButtonsUITests`, `PlayerTuning*UITests`, `PlayerSlowStartUITests`, `PadPlayerUITests`, `TouchPlayerButtonsUITests`,
+-- 
+2.43.0
+

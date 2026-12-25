@@ -1,0 +1,263 @@
+From 8492c45eb4a4f93c275768b40b58c5f09a0e6616 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:24:05 +0000
+Subject: [PATCH 02/18] Player: a recording that stops partway says so, with
+ Try again
+
+Its file no longer arriving left the picture still for ever, with nothing said: it now says Buffering, then that the recording
+stopped playing, and Try again carries on at the same place. A pause is not timed.
+
+Refs maroge1990/PigTV#614
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ .../Sources/PlayerUI/RecordingPlayback.swift  | 63 +++++++++++++--
+ PigTVTests/RecordingStopTests.swift           | 77 +++++++++++++++++++
+ docs/ARCHITECTURE.md                          |  4 +-
+ 3 files changed, 137 insertions(+), 7 deletions(-)
+
+diff --git a/PigKit/Sources/PlayerUI/RecordingPlayback.swift b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+index 91d53c9..8648e96 100644
+--- a/PigKit/Sources/PlayerUI/RecordingPlayback.swift
++++ b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+@@ -32,6 +32,8 @@ final class RecordingPlayerModel: ObservableObject {
+             liveJoinPending = false
+         }
+     }
++    /// PigTV #614: once it has played, it has been waiting for more of the recording for `bufferingAfter` seconds.
++    @Published private(set) var buffering = false
+     @Published private(set) var error: String?
+     @Published private(set) var preparing = false
+     @Published private(set) var canRetry = false
+@@ -90,6 +92,10 @@ final class RecordingPlayerModel: ObservableObject {
+     /// again. Longer than live's 20 s: the server itself gives a silent recordings folder 20 s before it answers.
+     var startTimeout: TimeInterval = 30
+     private var startTimer: Task<Void, Never>?
++    /// PigTV #614: the same waits as live TV's: "Buffering…", then the recording has stopped, with Try again.
++    var bufferingAfter: TimeInterval = 1.5
++    var stallTimeout: TimeInterval = 35
++    private var stallTimer: Task<Void, Never>?
+     /// Where the viewer chose to begin (Resume or Start over, a place carried on from, or a seek made before the first
+     /// picture), kept until the recording plays: every Try again goes there and asks nothing. nil: nothing chosen, so a
+     /// start finds its own place. Never a position they have watched to.
+@@ -97,7 +103,8 @@ final class RecordingPlayerModel: ObservableObject {
+     /// PigTV #615: where it carries on if it stops now, once it has played.
+     private var place = RecordingPlace()
+     private var liveRestarts = 0
+-    private var liveEndObserver: NSObjectProtocol?
++    /// The item's end notifications (it could not be played to its end).
++    private var endObservers: [NSObjectProtocol] = []
+     static let maxLiveRestarts = 3
+     /// iPad offline downloads: the recording's file on this device. It plays without asking the server to prepare it,
+     /// with the break markers saved beside it; `offline` (opened from the Offline screen) asks the server nothing at
+@@ -278,6 +285,9 @@ final class RecordingPlayerModel: ObservableObject {
+                         self.fileFailed()
+                     }
+                 }
++                // PigTV #614: the server went away, or the file broke off, once some of it had arrived: the item itself does
++                // not fail then.
++                onEnd(AVPlayerItem.failedToPlayToEndTimeNotification, of: item, generation: generation) { $0.fileFailed() }
+                 player.replaceCurrentItem(with: item)
+                 PigTVSignpost.eventWhenPlaying("RecordingPlaying", player)
+                 // Where to resume: the server's position or (when that request
+@@ -341,9 +351,8 @@ final class RecordingPlayerModel: ObservableObject {
+             guard item.status == .failed else { return }
+             Task { @MainActor [weak self] in self?.liveEnded(generation: generation) }
+         }
+-        liveEndObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification,
+-                                                                 object: item, queue: .main) { @Sendable [weak self] _ in
+-            MainActor.assumeIsolated { self?.liveEnded(generation: generation) }
++        onEnd(AVPlayerItem.failedToPlayToEndTimeNotification, of: item, generation: generation) {
++            $0.liveEnded(generation: generation)
+         }
+         watchingLive = true
+         player.replaceCurrentItem(with: item)
+@@ -369,6 +378,17 @@ final class RecordingPlayerModel: ObservableObject {
+         await beginPlayback(resumeAt: (at ?? 0) > 1 ? at : nil, generation: generation)
+     }
+ 
++    /// Runs `action` when `item` posts `name`, while it is the one playing.
++    private func onEnd(_ name: Notification.Name, of item: AVPlayerItem, generation: UUID,
++                       _ action: @escaping @MainActor (RecordingPlayerModel) -> Void) {
++        endObservers.append(NotificationCenter.default.addObserver(forName: name, object: item, queue: .main) { @Sendable [weak self] _ in
++            MainActor.assumeIsolated {
++                guard let self, !self.stopped, self.generation == generation else { return }
++                action(self)
++            }
++        })
++    }
++
+     /// #17: where "Play from live" joins `item`: its seekable range's live target, once it is ready (15 s at most; nil if
+     /// it never says, or the item fails or is replaced meanwhile).
+     private func liveEdge(of item: AVPlayerItem, generation: UUID) async -> Double? {
+@@ -439,6 +459,7 @@ final class RecordingPlayerModel: ObservableObject {
+                 if status == .playing { self.hasPlayed = true }
+                 else if status == .paused, self.hasPlayed { self.savePositionNow() }
+                 self.updateStartTimer(generation: generation)
++                self.updateStallTimer(generation: generation)
+             }
+         }
+         ready = true
+@@ -473,6 +494,30 @@ final class RecordingPlayerModel: ObservableObject {
+         }
+     }
+ 
++    /// PigTV #614: once it has played, a wait for more of the recording says "Buffering…", then ends as a stop. A viewer's
++    /// pause is not a wait. Read now, as the start's.
++    private func updateStallTimer(generation: UUID) {
++        guard hasPlayed, error == nil, player.timeControlStatus == .waitingToPlayAtSpecifiedRate else {
++            stallTimer?.cancel()
++            stallTimer = nil
++            buffering = false
++            return
++        }
++        guard stallTimer == nil else { return }
++        let (hint, limit) = (bufferingAfter, stallTimeout)
++        stallTimer = Task { [weak self] in
++            try? await Task.sleep(for: .seconds(hint))
++            guard !Task.isCancelled, let self, self.generation == generation else { return }
++            self.buffering = true
++            try? await Task.sleep(for: .seconds(max(0, limit - hint)))
++            guard !Task.isCancelled, !self.stopped, self.generation == generation else { return }
++            self.stallTimer = nil
++            // Played on, or paused, and not reported yet.
++            guard self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
++            if self.watchingLive { self.liveEnded(generation: generation) } else { self.stoppedPlaying() }
++        }
++    }
++
+     /// Nothing played in time and the player reported no error: this start is over (its seek, its item and its late
+     /// failures with it, so nothing of it can act beneath the error or hold up Try again). Say so and offer Try again.
+     private func startRanOutOfTime() {
+@@ -829,11 +874,14 @@ final class RecordingPlayerModel: ObservableObject {
+         rateObservation = nil
+         startTimer?.cancel()
+         startTimer = nil
++        stallTimer?.cancel()
++        stallTimer = nil
++        buffering = false
+         if let observer { player.removeTimeObserver(observer) }
+         observer = nil
+         statusObservation = nil
+-        if let liveEndObserver { NotificationCenter.default.removeObserver(liveEndObserver) }
+-        liveEndObserver = nil
++        endObservers.forEach { NotificationCenter.default.removeObserver($0) }
++        endObservers = []
+         var final: Double?
+         if played, let time = player.currentItem?.currentTime().seconds, RecordingResume.shouldSave(time) {
+             saveLocal(time)
+@@ -916,6 +964,9 @@ package struct RecordingPlayerScreen: View {
+                 ProgressView("Loading recording…").foregroundStyle(.white).allowsHitTesting(false)
+             }
+         }
++        .overlay(alignment: .top) {
++            if model.buffering { BufferingPill().allowsHitTesting(false) }
++        }
+         .environment(\.colorScheme, .dark)
+         #if os(tvOS)
+         .buttonStyle(PigSecondaryButtonStyle())
+diff --git a/PigTVTests/RecordingStopTests.swift b/PigTVTests/RecordingStopTests.swift
+index 97b27ea..ada8f0e 100644
+--- a/PigTVTests/RecordingStopTests.swift
++++ b/PigTVTests/RecordingStopTests.swift
+@@ -115,4 +115,81 @@ final class RecordingStopTests: XCTestCase {
+             await playback.stop()
+         }
+     }
++
++    /// PigTV #614: a finished recording whose file stops arriving mid-play stood still, with nothing said and no way on.
++    /// It now says Buffering, then that it stopped, and Try again carries on at the same place.
++    func testARecordingWhoseFileStopsArrivingSaysSoAndCarriesOnThere() async throws {
++        let file = File()
++        file.arriving.value = 4 // 8 s of it
++        let server = try server(file)
++        let playback = RecordingPlayerModel(recording: try recording(), client: try server.client(), fromBeginning: true)
++        playback.autoSkip = false
++        playback.stallTimeout = 6
++        playback.start()
++        try await waitFor("playing") { playback.hasPlayed }
++        try await waitFor("Buffering") { playback.buffering }
++        XCTAssertNil(playback.error, "not at once: it may come back")
++        try await waitFor("the error", timeout: 10) { playback.error != nil }
++        XCTAssertEqual(playback.error, RecordingPlayerModel.stoppedText, "it had started")
++        XCTAssertTrue(playback.canRetry)
++        XCTAssertFalse(playback.buffering)
++        XCTAssertNil(playback.player.currentItem, "that play of it is over")
++        file.arriving.value = .max
++        playback.retry()
++        try await waitFor("playing after Try again") { playback.hasPlayed }
++        XCTAssertGreaterThan(clock(playback), 3.9, "at the same place")
++        await playback.stop()
++    }
++
++    /// PigTV #614: a wait that ends in time plays on by itself, and a viewer's pause, also one made during a wait, is not
++    /// timed.
++    func testAShortWaitPlaysOnAndAPauseIsNotTimed() async throws {
++        let server = try server(File())
++        let playback = RecordingPlayerModel(recording: try recording(), client: try server.client(), fromBeginning: true)
++        playback.autoSkip = false
++        playback.bufferingAfter = 0.2
++        playback.stallTimeout = 2
++        playback.start()
++        try await waitFor("playing") { playback.hasPlayed }
++        playback.pause()
++        try await Task.sleep(for: .seconds(3.5))
++        XCTAssertNil(playback.error, "a pause is not timed")
++        XCTAssertFalse(playback.buffering)
++        playback.play()
++        let before = clock(playback)
++        try await waitFor("playing on") { self.clock(playback) > before + 0.5 }
++        XCTAssertNil(playback.error)
++        await playback.stop()
++
++        let file = File()
++        file.arriving.value = 3
++        let waiting = RecordingPlayerModel(recording: try recording(), client: try self.server(file).client(), fromBeginning: true)
++        waiting.autoSkip = false
++        waiting.bufferingAfter = 0.2
++        waiting.stallTimeout = 6
++        waiting.start()
++        try await waitFor("Buffering") { waiting.buffering }
++        waiting.pause()
++        try await waitFor("the pause seen") { !waiting.buffering }
++        try await Task.sleep(for: .seconds(7))
++        XCTAssertNil(waiting.error, "paused during the wait")
++        waiting.play()
++        try await waitFor("the wait begun again, then over", timeout: 12) { waiting.error != nil }
++        await waiting.stop()
++    }
++
++    /// PigTV #614: the player reports that it could not play to the end (the item itself has not failed).
++    func testAPlayThatCannotReachItsEndIsAStop() async throws {
++        let server = try server(File())
++        let playback = RecordingPlayerModel(recording: try recording(), client: try server.client(), fromBeginning: true)
++        playback.autoSkip = false
++        playback.start()
++        try await waitFor("playing") { playback.hasPlayed }
++        let item = try XCTUnwrap(playback.player.currentItem)
++        NotificationCenter.default.post(name: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
++        try await waitFor("the error") { playback.error != nil }
++        XCTAssertEqual(playback.error, RecordingPlayerModel.stoppedText)
++        XCTAssertTrue(playback.canRetry)
++        await playback.stop()
++    }
+ }
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index f0f70da..cd34396 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -441,7 +441,9 @@ controls are not used for live play.
+ 
+ - **Recordings on tvOS (A4.3, build 21): one player.** `RecordingPlayerScreen` shows `RecordingPlayerView` (`RecordingPlayer.swift`) once ready: `PlayerLayerView` video plus (since 1.3.0, #378) the glass info card, scrub strip and floating pills of `PlayerTVViews.swift` with Apple's transport (see Player); before that a recording overlay: channel and date, title, scrub bar with elapsed and remaining, Left/Right ±15 s, Play/Pause, a **Skip break** pill while inside a break and the info is hidden (Select skips; with the info up it is on the bar, #58), an **Auto-skip breaks** toggle in the row (only when the recording has breaks), Back hides chrome then closes. `RecordingPlayerModel` keeps lifecycle, resume and markers, and gains `timeline()` (`RecordingTimeline`, pure, in `DVRModels.swift`), `skip`, `togglePause` and display criteria (from the asset's `preferredDisplayCriteria`, applied whenever that load finishes and never awaited before playing — build 27 — since a bare layer does not switch HDR/frame rate). The tvOS `AVPlayerViewController` path (contextual action / transport-bar menu) is deleted. **iOS keeps AVKit** (`RecordingNativePlayer`, iOS only) for recordings, because touch scrubbing is AVKit's strength. Only a completed recording plays (`Recording.playLabel`).
+ 
+-- **A recording that stops once it has played (PigTV #615).** Try again carries on at the same place with no Resume
++- **A recording that stops once it has played (PigTV #614, #615).** A wait for more of it says "Buffering…" after 1.5 s and
++  ends after 35 s, as live TV's (`updateStallTimer`; a viewer's pause is not timed); that, or the player's own failure, is
++  "The recording stopped playing", with Try again (one still being made asks the server again by itself first). Try again carries on at the same place with no Resume
+   question, whichever way it was opened (`RecordingPlayerModel.stoppedPlaying`; the place is `RecordingPlace`: the clock,
+   or a seek the player had not reached yet). Tests `RecordingStopTests`, `RecordingPlaceTests`.
+ - **Offline downloads (Apple 420, server 0926, #374; iPad and iPhone only).** A finished recording's page has
+-- 
+2.43.0
+

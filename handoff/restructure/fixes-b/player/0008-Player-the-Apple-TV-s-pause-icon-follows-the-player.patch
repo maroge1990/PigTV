@@ -1,0 +1,165 @@
+From 5e01944a26ea308ed19d8ae204270ccd0c83f1d6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:28:20 +0000
+Subject: [PATCH 08/18] Player: the Apple TV's pause icon follows the player
+
+It kept its own idea of a pause, so one it had not made itself (Siri, a stream started again after a long pause) left the icon
+and the strip wrong until the next press.
+
+Refs maroge1990/PigTV#616
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ PigKit/Sources/PigState/PlaybackModel.swift | 21 ++++++++++++++++++
+ PigKit/Sources/PlayerUI/CustomPlayer.swift  | 12 +++++------
+ PigTVTests/LiveReconnectTests.swift         | 24 +++++++++++++++++++++
+ 3 files changed, 50 insertions(+), 7 deletions(-)
+
+diff --git a/PigKit/Sources/PigState/PlaybackModel.swift b/PigKit/Sources/PigState/PlaybackModel.swift
+index d388dca..1d281cb 100644
+--- a/PigKit/Sources/PigState/PlaybackModel.swift
++++ b/PigKit/Sources/PigState/PlaybackModel.swift
+@@ -146,6 +146,9 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+     package var serverIdentity: String? { client.info?.identity }
+     /// The play has shown a picture (the tuning card covers the player until then).
+     @Published private(set) package var hasPlayed = false
++    /// PigTV #616: the player is paused, whoever paused it (the viewer, a call, a stream started again): the Apple TV
++    /// player's icon and strip follow it.
++    @Published private(set) package var paused = false
+     /// Mid-play, the player has been waiting for data for `bufferingAfter` seconds.
+     @Published private(set) package var buffering = false
+     // #6: nothing on screen for `startTimeout` after the item is installed is a failed start (reported as
+@@ -276,6 +279,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         catchingUp = false // the seek lands on the held offset
+         player.defaultRate = 1
+         player.rate = 1
++        setPaused(false)
+         behindLive = false
+     }
+ 
+@@ -890,6 +894,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+     /// viewer's and times nothing.
+     package func timeControlChanged(_ status: AVPlayer.TimeControlStatus) {
+         guard !ended else { return }
++        setPaused(status == .paused)
+         updateWatchTime(playing: status == .playing)
+         livePauseChanged(paused: status == .paused)
+         switch status {
+@@ -939,6 +944,21 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         }
+     }
+ 
++    /// The viewer's Play and Pause: shown at once, before the player's own report.
++    package func play() {
++        player.play()
++        setPaused(false)
++    }
++
++    package func pause() {
++        player.pause()
++        setPaused(true)
++    }
++
++    private func setPaused(_ now: Bool) {
++        if paused != now { paused = now }
++    }
++
+     /// #37 (C-W): a viewer's pause after the first picture tells the server (it keeps the stream up to 30 min) and
+     /// warns 2 minutes before the end; the resume tells it too, and goes to live (or starts again) when the paused point
+     /// has gone. `now` for tests.
+@@ -1256,6 +1276,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         conflictTask?.cancel()
+         conflictTask = nil
+         cancelWaitTimers()
++        setPaused(false)
+         clearTracks()
+         itemPlayed = false
+         recordingPrompt = nil
+diff --git a/PigKit/Sources/PlayerUI/CustomPlayer.swift b/PigKit/Sources/PlayerUI/CustomPlayer.swift
+index e4590fe..536bcae 100644
+--- a/PigKit/Sources/PlayerUI/CustomPlayer.swift
++++ b/PigKit/Sources/PlayerUI/CustomPlayer.swift
+@@ -56,7 +56,6 @@ package struct CustomPlayerView: View {
+     /// from these, then finds that game in the list read at the press (Codex round 1: never from the fresh list).
+     @State private var drawnGames: [String] = []
+     @State private var conveyor = PlayerConveyor(at: 0)
+-    @State private var paused = false
+     @State private var lastInput = Date()
+     @State private var notice: String?
+     @State private var favourite = false
+@@ -78,6 +77,8 @@ package struct CustomPlayerView: View {
+     // #268: Labs → Sync marker button.
+     @AppStorage(Labs.syncMarker) private var syncMarker = false
+ 
++    /// A scan holds the player paused under it; that is not a pause.
++    private var paused: Bool { playback.paused && !transport.scanning }
+     private var browse: BrowseModel? { app.browse }
+     private var channels: [Channel] { app.playerChannels }
+     /// #334: the switcher holds the live games (a play from Sport).
+@@ -376,10 +377,7 @@ package struct CustomPlayerView: View {
+         setChrome(.scrub)
+     }
+ 
+-    private func play() {
+-        playback.player.play()
+-        paused = false
+-    }
++    private func play() { playback.play() }
+ 
+     // MARK: Select, Play/Pause, Back
+ 
+@@ -491,7 +489,7 @@ package struct CustomPlayerView: View {
+ 
+     private func pauseOrPlay() {
+         if playback.player.rate == 0 { play() }
+-        else { playback.player.pause(); paused = true }
++        else { playback.pause() }
+     }
+ 
+     /// The info opens on the row's first button (#335: never Go to live); already open, it stays where it is.
+@@ -535,7 +533,7 @@ package struct CustomPlayerView: View {
+             qualityCursor = PlayerQualityList.openingRow(qualityFeeds.map { $0.id }, playing: playback.channel.id)
+             setChrome(.quality)
+         case .goLive:
+-            playback.goToLive(); paused = false
++            playback.goToLive()
+             notice = "Back to live"
+             settle()
+         case .lastChannel:
+diff --git a/PigTVTests/LiveReconnectTests.swift b/PigTVTests/LiveReconnectTests.swift
+index 49d0bae..db7946f 100644
+--- a/PigTVTests/LiveReconnectTests.swift
++++ b/PigTVTests/LiveReconnectTests.swift
+@@ -77,4 +77,28 @@ final class LiveReconnectTests: XCTestCase {
+         XCTAssertEqual(playback.subtitleTracks.first(where: \.selected)?.id, PlaybackModel.subtitleOffID)
+         _ = await playback.stop()
+     }
++
++    /// PigTV #616: the Apple TV player's icon kept its own idea of a pause: one it had not made itself (a call, Siri, the
++    /// stream started again after a long pause) left it wrong until the next press.
++    func testThePausedIconFollowsThePlayer() async throws {
++        guard HLSFixture.isComplete else { throw XCTSkip("no fixture") }
++        let server = try FakePigTVServer()
++        defer { server.http.stop() }
++        let channel = Channel(rawID: "harness-paused", sourceId: 1, name: "Harness", logo: nil, category: nil, now: nil, next: nil)
++        let playback = PlaybackModel(channel: channel, client: try server.client())
++        playback.start()
++        try await waitFor("playing") { playback.hasPlayed }
++        XCTAssertFalse(playback.paused)
++        playback.player.pause() // not by the player's own button
++        try await waitFor("the pause shown") { playback.paused }
++        playback.player.play()
++        try await waitFor("playing on shown") { !playback.paused }
++        playback.pause()
++        XCTAssertTrue(playback.paused, "the button's own at once")
++        try await waitFor("the pause seen") { playback.isLivePaused }
++        // Played on after 31 minutes: the stream is started again, and it is not paused.
++        playback.livePauseChanged(paused: false, now: Date().addingTimeInterval(31 * 60))
++        XCTAssertFalse(playback.paused)
++        _ = await playback.stop()
++    }
+ }
+-- 
+2.43.0
+

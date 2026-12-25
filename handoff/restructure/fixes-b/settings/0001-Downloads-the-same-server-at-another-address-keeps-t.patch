@@ -1,0 +1,635 @@
+From 37609d0e6bda5ad005ae9bb5d4566759fb7c75b0 Mon Sep 17 00:00:00 2001
+From: audit <a@b>
+Date: Thu, 24 Dec 2026 17:21:22 +0000
+Subject: [PATCH 1/8] Downloads: the same server at another address keeps them
+ (Refs #645)
+
+Downloads were keyed by the server's address, so signing in to the same server at another address deleted them all
+without a word. Server 4.24.0 sends a lasting id (serverId in /api/info). An account is the same at another address when
+the id, its number and its username all match: its downloads stay and show there. Another account number's still go; the
+same number's that do not match are kept and not shown. An id never decides where a saved sign-in goes. Sign out is
+unchanged.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSSCCvoaqhJ24ZuxBL
+---
+ PigKit/Sources/PigBase/Models.swift           |   4 +
+ PigKit/Sources/PigState/AppModel.swift        |   4 +-
+ .../RecordingsCore/RecordingDownloads.swift   | 121 ++++++++--
+ .../RecordingsUI/RecordingDownloadsView.swift |  19 +-
+ .../Sources/RecordingsUI/RecordingsView.swift |   2 +-
+ PigTVTests/RecordingDownloadsTests.swift      | 221 +++++++++++++++++-
+ docs/ARCHITECTURE.md                          |   5 +-
+ 7 files changed, 353 insertions(+), 23 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/Models.swift b/PigKit/Sources/PigBase/Models.swift
+index 22caad4..8f9f25d 100644
+--- a/PigKit/Sources/PigBase/Models.swift
++++ b/PigKit/Sources/PigBase/Models.swift
+@@ -10,6 +10,10 @@ package struct ServerInfo: Decodable {
+     package var identity: String { display ?? (version.map { "v\($0)" } ?? "PigTV") + (build.map { " · build \($0)" } ?? "") }
+     package let apiVersion: Int
+     package let features: Features
++    /// #645: the server's lasting id: the same data, whatever address it is reached at. Nil on an older server, or when it
++    /// could not say. Anyone can claim one, so it never decides where a saved sign-in is sent.
++    package var serverId: String? = nil
++
+     /// The flags this app decodes. A flag that is `true` on every server from `minimumBuild` on is not asked for
+     /// (D-53); decoding ignores it.
+     package struct Features: Decodable {
+diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
+index de9f78e..e00b4b2 100644
+--- a/PigKit/Sources/PigState/AppModel.swift
++++ b/PigKit/Sources/PigState/AppModel.swift
+@@ -185,7 +185,7 @@ final package class AppModel: ChangeSuppressing {
+             self.browse?.presenter = presenter
+             self.user = user
+             #if os(iOS)
+-            RecordingDownloads.shared.signedIn(authenticated) // only this account's downloads, offline too
++            RecordingDownloads.shared.signedIn(authenticated, username: user.username) // only this account's downloads, offline too
+             #endif
+             canRestore = false
+             unreachable = nil
+@@ -297,7 +297,7 @@ final package class AppModel: ChangeSuppressing {
+         self.browse?.presenter = presenter
+         self.user = resolvedUser
+         #if os(iOS)
+-        RecordingDownloads.shared.signedIn(candidate) // a different account's downloads go
++        RecordingDownloads.shared.signedIn(candidate, username: resolvedUser.username) // a different account's downloads go
+         #endif
+         password = ""
+         pairing = nil
+diff --git a/PigKit/Sources/RecordingsCore/RecordingDownloads.swift b/PigKit/Sources/RecordingsCore/RecordingDownloads.swift
+index 56db74f..56f7d1a 100644
+--- a/PigKit/Sources/RecordingsCore/RecordingDownloads.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingDownloads.swift
+@@ -10,8 +10,9 @@ import SportCore
+ // network. Downloads go on over Wi-Fi only, carry on while the app is in the background or suspended, and resume after an
+ // interruption (the server answers with a strong ETag and honours If-Range). Each download belongs to one server and
+ // account (its scope); only the signed-in account's are shown, offline too (the owner, kept beside the saved sign-in), a
+-// different account signing in removes the others', and Sign out deletes everything. The files live in Application
+-// Support (never purged by the system), excluded from backups.
++// different account signing in removes the others', and Sign out deletes everything. The same server at another address
++// (#645, `ServerInfo.serverId`) is the same account's still; where the app cannot tell, the files are kept and not shown.
++// The files live in Application Support (never purged by the system), excluded from backups.
+ //
+ // Every transfer is an attempt with its own id (in the task's description and the manifest) and its own file name, so a
+ // late callback of an attempt that was removed or replaced never touches the current one (Codex review of 412, H1).
+@@ -69,6 +70,40 @@ nonisolated package enum RecordingDownloadRules {
+     package static func scope(key: String) -> String? { key.lastIndex(of: "#").map { String(key[..<$0]) } }
+     /// The account a scope names (the Offline screen's player keeps that account's saved positions).
+     package static func accountID(scope: String) -> Int? { scope.split(separator: "|").last.flatMap { Int($0) } }
++    /// The server's address a scope names (everything before its last "|").
++    package static func address(scope: String) -> String? { scope.lastIndex(of: "|").map { String(scope[..<$0]) } }
++
++    package enum Kinship: Equatable, Sendable {
++        /// The same account of the same server.
++        case same
++        /// Another account: its downloads go.
++        case other
++        /// The same account number at another address, not known to be the same account of the same server: kept, never shown.
++        case unknown
++    }
++
++    /// Who a scope's account is at any address (server 4.24.0): the server's id and the username together. The number alone
++    /// is not enough: two copies of a server have one id and can give a number to different people.
++    package static func identity(serverID: String?, username: String?) -> String? {
++        guard let serverID, let username, !serverID.isEmpty, !username.isEmpty else { return nil }
++        return "\(serverID)|\(username)"
++    }
++
++    /// #645: how two scopes are related. `identities`: what each scope's last sign-in gave. Equal ones (and account numbers)
++    /// are the same account; different ones prove nothing (one may be from before a backup was restored), so they delete
++    /// nothing.
++    package static func kinship(_ a: String, _ b: String, identities: [String: String]) -> Kinship {
++        if a == b { return .same }
++        guard let account = accountID(scope: a), account == accountID(scope: b) else { return .other }
++        guard let mine = identities[a], mine == identities[b] else { return .unknown }
++        return .same
++    }
++
++    /// The same recording, not only the same number: a copy of a server has its id, and goes on to number its own.
++    package static func isSame(_ a: Recording, _ b: Recording) -> Bool {
++        a.id == b.id && a.title == b.title && a.started_at == b.started_at
++    }
++
+     /// Is `scope` one of this server's accounts?
+     package static func scope(_ scope: String, isOn address: ServerAddress) -> Bool { scope.hasPrefix("\(address.url.absoluteString)|") }
+ 
+@@ -401,6 +436,8 @@ final package class RecordingDownloads {
+     /// only downloads shown, offline only while the saved sign-in is still that one (Codex review of 412, H2).
+     private(set) package var owner: String?
+     @ObservationIgnored private var ownerCredential: String?
++    /// #645: `RecordingDownloadRules.identity` of each scope, from its last sign-in that gave one.
++    @ObservationIgnored private var identities: [String: String] = [:]
+ 
+     @ObservationIgnored private let store: RecordingDownloadStore
+     @ObservationIgnored private let defaults: UserDefaults
+@@ -426,12 +463,14 @@ final package class RecordingDownloads {
+     @ObservationIgnored package var commitRetryDelay: Duration = .seconds(1)
+     package static let ownerKey = "pigtv.downloads.owner"
+     package static let ownerCredentialKey = "pigtv.downloads.owner.credential"
++    package static let identitiesKey = "pigtv.downloads.identities"
+ 
+     package init(store: RecordingDownloadStore = .standard, defaults: UserDefaults = .standard) {
+         self.store = store
+         self.defaults = defaults
+         owner = defaults.string(forKey: Self.ownerKey)
+         ownerCredential = defaults.string(forKey: Self.ownerCredentialKey)
++        identities = defaults.dictionary(forKey: Self.identitiesKey) as? [String: String] ?? [:]
+         if !loadManifest() { retryManifestLater() }
+     }
+ 
+@@ -489,13 +528,21 @@ final package class RecordingDownloads {
+     @ObservationIgnored private var purging = false
+ 
+     /// Is this entry the signed-in account's (or nobody signed in yet)?
+-    private func ours(_ item: RecordingDownload) -> Bool { owner == nil || item.scope == owner }
++    private func ours(_ item: RecordingDownload) -> Bool { owner == nil || kinship(item.scope) == .same }
+ 
+-    /// Removes every entry of another account; false while any removal could not be saved.
++    /// How a scope is related to the signed-in account's.
++    private func kinship(_ scope: String) -> RecordingDownloadRules.Kinship {
++        guard let owner else { return .unknown }
++        return RecordingDownloadRules.kinship(scope, owner, identities: identities)
++    }
++
++    /// Removes every entry of another account; false while any removal could not be saved. #645: one that may be this
++    /// account's, reached at another address, is kept; only its transfer stops.
+     @discardableResult
+     package func purgeOthers() -> Bool {
+         var all = true
+         for item in Array(items.values) where !ours(item) {
++            let kept = kinship(item.scope) == .unknown
+             // Its transfer stops at once, whether or not the removal can be saved yet (Codex round 13 of #374): it ran on
+             // the other account's sign-in.
+             let preparation = preparing.removeValue(forKey: item.id)
+@@ -509,6 +556,10 @@ final package class RecordingDownloads {
+                 items[item.id]?.resumable = false
+                 items[item.id]?.problem = "The download was interrupted. Try again."
+             }
++            if kept {
++                if items[item.id] != item { commit(item.id) }
++                continue
++            }
+             if !remove(items[item.id] ?? item) { all = false }
+         }
+         return all
+@@ -600,10 +651,13 @@ final package class RecordingDownloads {
+         return URLSession(configuration: configuration, delegate: RecordingDownloadDelegate(owner: self), delegateQueue: nil)
+     }
+ 
++    /// Does a key name the signed-in account?
++    private func isOurs(key: String) -> Bool { RecordingDownloadRules.scope(key: key).map { kinship($0) == .same } ?? false }
++
+     package func reattach(_ running: [(String, String, URLSessionDownloadTask)]) {
+         // Another account's transfer stops whatever the list says, even while it cannot be read (Codex round 14 of #374):
+         // its key names its account, and it ran on that account's sign-in.
+-        let theirs = { (key: String) in self.owner != nil && RecordingDownloadRules.scope(key: key) != self.owner }
++        let theirs = { (key: String) in self.owner != nil && !self.isOurs(key: key) }
+         for (key, _, task) in running where theirs(key) { task.cancel() }
+         guard !manifestUnreadable else { return } // its transfers, files and outcomes are left as they are
+         for (key, attempt, task) in running where !theirs(key) {
+@@ -630,7 +684,20 @@ final package class RecordingDownloads {
+     // MARK: Reading
+ 
+     package func list(scope: String) -> [RecordingDownload] {
+-        RecordingDownloadRules.ordered(items.values.filter { $0.scope == scope && !removing.contains($0.id) })
++        let theirs = items.values.filter {
++            RecordingDownloadRules.kinship($0.scope, scope, identities: identities) == .same && !removing.contains($0.id)
++        }
++        // #645: a recording finished at one address and stopped at another is there: only the finished one is listed.
++        return RecordingDownloadRules.ordered(theirs.filter { item in
++            item.state != .failed || !theirs.contains { $0.state == .done && RecordingDownloadRules.isSame($0.recording, item.recording) }
++        })
++    }
++
++    /// #645: may this listed download be downloaded again, or its position sent, with `client`? One made at another address
++    /// only when `recordings` (the server's own) has it: a copy of a server has its id, and numbers its own.
++    package func matches(_ item: RecordingDownload, client: APIClient, recordings: [Recording]) -> Bool {
++        item.scope == Self.scope(client)
++            || recordings.contains { RecordingDownloadRules.isSame($0, item.recording) }
+     }
+ 
+     /// The Offline screen: the downloads of the account signed in last, when it is on this server and the saved sign-in
+@@ -641,11 +708,24 @@ final package class RecordingDownloads {
+     }
+ 
+     package func item(_ recording: Recording, client: APIClient) -> RecordingDownload? {
+-        guard let scope = Self.scope(client) else { return nil }
+-        let key = RecordingDownloadRules.key(scope: scope, id: recording.id)
++        guard let key = self.key(recording, client: client) else { return nil }
+         return removing.contains(key) ? nil : items[key]
+     }
+ 
++    /// The key a recording's download has, or would get. #645: one made at another address of this server is this
++    /// recording's too, unless this address has one of its own (a finished one counts first).
++    private func key(_ recording: Recording, client: APIClient) -> String? {
++        guard let scope = Self.scope(client) else { return nil }
++        let own = RecordingDownloadRules.key(scope: scope, id: recording.id)
++        if items[own]?.state == .done { return own }
++        let elsewhere = items.values.filter {
++            $0.scope != scope && RecordingDownloadRules.isSame($0.recording, recording)
++                && RecordingDownloadRules.kinship($0.scope, scope, identities: identities) == .same
++        }.sorted { $0.id < $1.id }
++        if let done = elsewhere.first(where: { $0.state == .done }) { return done.id }
++        return items[own] == nil ? elsewhere.first?.id ?? own : own
++    }
++
+     /// The media for a finished download whose file is still there.
+     package func media(_ item: RecordingDownload, offline: Bool = false) -> RecordingOfflineMedia? {
+         guard item.state == .done, let name = item.fileName else { return nil }
+@@ -672,8 +752,12 @@ final package class RecordingDownloads {
+ 
+     /// A sign-in finished (restored, typed or paired): its account owns the downloads from now on; any other account's
+     /// (the saved sign-in was replaced without Sign out) are removed.
+-    package func signedIn(_ client: APIClient) {
++    package func signedIn(_ client: APIClient, username: String? = nil) {
+         guard let scope = Self.scope(client) else { return }
++        if let identity = RecordingDownloadRules.identity(serverID: client.info?.serverId, username: username), identities[scope] != identity {
++            identities[scope] = identity
++            defaults.set(identities, forKey: Self.identitiesKey)
++        }
+         owner = scope
+         ownerCredential = client.credentialFingerprint
+         defaults.set(scope, forKey: Self.ownerKey)
+@@ -694,22 +778,29 @@ final package class RecordingDownloads {
+     /// Cancels the tasks that name another account than the one signed in now (Codex round 15 of #374: read when the scan
+     /// is applied, so an older scan never cancels a newer account's download).
+     package func cancelTheirs(_ all: [URLSessionTask]) {
+-        guard let owner else { return }
++        guard owner != nil else { return }
+         for task in all {
+             guard let parsed = RecordingDownloadRules.parse(taskDescription: task.taskDescription),
+-                  RecordingDownloadRules.scope(key: parsed.key) != owner else { continue }
++                  !isOurs(key: parsed.key) else { continue }
+             task.cancel()
+         }
+     }
+ 
++    /// May this recording's download start (or start again)? Not while it is there or on its way. #645: one that stopped at
++    /// this server's other address goes first, as its resume data asks there: it starts again at this one.
++    package func mayStart(_ recording: Recording, client: APIClient) -> Bool {
++        guard let key = self.key(recording, client: client), let existing = items[key] else { return true }
++        guard existing.state == .failed else { return false }
++        return existing.scope == Self.scope(client) || remove(existing)
++    }
++
+     /// Starts (or restarts) a download: the server prepares the file, then the transfer runs in the background.
+     package func download(_ recording: Recording, client: APIClient) {
+         // An unreadable list takes no new download: nothing could be saved, so nothing is asked of the server either.
+         guard !manifestUnreadable else { return }
+         // 1.17.0 (Q4, Codex R1 medium): Download pressed while that download's Remove waits on its Undo is that Undo: the
+         // copy on the device is kept (never deleted before a replacement exists) and the toast goes.
+-        if let scope = Self.scope(client) {
+-            let key = RecordingDownloadRules.key(scope: scope, id: recording.id)
++        if let key = self.key(recording, client: client) {
+             if removing.contains(key), items[key] != nil {
+                 restore(key)
+                 return
+@@ -718,8 +809,8 @@ final package class RecordingDownloads {
+         activate()
+         guard RecordingDownloadRules.canDownload(recording), let scope = Self.scope(client), let session else { return }
+         if owner != scope || ownerCredential != client.credentialFingerprint { signedIn(client) }
++        guard mayStart(recording, client: client) else { return }
+         let key = RecordingDownloadRules.key(scope: scope, id: recording.id)
+-        if let existing = items[key], existing.state != .failed { return }
+         if let existing = items[key], existing.resumable, let data = store.resumeData(key: key) {
+             // Room for the whole file (Codex round 6 of #374): a resume the server cannot honour starts again from zero.
+             let left = max(0, existing.expected) + RecordingDownloadRules.committed(Array(items.values), excluding: key)
+@@ -873,6 +964,8 @@ final package class RecordingDownloads {
+         ownerCredential = nil
+         defaults.removeObject(forKey: Self.ownerKey)
+         defaults.removeObject(forKey: Self.ownerCredentialKey)
++        identities = [:]
++        defaults.removeObject(forKey: Self.identitiesKey)
+     }
+ 
+     /// The manifest saved; once it is, every outcome kept beside it is in it, and they go.
+diff --git a/PigKit/Sources/RecordingsUI/RecordingDownloadsView.swift b/PigKit/Sources/RecordingsUI/RecordingDownloadsView.swift
+index c940d62..ed9c8eb 100644
+--- a/PigKit/Sources/RecordingsUI/RecordingDownloadsView.swift
++++ b/PigKit/Sources/RecordingsUI/RecordingDownloadsView.swift
+@@ -24,11 +24,15 @@ package struct RecordingDownloadsPage: View {
+     package var credential: String?
+     /// Shown as Done in the bar when the page is presented on its own (the Offline screen).
+     package var close: (() -> Void)? = nil
++    /// The signed-in server's own recordings (none offline).
++    private let recordings: [Recording]
+     @State private var playing: RecordingDownloadPlay?
+     private var downloads: RecordingDownloads { .shared }
+ 
+-    package init(client: APIClient, offline: Bool = false, credential: String? = nil, close: (() -> Void)? = nil) {
++    package init(client: APIClient, recordings: [Recording] = [], offline: Bool = false, credential: String? = nil,
++                 close: (() -> Void)? = nil) {
+         self.client = client
++        self.recordings = recordings
+         self.offline = offline
+         self.credential = credential
+         self.close = close
+@@ -101,7 +105,15 @@ package struct RecordingDownloadsPage: View {
+     }
+ 
+     private func open(_ item: RecordingDownload) {
++        // #645: made at another address, and not among this server's recordings: it plays from the file only, and its
++        // position stays with the address it came from.
++        let foreign = !offline && !downloads.matches(item, client: client, recordings: recordings)
+         switch item.state {
++        case .done where foreign:
++            guard let media = downloads.media(item, offline: true),
++                  let address = RecordingDownloadRules.address(scope: item.scope).flatMap({ try? ServerAddress($0) }) else { return }
++            let player = APIClient(address: address, token: nil, accountID: RecordingDownloadRules.accountID(scope: item.scope))
++            playing = RecordingDownloadPlay(recording: item.recording, media: media, client: player)
+         case .done:
+             guard let media = downloads.media(item, offline: offline) else { return }
+             // Offline: a client for this account's saved positions only (no token: it asks the server nothing).
+@@ -109,7 +121,7 @@ package struct RecordingDownloadsPage: View {
+                 ? APIClient(address: client.address, token: nil, accountID: RecordingDownloadRules.accountID(scope: item.scope))
+                 : client
+             playing = RecordingDownloadPlay(recording: item.recording, media: media, client: player)
+-        case .failed where !offline:
++        case .failed where !offline && !foreign:
+             downloads.download(item.recording, client: client)
+         default: break
+         }
+@@ -148,7 +160,8 @@ struct RecordingDownloadButton: View {
+                     .accessibilityIdentifier("recording.download.stop")
+                 case .failed:
+                     Button { downloads.download(recording, client: client) } label: {
+-                        Text(item?.resumable == true ? "Resume download" : "Download again")
++                        // One that stopped at the server's other address starts again (#645, `mayStart`).
++                        Text(item?.resumable == true && item?.scope == RecordingDownloads.scope(client) ? "Resume download" : "Download again")
+                             .frame(maxWidth: fills ? .infinity : nil)
+                     }
+                     .accessibilityIdentifier("recording.download.retry")
+diff --git a/PigKit/Sources/RecordingsUI/RecordingsView.swift b/PigKit/Sources/RecordingsUI/RecordingsView.swift
+index c73a135..00a232c 100644
+--- a/PigKit/Sources/RecordingsUI/RecordingsView.swift
++++ b/PigKit/Sources/RecordingsUI/RecordingsView.swift
+@@ -114,7 +114,7 @@ package struct RecordingsView: View {
+                     if let item = model.recordings.first(where: { $0.id == id }) { RecordingView(model: model, presenter: presenter, original: item) }
+                 case .downloads:
+                     #if os(iOS)
+-                    RecordingDownloadsPage(client: model.client)
++                    RecordingDownloadsPage(client: model.client, recordings: model.recordings)
+                     #else
+                     EmptyView()
+                     #endif
+diff --git a/PigTVTests/RecordingDownloadsTests.swift b/PigTVTests/RecordingDownloadsTests.swift
+index a7307c2..b44ca0a 100644
+--- a/PigTVTests/RecordingDownloadsTests.swift
++++ b/PigTVTests/RecordingDownloadsTests.swift
+@@ -230,8 +230,9 @@ final class RecordingDownloadsTests: XCTestCase {
+         XCTAssertTrue(model.list(server: address, credential: APIClient.fingerprint(token: "other")).isEmpty,
+                       "another saved sign-in (Codex sign-off of 412, H2: replaced before the owner was)")
+         XCTAssertTrue(model.list(server: address, credential: nil).isEmpty, "no saved sign-in")
+-        // Another owner's entry (here another server's) goes at launch, as a sign-in would have removed it (Codex round 12).
+-        XCTAssertTrue(model.list(scope: other).isEmpty)
++        // #645: one from an address whose server is not known yet stays, and is not shown to this account.
++        XCTAssertEqual(model.items.count, 3)
++        XCTAssertNil(model.item(try recording(3), client: APIClient(address: address, token: "t", accountID: 1)))
+ 
+         let client = APIClient(address: address, token: "t", accountID: 1)
+         XCTAssertEqual(model.item(try recording(1), client: client)?.state, .done)
+@@ -275,6 +276,222 @@ final class RecordingDownloadsTests: XCTestCase {
+         XCTAssertEqual(defaults.string(forKey: RecordingDownloads.ownerKey), second)
+     }
+ 
++    // MARK: The same server at another address (#645)
++
++    private func info(_ id: String?) throws -> ServerInfo {
++        let id = id.map { ",\"serverId\":\"\($0)\"" } ?? ""
++        return try JSONDecoder().decode(ServerInfo.self, from: Data(#"{"name":"PigTV","apiVersion":1,"features":{}\#(id)}"#.utf8))
++    }
++
++    private func client(_ address: String, account: Int = 1, server: String?, token: String = "t") throws -> APIClient {
++        APIClient(address: try ServerAddress(address), token: token, info: try info(server), accountID: account)
++    }
++
++    private let atHome = "http://PigTV.local:3000"
++    private let away = "http://100.64.0.9:3000"
++
++    /// A finished download, its file on disk, made by the account signed in at `atHome`.
++    private func finished(_ id: Int, account: Int = 1, in store: RecordingDownloadStore) throws -> RecordingDownload {
++        let scope = RecordingDownloadRules.scope(address: try ServerAddress(atHome), accountID: account)
++        var item = RecordingDownload(recording: try recording(id), scope: scope, state: .done)
++        let name = RecordingDownloadRules.fileName(key: item.id, attempt: item.attempt)
++        let source = FileManager.default.temporaryDirectory.appendingPathComponent("tmp-\(UUID().uuidString)")
++        try Data(repeating: 1, count: 10).write(to: source)
++        _ = try store.adopt(source, name: name)
++        item.fileName = name
++        return item
++    }
++
++    private func onDisk(_ item: RecordingDownload, in store: RecordingDownloadStore) -> Bool {
++        FileManager.default.fileExists(atPath: store.file(item.fileName ?? "none").path)
++    }
++
++    func testSigningInAtAnotherAddressOfTheSameServerKeepsAndShowsTheDownloads() throws {
++        let store = RecordingDownloadStore(folder: folder)
++        let film = try finished(1, in: store)
++        store.save([film])
++        let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
++        let model = RecordingDownloads(store: store, defaults: defaults)
++        model.signedIn(try client(atHome, server: "one"), username: "viewer")
++        let tailnet = try client(away, server: "one", token: "new")
++        model.signedIn(tailnet, username: "viewer")
++
++        XCTAssertTrue(onDisk(film, in: store))
++        XCTAssertEqual(model.list(scope: try XCTUnwrap(RecordingDownloads.scope(tailnet))).map(\.recording.id), [1])
++        XCTAssertEqual(model.item(try recording(1), client: tailnet)?.state, .done)
++        XCTAssertFalse(model.mayStart(try recording(1), client: tailnet), "it is here already")
++
++        // Offline after a relaunch, by the new sign-in at the new address only.
++        let again = RecordingDownloads(store: store, defaults: defaults)
++        again.reattach([])
++        let there = try ServerAddress(away)
++        XCTAssertEqual(again.list(server: there, credential: APIClient.fingerprint(token: "new")).map(\.recording.id), [1])
++        XCTAssertTrue(again.list(server: there, credential: APIClient.fingerprint(token: "t")).isEmpty)
++        XCTAssertTrue(onDisk(film, in: store))
++        // A copy of the server has its id but numbers its own recordings: the same number is not the same recording.
++        let other = try JSONDecoder().decode(Recording.self, from: Data(
++            #"{"id":1,"title":"Another","started_at":1766000000000,"status":"completed","file_size_bytes":5}"#.utf8))
++        XCTAssertNil(again.item(other, client: tailnet))
++        XCTAssertFalse(again.matches(film, client: tailnet, recordings: [other]), "its position never goes to that one")
++        XCTAssertTrue(again.matches(film, client: tailnet, recordings: [try recording(1)]))
++        XCTAssertFalse(again.matches(film, client: tailnet, recordings: []), "not until this server has shown it has it")
++        XCTAssertTrue(again.matches(film, client: try client(atHome, server: "one"), recordings: []), "its own address")
++    }
++
++    /// Until both addresses' servers have said who they are, nothing is deleted and nothing is shown.
++    func testDownloadsAreKeptUnseenUntilTheServerIsKnown() throws {
++        let store = RecordingDownloadStore(folder: folder)
++        let film = try finished(1, in: store)
++        store.save([film])
++        let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
++        let model = RecordingDownloads(store: store, defaults: defaults)
++        model.signedIn(try client(atHome, server: nil), username: "viewer") // an older server
++        let tailnet = try client(away, server: "one")
++        model.signedIn(tailnet, username: "viewer")
++        let shown = { model.list(scope: RecordingDownloads.scope(tailnet)!).map(\.recording.id) }
++        XCTAssertTrue(onDisk(film, in: store))
++        XCTAssertTrue(shown().isEmpty)
++        XCTAssertNil(model.item(try recording(1), client: tailnet))
++        XCTAssertTrue(model.purgeOthers(), "nothing left to try again")
++
++        let relaunched = RecordingDownloads(store: store, defaults: defaults)
++        relaunched.reattach([])
++        XCTAssertTrue(onDisk(film, in: store), "a relaunch keeps it too")
++
++        // Back home, the server has its id now: known at both addresses from here on.
++        model.signedIn(try client(atHome, server: "one"), username: "viewer")
++        model.signedIn(try client(atHome, server: nil), username: "viewer") // one answer without it does not forget it
++        model.signedIn(tailnet, username: "viewer")
++        XCTAssertEqual(shown(), [1])
++        XCTAssertTrue(onDisk(film, in: store))
++    }
++
++    /// Another account's go, whether or not the server gave its id.
++    func testAnotherAccountAtAnotherAddressStillRemovesTheDownloads() throws {
++        for server in ["one", "two", nil] {
++            let store = RecordingDownloadStore(folder: folder.appendingPathComponent(server ?? "none", isDirectory: true))
++            let film = try finished(1, in: store)
++            store.save([film])
++            let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++            model.signedIn(try client(atHome, server: "one"), username: "viewer")
++            let next = try client(away, account: 2, server: server)
++            model.signedIn(next, username: "viewer")
++            XCTAssertTrue(model.items.isEmpty, "server \(server ?? "unknown")")
++            XCTAssertFalse(onDisk(film, in: store))
++            XCTAssertNil(model.item(try recording(1), client: next))
++        }
++    }
++
++    /// Two copies of a server have one id, and can give the same account number to different people.
++    func testTheSameNumberWithAnotherUsernameIsNotTheSameAccount() throws {
++        let store = RecordingDownloadStore(folder: folder)
++        let film = try finished(1, in: store)
++        store.save([film])
++        let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        model.signedIn(try client(atHome, server: "one"), username: "viewer")
++        let copy = try client(away, server: "one")
++        for name in ["sam", nil] {
++            model.signedIn(copy, username: name)
++            XCTAssertNil(model.item(try recording(1), client: copy), "never shown to someone else")
++            XCTAssertTrue(model.list(scope: try XCTUnwrap(RecordingDownloads.scope(copy))).isEmpty)
++            XCTAssertTrue(onDisk(film, in: store))
++        }
++    }
++
++    /// A server that was given an older copy of its data makes a new id: until every address has said it, the old id kept for
++    /// one of them is no proof of another server (Opus review of #645).
++    func testAChangedServerIdDeletesNothing() throws {
++        let store = RecordingDownloadStore(folder: folder)
++        let film = try finished(1, in: store)
++        store.save([film])
++        let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        model.signedIn(try client(atHome, server: "one"), username: "viewer")
++        model.signedIn(try client(away, server: "one"), username: "viewer")
++        let tailnet = try client(away, server: "two")
++        model.signedIn(tailnet, username: "viewer")
++        XCTAssertTrue(onDisk(film, in: store))
++        XCTAssertNil(model.item(try recording(1), client: tailnet), "not known to be this server's")
++        model.signedIn(try client(atHome, server: "two"), username: "viewer")
++        model.signedIn(tailnet, username: "viewer")
++        XCTAssertEqual(model.item(try recording(1), client: tailnet)?.state, .done)
++    }
++
++    /// Finished at one address, stopped at the other: the list has the finished one only, and nothing starts again.
++    func testAFinishedDownloadStandsForAStoppedOneOfTheOtherAddress() throws {
++        let store = RecordingDownloadStore(folder: folder)
++        let film = try finished(1, in: store)
++        let tailnet = try client(away, server: "one")
++        let scope = try XCTUnwrap(RecordingDownloads.scope(tailnet))
++        store.save([film, RecordingDownload(recording: try recording(1), scope: scope, state: .failed)])
++        let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        model.signedIn(try client(atHome, server: "one"), username: "viewer")
++        model.signedIn(tailnet, username: "viewer")
++        XCTAssertEqual(model.list(scope: scope).map(\.id), [film.id])
++        XCTAssertFalse(model.mayStart(try recording(1), client: tailnet))
++    }
++
++    /// Sign out is as it was: everything goes, what is kept unseen too, and the accounts' identities are forgotten.
++    func testSignOutRemovesDownloadsKeptForAnotherAddressToo() throws {
++        let store = RecordingDownloadStore(folder: folder)
++        let film = try finished(1, in: store)
++        store.save([film])
++        let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
++        let model = RecordingDownloads(store: store, defaults: defaults)
++        model.signedIn(try client(away, server: "one"), username: "viewer")
++        XCTAssertTrue(onDisk(film, in: store))
++        XCTAssertNotNil(defaults.dictionary(forKey: RecordingDownloads.identitiesKey))
++        model.removeAll()
++        XCTAssertFalse(onDisk(film, in: store))
++        XCTAssertTrue(store.load().isEmpty)
++        XCTAssertNil(defaults.dictionary(forKey: RecordingDownloads.identitiesKey))
++    }
++
++    /// A transfer on its way carries on for the same server, and stops (its entry kept) where the server is not known.
++    func testARunningTransferStopsOnlyWhereTheServerIsNotKnown() throws {
++        for known in [true, false] {
++            let store = RecordingDownloadStore(folder: folder.appendingPathComponent("\(known)", isDirectory: true))
++            let scope = RecordingDownloadRules.scope(address: try ServerAddress(atHome), accountID: 1)
++            var item = RecordingDownload(recording: try recording(1), scope: scope, state: .downloading)
++            item.attempt = "now"
++            store.save([item])
++            let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++            let home = try client(atHome, server: known ? "one" : nil)
++            model.signedIn(home, username: "viewer")
++            let task = URLSession.shared.downloadTask(with: try XCTUnwrap(URL(string: "https://example.invalid/media.mp4")))
++            task.taskDescription = RecordingDownloadRules.taskDescription(key: item.id, attempt: "now")
++            model.reattach([(item.id, "now", task)])
++            model.signedIn(try client(away, server: "one"), username: "viewer")
++            model.cancelTheirs([task])
++            XCTAssertEqual(task.state == .suspended, known, "stopped only where the server is not known")
++            XCTAssertEqual(model.items[item.id]?.state, known ? .downloading : .failed)
++            XCTAssertEqual(store.load().first?.state, known ? .downloading : .failed, "saved")
++            model.signedIn(home, username: "viewer")
++            XCTAssertEqual(model.item(try recording(1), client: home)?.state, known ? .downloading : .failed)
++            task.cancel()
++        }
++    }
++
++    /// One that stopped at the other address starts afresh at this one: its resume data asks the old address.
++    func testAStoppedDownloadFromTheOtherAddressStartsAfresh() throws {
++        let store = RecordingDownloadStore(folder: folder)
++        let scope = RecordingDownloadRules.scope(address: try ServerAddress(atHome), accountID: 1)
++        var item = RecordingDownload(recording: try recording(1), scope: scope, state: .failed)
++        item.resumable = true
++        store.save([item])
++        store.saveResumeData(Data([9]), key: item.id)
++        let model = RecordingDownloads(store: store, defaults: try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)")))
++        let home = try client(atHome, server: "one")
++        model.signedIn(home, username: "viewer")
++        XCTAssertTrue(model.mayStart(try recording(1), client: home))
++        XCTAssertNotNil(store.resumeData(key: item.id), "at its own address it carries on")
++        let tailnet = try client(away, server: "one")
++        model.signedIn(tailnet, username: "viewer")
++        XCTAssertEqual(model.item(try recording(1), client: tailnet)?.state, .failed)
++        XCTAssertTrue(model.mayStart(try recording(1), client: tailnet))
++        XCTAssertNil(store.resumeData(key: item.id))
++        XCTAssertTrue(model.items.isEmpty)
++    }
++
+     /// Codex review of 412 (H1): a late callback of an attempt that is no longer current changes nothing, and its file goes.
+     func testALateCallbackNeverTakesOverTheCurrentAttempt() throws {
+         let store = RecordingDownloadStore(folder: folder)
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index ae417a0..a137e30 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -471,7 +471,10 @@ controls are not used for live play.
+   hands iOS's completion to the session (`handleEventsForBackgroundURLSession`) and reconnects it at launch. An
+   interruption keeps the system's resume data (the server's `ETag`/`If-Range`), so "Resume download" carries on. The
+   manifest and files live in Application Support/Downloads (excluded from backups; file names are hashes); each download is
+-  scoped to its server and account, and Sign out deletes them all. Play on a downloaded recording (Recordings, its page, a
++  scoped to its server and account, and Sign out deletes them all. An account is known at any
++  address by the `serverId`, its number and its username together (#645, `RecordingDownloadRules.kinship`): its downloads
++  stay, another account number's go, and the same
++  number's at an address not known to be this server are kept but not shown (Sign out removes them). An id never decides where a saved sign-in goes. Play on a downloaded recording (Recordings, its page, a
+   Sport card) plays the file (`RecordingOfflineMedia`): no preparation, the saved breaks, positions still to the server.
+   **Downloads** in the Recordings header lists them (`RecordingDownloadsPage`). The Offline screen offers **Watch
+   downloads** when the saved server has any; that play asks the server nothing (this device's saved position only), and
+-- 
+2.43.0
+

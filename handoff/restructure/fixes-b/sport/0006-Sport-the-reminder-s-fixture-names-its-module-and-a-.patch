@@ -1,0 +1,56 @@
+From 49fb131227c1d25cba6de9eca160cd658f5e12bc Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 17:12:40 +0000
+Subject: [PATCH 06/17] Sport: the reminder's fixture names its module, and a
+ test that a cancelled watch never acts for a reminder
+
+Refs maroge1990/PigTV#626
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVi6Fd3uJXCQXi552t
+---
+ PigKit/Sources/PigKit/WatchReminderAlert.swift |  1 +
+ PigTVTests/WatchReminderTests.swift            | 18 ++++++++++++++++++
+ 2 files changed, 19 insertions(+)
+
+diff --git a/PigKit/Sources/PigKit/WatchReminderAlert.swift b/PigKit/Sources/PigKit/WatchReminderAlert.swift
+index 5e0aea7..c4940e3 100644
+--- a/PigKit/Sources/PigKit/WatchReminderAlert.swift
++++ b/PigKit/Sources/PigKit/WatchReminderAlert.swift
+@@ -1,3 +1,4 @@
++import PigBase
+ import PigState
+ import SportCore
+ import SwiftUI
+diff --git a/PigTVTests/WatchReminderTests.swift b/PigTVTests/WatchReminderTests.swift
+index 7677f74..d569613 100644
+--- a/PigTVTests/WatchReminderTests.swift
++++ b/PigTVTests/WatchReminderTests.swift
+@@ -130,6 +130,24 @@ final class WatchReminderTests: XCTestCase {
+         XCTAssertNil(app.askedWatch, "already watching it")
+     }
+ 
++    /// Codex: an auto-watch cancelled just as it woke, and a reminder set for the same game and channel in its place: the
++    /// old timer must not take the reminder for its own and play. The main thread is held while the old timer wakes.
++    func testACancelledWatchNeverActsForTheReminderThatReplacedIt() async throws {
++        let app = try app()
++        let game = event(from: 0.4)
++        app.watchWhenStarts(game, now: Date().addingTimeInterval(-600)) // not "within five minutes": it waits
++        XCTAssertNotNil(app.pendingWatch)
++        try await Task.sleep(for: .milliseconds(100))
++        holdTheMainThread(0.6)
++        app.remindWhenStarts(game)
++        try await wait { app.askedWatch != nil || app.playback != nil }
++        try await Task.sleep(for: .milliseconds(300))
++        XCTAssertNil(app.playback, "nothing plays without Watch")
++        XCTAssertNotNil(app.askedWatch)
++    }
++
++    private func holdTheMainThread(_ seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
++
+     func testTheBackgroundTakesTheQuestionAway() async throws {
+         let app = try app()
+         app.remindWhenStarts(event(from: 0.2))
+-- 
+2.43.0
+

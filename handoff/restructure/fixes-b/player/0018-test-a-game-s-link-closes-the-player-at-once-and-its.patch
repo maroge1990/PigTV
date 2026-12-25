@@ -1,0 +1,35 @@
+From ff8a16d6254a2b23ddc5263d96bf877373d915b7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 06:27:07 +0000
+Subject: [PATCH 18/18] test: a game's link closes the player at once, and its
+ play ends behind it
+
+Refs maroge1990/PigTV#616
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ PigTVTests/TopShelfGamesTests.swift | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/PigTVTests/TopShelfGamesTests.swift b/PigTVTests/TopShelfGamesTests.swift
+index 6e17ae2..c5cb032 100644
+--- a/PigTVTests/TopShelfGamesTests.swift
++++ b/PigTVTests/TopShelfGamesTests.swift
+@@ -358,9 +358,10 @@ final class TopShelfGamesTests: XCTestCase {
+         XCTAssertNotNil(app.playback, "control: a player is up")
+         app.requestedTab = nil
+         app.open(PigTVLink.gameURL(id: "not-in-the-answer"))
+-        for _ in 0..<750 where app.requestedTab == nil { try await Task.sleep(for: .milliseconds(20)) }
+-        XCTAssertNil(app.playback, "the player was closed")
+-        XCTAssertEqual(app.requestedTab, "sport")
++        XCTAssertFalse(app.playerPresented, "the player closed")
++        XCTAssertEqual(app.requestedTab, "sport", "at once: the server's answer for its stream is not waited for (PigTV #616)")
++        for _ in 0..<750 where app.playback != nil { try await Task.sleep(for: .milliseconds(20)) }
++        XCTAssertNil(app.playback, "its play ended behind it")
+         XCTAssertEqual(browse.sportFront.requestedHero, "not-in-the-answer", "the hero once an answer has the game")
+     }
+ 
+-- 
+2.43.0
+

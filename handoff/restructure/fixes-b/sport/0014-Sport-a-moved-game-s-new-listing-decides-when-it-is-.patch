@@ -1,0 +1,56 @@
+From bd763edf597f445156948356702314d1cd558ae6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:43:31 +0000
+Subject: [PATCH 14/17] Sport: a moved game's new listing decides when it is
+ asked about, and one under way is never put off
+
+The check of the review's fixes: a game and its broadcast both moved waited for play, past the new build-up.
+
+Refs maroge1990/PigTV#652
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVi6Fd3uJXCQXi552t
+---
+ PigKit/Sources/SportCore/SportStartCheck.swift | 12 ++++++++++--
+ PigTVTests/SportStartCheckTests.swift          |  2 ++
+ 2 files changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/PigKit/Sources/SportCore/SportStartCheck.swift b/PigKit/Sources/SportCore/SportStartCheck.swift
+index 20e004a..89c3053 100644
+--- a/PigKit/Sources/SportCore/SportStartCheck.swift
++++ b/PigKit/Sources/SportCore/SportStartCheck.swift
+@@ -44,8 +44,16 @@ nonisolated package enum SportStartCheck {
+             let ahead = game.start / 1000 - now.timeIntervalSince1970 > slack
+             // Put back, though the guide may still list the old time (a rain delay): waited for at its new one, and looked up
+             // again then. Never judged by the broadcast's own start, which may be well before play.
+-            if ahead, let start = card.start, game.start - start > movedBy * 1000 { return .later(moved(event, to: game, on: channel), untimed(channel)) }
+-            if let fresh = SportFrontText.event(game) {
++            // With the guide moved too, its new listing decides (below).
++            let fresh = SportFrontText.event(game)
++            let relisted = fresh.map { fresh in
++                fresh.channels.contains { same($0, channel) && fresh.start(on: $0).timeIntervalSince(now) > slack }
++            } ?? false
++            if ahead, !relisted, game.status == "scheduled" || game.status == "unknown", let start = card.start,
++               game.start - start > movedBy * 1000 {
++                return .later(moved(event, to: game, on: channel), untimed(channel))
++            }
++            if let fresh {
+                 // The server's clock a little behind this one: it leaves out a channel that starts now while another is on.
+                 if !fresh.channels.contains(where: { same($0, channel) }), event.airing(on: channel).start > front.now { return .now(event, channel) }
+                 return place(fresh, asked: channel, now: now)
+diff --git a/PigTVTests/SportStartCheckTests.swift b/PigTVTests/SportStartCheckTests.swift
+index b78c0f8..14420a8 100644
+--- a/PigTVTests/SportStartCheckTests.swift
++++ b/PigTVTests/SportStartCheckTests.swift
+@@ -72,6 +72,8 @@ final class SportStartCheckTests: XCTestCase {
+         let rain = check(try front(moved: 2 * Self.hour, on: [("w1", 0, 3)]))
+         XCTAssertEqual([rain.what, rain.channel], ["later", "w1"])
+         XCTAssertEqual(rain.start, Self.start + 2 * Self.hour)
++        XCTAssertEqual(check(try front("live", moved: 2 * Self.hour, on: [("w1", 0, 3)])).what, "now", "under way, whatever its start says")
++        XCTAssertEqual(check(try front(moved: 2 * Self.hour, on: [("w1", 1, 5)])).start, Self.start + Self.hour, "the new listing's build-up")
+         // Coverage that starts an hour before play is not a delay.
+         XCTAssertEqual(check(try front(moved: Self.hour, on: [("w1", 0, 3)]), was: Self.start + Self.hour).what, "now")
+         XCTAssertEqual(check(try front(moved: Self.hour, on: [("w1", 0, 3)]), was: nil).what, "now", "start not known")
+-- 
+2.43.0
+

@@ -1,0 +1,339 @@
+From b50fccd6ad0011977abd81851ee7c3fd2b94c30c Mon Sep 17 00:00:00 2001
+From: audit <a@b>
+Date: Fri, 25 Dec 2026 01:27:17 +0000
+Subject: [PATCH 6/8] Small points from the Settings audit: categories, the
+ saved sign-in, old positions
+
+Categories that cannot be read are said in the Guide, once and with Try again, not in an alert over the app each time the
+Guide appears; ones already read stay. "Use saved sign-in" goes to the server it was saved with, also after another
+address was typed (it did nothing). This device's saved positions of recordings that are gone are cleared out.
+
+Refs #650
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSSCCvoaqhJ24ZuxBL
+---
+ PigKit/Sources/GuideUI/GuideView.swift        |  4 +
+ PigKit/Sources/PigBase/PageState.swift        |  3 +
+ PigKit/Sources/PigBase/PageStateViews.swift   |  7 +-
+ .../PigBase/RecordingResume+PigBase.swift     | 12 +++
+ PigKit/Sources/PigState/AppModel.swift        | 22 ++++-
+ .../RecordingsCore/RecordingsData.swift       | 12 +++
+ PigKit/Sources/SettingsUI/SignInView.swift    | 12 ++-
+ PigTVTests/SignInRestoreTests.swift           | 80 +++++++++++++++++++
+ 8 files changed, 147 insertions(+), 5 deletions(-)
+
+diff --git a/PigKit/Sources/GuideUI/GuideView.swift b/PigKit/Sources/GuideUI/GuideView.swift
+index 9015491..84e7bae 100644
+--- a/PigKit/Sources/GuideUI/GuideView.swift
++++ b/PigKit/Sources/GuideUI/GuideView.swift
+@@ -397,6 +397,10 @@ package struct GuideView: View {
+         if state.isStale {
+             PigStaleNotice(since: state.staleSince, retry: { await model.retryGuide() }, identifier: "guide.stale")
+                 .padding(.horizontal, PigSpacing.l)
++        } else if app.categoriesFailed, state.showsContent || state.showsEmpty {
++            PigStaleNotice(since: nil, retry: { await app.retryCategories() }, identifier: "guide.categoriesFailed",
++                           text: PageWords.categoriesFailed)
++                .padding(.horizontal, PigSpacing.l)
+         }
+     }
+ 
+diff --git a/PigKit/Sources/PigBase/PageState.swift b/PigKit/Sources/PigBase/PageState.swift
+index 2a88395..4f79088 100644
+--- a/PigKit/Sources/PigBase/PageState.swift
++++ b/PigKit/Sources/PigBase/PageState.swift
+@@ -193,6 +193,9 @@ nonisolated package enum PageWords {
+         return "Couldn’t update. Showing what you had at \(since.formatted(date: .omitted, time: .shortened))."
+     }
+ 
++    /// #650: the Guide's channels are there, and its categories are not.
++    package static let categoriesFailed = "Your categories didn’t load, so you can’t choose by category yet."
++
+     // MARK: Sport
+ 
+ 
+diff --git a/PigKit/Sources/PigBase/PageStateViews.swift b/PigKit/Sources/PigBase/PageStateViews.swift
+index dfc8267..ce8353d 100644
+--- a/PigKit/Sources/PigBase/PageStateViews.swift
++++ b/PigKit/Sources/PigBase/PageStateViews.swift
+@@ -260,13 +260,15 @@ package struct PigStaleNotice: View {
+     package let since: Date?
+     package let retry: () async -> Void
+     package var identifier: String = "page.stale"
++    /// What did not load, when it is not the whole page (#650).
++    package var text: String? = nil
+     @State private var trying = false
+ 
+     package var body: some View {
+         HStack(spacing: PigSpacing.m) {
+             Image(systemName: "exclamationmark.triangle").font(PigStateMetrics.noticeIcon).foregroundStyle(Color.pigWarningText)
+                 .accessibilityHidden(true)
+-            Text(PageWords.stale(since: since)).font(PigStateMetrics.notice).fixedSize(horizontal: false, vertical: true)
++            Text(text ?? PageWords.stale(since: since)).font(PigStateMetrics.notice).fixedSize(horizontal: false, vertical: true)
+                 .accessibilityIdentifier("\(identifier).text")
+             Spacer(minLength: PigSpacing.s)
+             Button {
+@@ -292,7 +294,8 @@ package struct PigStaleNotice: View {
+         .accessibilityIdentifier(identifier)
+     }
+ 
+-    package init(since: Date?, retry: @escaping () async -> Void, identifier: String = "page.stale") {
++    package init(since: Date?, retry: @escaping () async -> Void, identifier: String = "page.stale", text: String? = nil) {
++        self.text = text
+         self.since = since
+         self.retry = retry
+         self.identifier = identifier
+diff --git a/PigKit/Sources/PigBase/RecordingResume+PigBase.swift b/PigKit/Sources/PigBase/RecordingResume+PigBase.swift
+index af092e3..38085b7 100644
+--- a/PigKit/Sources/PigBase/RecordingResume+PigBase.swift
++++ b/PigKit/Sources/PigBase/RecordingResume+PigBase.swift
+@@ -87,6 +87,18 @@ nonisolated package enum RecordingResume {
+         defaults.removeObject(forKey: offlineKey(resumeKey))
+     }
+ 
++    /// #650: this device's saved positions of recordings that are gone (`kept`: those listed, and the downloads' own) are
++    /// cleared out; they only ever grew. Only this account's on this server (`anyKey`: one of its keys), and never a
++    /// position still waiting to be sent.
++    package static func clearOld(like anyKey: String, kept: Set<Int>, defaults: UserDefaults = .standard) {
++        guard let end = anyKey.lastIndex(of: ".") else { return }
++        let scope = anyKey[...end]
++        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(scope) {
++            guard let id = Int(key.dropFirst(scope.count)), !kept.contains(id) else { continue }
++            defaults.removeObject(forKey: key)
++        }
++    }
++
+     package static func source(server: RecordingPosition?, local: Double) -> (position: Double, watched: Bool) {
+         if let server { return (server.position_sec ?? 0, server.watched ?? false) }
+         return (local, false)
+diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
+index 4fe7037..ae15d15 100644
+--- a/PigKit/Sources/PigState/AppModel.swift
++++ b/PigKit/Sources/PigState/AppModel.swift
+@@ -41,6 +41,9 @@ final package class AppModel: ChangeSuppressing {
+     private(set) package var hiddenCategories: [PigBase.Category] = []
+     /// The categories have been read for this session (the Guide's stored filter falls back to All only after that).
+     private(set) package var categoriesLoaded = false
++    /// #650: they could not be read, and none were before: the Guide says so in its place (it was an alert over the app, each
++    /// time the Guide came on screen). A later read that fails keeps what is there and is asked again.
++    private(set) package var categoriesFailed = false
+     /// C-AB: the categories are as the server last confirmed them (false while a change made here is being saved: the
+     /// Guide's stored filter falls back to All only on a confirmed list).
+     private(set) package var categoriesSettled = true
+@@ -229,6 +232,12 @@ final package class AppModel: ChangeSuppressing {
+         }
+     }
+ 
++    /// #650: "Use saved sign-in": for the server it was saved with, whatever address the form has now (it did nothing then).
++    package func restoreSaved() async {
++        if let savedSignInServer { serverText = savedSignInServer }
++        await restore()
++    }
++
+     /// Where a restore that did not finish goes (pure, `SignInRestoreTests`).
+     package enum RestoreOutcome: Equatable {
+         /// The Offline screen, which retries every 20 s: the server could not be reached, it answered with a server error
+@@ -585,6 +594,7 @@ final package class AppModel: ChangeSuppressing {
+         // The Top Shelf stays as it was, as at a launch 401 (Sign out clears it).
+         clearSession(clearingTopShelf: false)
+         canRestore = true
++        savedSignInServer = serverText
+         noteSignInFailure(PigTVError.unauthorised, words: .saved, retry: .saved)
+     }
+ 
+@@ -611,6 +621,7 @@ final package class AppModel: ChangeSuppressing {
+         categories = []
+         hiddenCategories = []
+         categoriesLoaded = false
++        categoriesFailed = false
+         categoriesSettled = true
+         categoriesReading = false
+         categoriesReadAt = nil
+@@ -640,16 +651,25 @@ final package class AppModel: ChangeSuppressing {
+             categoriesReadAt = Date()
+         } catch {
+             guard !Task.isCancelled, self.client === client, !UserMessage.isCancellation(error) else { return }
+-            self.error = UserMessage.text(for: error)
++            if !categoriesLoaded { change(\.categoriesFailed, to: true) }
+         }
+     }
+ 
++    /// The Guide's "Try again".
++    package func retryCategories() async {
++        categoriesTask?.cancel()
++        let task = Task { await self.loadCategories() }
++        categoriesTask = task
++        await task.value
++    }
++
+     /// C-AB: the account's categories (shown and hidden) as the Guide uses them. `confirmed` false: a change made here,
+     /// not yet saved. Hidden categories leave the Guide (C1) on every device.
+     package func setCategories(_ all: [PigBase.Category], confirmed: Bool = true) {
+         categories = all.filter { !$0.hidden }
+         hiddenCategories = all.filter(\.hidden)
+         categoriesLoaded = true
++        change(\.categoriesFailed, to: false)
+         categoriesSettled = confirmed
+         if confirmed, browse?.guideCategoriesEnabled == true { browse?.guideCategories.seed(all) }
+     }
+diff --git a/PigKit/Sources/RecordingsCore/RecordingsData.swift b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+index 5b8fcd9..4eecfaa 100644
+--- a/PigKit/Sources/RecordingsCore/RecordingsData.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+@@ -238,6 +238,7 @@ final package class RecordingsData {
+             if files != recordings { recordings = files }
+             recordingsPublishedAt = Date()
+             settleLostDeletes(loaded, askedAt: began)
++            clearOldPositions(listed: loaded)
+             return nil
+         } catch {
+             return error
+@@ -259,6 +260,17 @@ final package class RecordingsData {
+             }
+         }
+     }
++    /// #650: once a session, from the server's own list; an empty one is left alone (it may be a server just restored).
++    private func clearOldPositions(listed: [Recording]) {
++        guard !clearedOldPositions, let first = listed.first, let key = client.localResumeKey(first.id) else { return }
++        clearedOldPositions = true
++        var kept = Set(listed.map(\.id))
++        #if os(iOS)
++        kept.formUnion(RecordingDownloads.shared.items.values.map(\.recording.id)) // a download outlives its recording
++        #endif
++        RecordingResume.clearOld(like: key, kept: kept)
++    }
++    private var clearedOldPositions = false
+ 
+     private func fetchRecordings(quietly: Bool, began: Date, files: Task<Error?, Never>) async {
+         let sp = PigTVSignpost.begin("RecordingsLoad"); defer { PigTVSignpost.end("RecordingsLoad", sp) }
+diff --git a/PigKit/Sources/SettingsUI/SignInView.swift b/PigKit/Sources/SettingsUI/SignInView.swift
+index 82bc8ae..3ff1b3d 100644
+--- a/PigKit/Sources/SettingsUI/SignInView.swift
++++ b/PigKit/Sources/SettingsUI/SignInView.swift
+@@ -159,6 +159,14 @@ package struct OnboardingView: View {
+         #endif
+     }
+ 
++    /// Opened from the Offline screen, a saved server that still does not answer goes back there, which says so.
++    private func useSavedSignIn() {
++        Task {
++            await model.restoreSaved()
++            if !model.loggedIn, model.signInError == nil, model.unreachable != nil { back?() }
++        }
++    }
++
+     private func continueToMethod() {
+         Task { if await model.checkServer() { go(.method) } }
+     }
+@@ -233,7 +241,7 @@ package struct OnboardingView: View {
+             // #280: a saved sign-in that was refused is tried again from its note ("Try again"); otherwise it is offered
+             // (also under a note about another attempt, whose own "Try again" retries that attempt: review of 205, M2).
+             if model.canRestore && model.signInRetry != .saved {
+-                Button("Use saved sign-in") { Task { await model.restore() } }
++                Button("Use saved sign-in", action: useSavedSignIn)
+                     .disabled(model.authBusy)
+             }
+             if model.authBusy { SignInWait("Connecting…") }
+@@ -298,7 +306,7 @@ package struct OnboardingView: View {
+         switch model.signInRetry {
+         case .saved?:
+             guard model.canRestore else { return nil }
+-            return { Task { await model.restore() } }
++            return { useSavedSignIn() }
+         case .server?: return { continueToMethod() }
+         case .password?: return { Task { await model.login() } }
+         case .pairing?: return { model.startPairing() }
+diff --git a/PigTVTests/SignInRestoreTests.swift b/PigTVTests/SignInRestoreTests.swift
+index 3eb557b..b333424 100644
+--- a/PigTVTests/SignInRestoreTests.swift
++++ b/PigTVTests/SignInRestoreTests.swift
+@@ -419,6 +419,86 @@ final class SignInRestoreTests: XCTestCase {
+         XCTAssertNil(model.signInError, "never on a fresh sign-in form after Sign out")
+     }
+ 
++    // MARK: #650
++
++    /// Before: "Use saved sign-in" did nothing, without a word, once another address had been typed.
++    func testUseSavedSignInGoesToTheServerItIsFor() async throws {
++        let accepted = Locked(false)
++        let live = try LocalHTTPServer { request in
++            switch request.path {
++            case "/api/info": .json(Self.info)
++            case "/api/auth/me": accepted.value ? .json(#"{"id":1,"username":"mark","role":"admin"}"#) : .json(#"{"error":"Invalid token"}"#, status: 401)
++            default: .json("[]")
++            }
++        }
++        defer { live.stop() }
++        let address = try ServerAddress(live.baseURL)
++        let keychain = KeychainStore()
++        try keychain.save(token: "fixture-token", for: address)
++        defer { try? keychain.remove(for: address) }
++        let model = AppModel()
++        model.serverText = live.baseURL
++        await model.restore()
++        XCTAssertTrue(model.canRestore)
++        accepted.value = true
++        model.serverText = "http://192.0.2.1:3000"
++        await model.restoreSaved()
++        XCTAssertTrue(model.loggedIn)
++        XCTAssertEqual(model.serverText, live.baseURL)
++    }
++
++    /// Before: an alert over the app, and again each time the Guide came on screen while the read went on failing.
++    func testCategoriesThatDoNotLoadAreSaidInTheGuideNotInAnAlert() async throws {
++        let failing = Locked(true)
++        let live = try LocalHTTPServer { request in
++            switch request.path {
++            case "/api/info": .json(Self.info)
++            case "/api/auth/me": .json(#"{"id":1,"username":"mark","role":"admin"}"#)
++            case "/api/library/categories":
++                failing.value ? .json(#"{"error":"Busy"}"#, status: 500) : .json(#"[{"id":"sport","sourceId":1,"name":"Sport","channelCount":3}]"#)
++            default: .json("{}")
++            }
++        }
++        defer { live.stop() }
++        let address = try ServerAddress(live.baseURL)
++        let keychain = KeychainStore()
++        try keychain.save(token: "fixture-token", for: address)
++        defer { try? keychain.remove(for: address) }
++        let model = AppModel()
++        model.serverText = live.baseURL
++        await model.restore()
++        XCTAssertTrue(model.loggedIn)
++        await model.retryCategories()
++        XCTAssertTrue(model.categoriesFailed)
++        XCTAssertNil(model.error, "no alert")
++        failing.value = false
++        await model.retryCategories()
++        XCTAssertFalse(model.categoriesFailed)
++        XCTAssertEqual(model.categories.map(\.name), ["Sport"])
++        failing.value = true
++        await model.retryCategories()
++        XCTAssertFalse(model.categoriesFailed, "the ones it has stay")
++        XCTAssertEqual(model.categories.map(\.name), ["Sport"])
++        XCTAssertNil(model.error)
++        await model.logout()
++    }
++
++    /// Before: a position kept on this device stayed for ever, long after its recording had gone.
++    func testSavedPositionsOfGoneRecordingsAreClearedOut() throws {
++        let name = "pigtv.positions.test"
++        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
++        defaults.removePersistentDomain(forName: name)
++        defer { defaults.removePersistentDomain(forName: name) }
++        for key in ["pigtv.resume.ab.1", "pigtv.resume.ab.2", "pigtv.resume.ab.3", "pigtv.resume.cd.2"] { defaults.set(60.0, forKey: key) }
++        RecordingResume.setPending(90, resumeKey: "pigtv.resume.ab.2", defaults: defaults)
++        RecordingResume.clearOld(like: "pigtv.resume.ab.1", kept: [1, 3], defaults: defaults)
++        XCTAssertEqual(defaults.double(forKey: "pigtv.resume.ab.1"), 60)
++        XCTAssertNil(defaults.object(forKey: "pigtv.resume.ab.2"))
++        XCTAssertEqual(defaults.double(forKey: "pigtv.resume.ab.3"), 60)
++        XCTAssertEqual(defaults.double(forKey: "pigtv.resume.cd.2"), 60, "another account's or server's")
++        XCTAssertEqual(RecordingResume.pending("pigtv.resume.ab.2", defaults: defaults)?.position, 90, "still to be sent")
++    }
++
+     // MARK: Review of 205 (M2): the note's Try again retries the attempt that failed
+ 
+     func testTryAgainRetriesTheAttemptThatFailedAndOnlyWhereItCanHelp() async throws {
+-- 
+2.43.0
+

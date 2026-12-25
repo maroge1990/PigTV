@@ -1,0 +1,304 @@
+From 8913b7e30b9cee4962f0159232869dd7996ec9fa Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:30:53 +0000
+Subject: [PATCH 12/18] Player: Picture in Picture stays through a reconnect
+
+The player's view was taken away while the stream reconnected, and Picture in Picture with it. On touch the view now stays
+under the Reconnecting card, and its last picture until the new stream's while Picture in Picture shows it.
+
+Refs maroge1990/PigTV#616
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ PigKit/Sources/PigKit/ContentView.swift     | 53 +++++++++++----------
+ PigKit/Sources/PigState/PlaybackModel.swift | 14 ++++--
+ PigTVTests/BrandRulesTests.swift            |  4 +-
+ PigTVTests/PlayerCoverTests.swift           | 44 +++++++++++++++++
+ PigTVTests/PlayerTuningCardTests.swift      | 18 +++++--
+ docs/ARCHITECTURE.md                        |  2 +-
+ 6 files changed, 101 insertions(+), 34 deletions(-)
+
+diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
+index 42028e1..4887b23 100644
+--- a/PigKit/Sources/PigKit/ContentView.swift
++++ b/PigKit/Sources/PigKit/ContentView.swift
+@@ -440,28 +440,17 @@ struct PlayerScreen: View {
+                             .pigPrimaryButton().playerStateFocus($stateFocus)
+                     }
+                 }
+-            } else if playback.reconnecting {
+-                // Build 29: the tuning card on iOS too.
+-                VStack(spacing: PigSpacing.l) {
+-                    TuningCard(playback: playback, browse: app.browse, sportEventID: app.sportPlay?.eventID,
+-                               message: "Reconnecting…")
+-                        .tuningCardFocus($stateFocus)
+-                    if TuningCardContent.showsClose {
+-                        Button(PageWords.closePlayer) { dismiss() }.playerStateFocus($stateFocus)
+-                    }
+-                }
+-                .environment(\.colorScheme, .dark)
+-                #if os(tvOS)
+-                .onExitCommand { dismiss() }
+-                #endif
+             } else {
+                 // #349: one layer from the resolve until the first picture. The player is installed underneath once
+                 // `ready` (#6: it loads there while the HDMI mode switches and the first segments arrive), and the one
+                 // tuning card stays above it with the same identity, so it is not rebuilt (a second "Tuning…" screen,
+                 // its slow hint's clock restarted) when `ready` flips. The card owns the remote (Close, Menu) until the
+                 // picture shows (1.12.0, T17: on Apple TV the card itself holds the focus and Menu closes; no Close).
++                // The same card says "Reconnecting…"; on touch the player stays underneath it (PigTV #616).
++                let tuning = PlayerScreenLayers.showsTuningCard(ready: playback.ready, hasPlayed: playback.hasPlayed,
++                                                                reconnecting: playback.reconnecting)
+                 ZStack {
+-                    if playback.ready {
++                    if PlayerScreenLayers.showsPlayer(ready: playback.ready, reconnecting: playback.reconnecting) {
+                         Group {
+                             #if os(tvOS)
+                             CustomPlayerView(playback: playback, app: app) { app.closePlayer(playback) }
+@@ -469,22 +458,23 @@ struct PlayerScreen: View {
+                                 // (it takes focus then).
+                                 .disabled(!playback.hasPlayed)
+                             #else
+-                            touchPlayer
++                            touchPlayer(controls: !tuning)
+                                 // #349: the card's Close is the only one: the player under it takes no touch until the
+                                 // picture shows (its controls are drawn from then, `touchPlayer`).
+-                                .allowsHitTesting(playback.hasPlayed)
++                                .allowsHitTesting(!tuning)
++                                .accessibilityHidden(tuning)
+                             #endif
+                         }
+                         .overlay(alignment: .top) {
+-                            if playback.hasPlayed, playback.buffering { BufferingPill().allowsHitTesting(false) }
++                            if !tuning, playback.buffering { BufferingPill().allowsHitTesting(false) }
+                         }
+                     }
+-                    if PlayerScreenLayers.showsTuningCard(ready: playback.ready, hasPlayed: playback.hasPlayed) {
++                    if tuning {
+                         ZStack {
+                             Color.pigMediaCanvas.ignoresSafeArea()
+                             VStack(spacing: PigSpacing.l) {
+                                 TuningCard(playback: playback, browse: app.browse, sportEventID: app.sportPlay?.eventID,
+-                                           message: "Tuning…")
++                                           message: playback.reconnecting ? "Reconnecting…" : "Tuning…")
+                                     .tuningCardFocus($stateFocus)
+                                 // 1.12.0 (T17, TC4): Apple TV has no Close player here (Menu/Back closes the player);
+                                 // touch keeps it.
+@@ -560,12 +550,13 @@ struct PlayerScreen: View {
+         // #132: an installed player with no picture yet shows the tuning card, which claims focus (its Close
+         // on touch; 1.12.0, T17: the card itself on Apple TV). #349: the same
+         // card as while resolving, so the claim is made once.
+-        return PlayerScreenLayers.showsTuningCard(ready: playback.ready, hasPlayed: playback.hasPlayed) ? "tuning" : "ready"
++        return PlayerScreenLayers.showsTuningCard(ready: playback.ready, hasPlayed: playback.hasPlayed, reconnecting: false)
++            ? "tuning" : "ready"
+     }
+ 
+     #if os(iOS)
+     /// The picture (AVKit, with its own controls off) and PigTV's controls over it (build 31).
+-    private var touchPlayer: some View {
++    private func touchPlayer(controls: Bool) -> some View {
+         ZStack {
+             NativePlayer(player: playback.player, pip: pip, onClosed: { app.closePlayer(playback) })
+                 .ignoresSafeArea()
+@@ -582,7 +573,7 @@ struct PlayerScreen: View {
+                 .accessibilityLabel("Video")
+                 .accessibilityHint("Shows or hides the player controls")
+             // #349: no controls under the tuning card (its Close is the only one) until the picture shows.
+-            if padChrome.visible, playback.hasPlayed, let browse = app.browse {
++            if padChrome.visible, controls, let browse = app.browse {
+                 PadLivePlayerChrome(playback: playback, app: app, browse: browse, pip: pip, slim: !padPlayer, state: $padChrome,
+                                     close: { dismiss() }, touch: { lastInput = Date() })
+                     .transition(.opacity)
+@@ -606,9 +597,21 @@ struct PlayerScreen: View {
+ }
+ 
+ /// #349: the player screen's tuning layer (pure, `PlayerTuningCardTests`): one tuning card from the resolve until the
+-/// first picture, whether or not the item is installed underneath yet.
++/// first picture, whether or not the item is installed underneath yet, and while the stream reconnects.
+ nonisolated enum PlayerScreenLayers {
+-    static func showsTuningCard(ready: Bool, hasPlayed: Bool) -> Bool { !(ready && hasPlayed) }
++    static func showsTuningCard(ready: Bool, hasPlayed: Bool, reconnecting: Bool) -> Bool { reconnecting || !(ready && hasPlayed) }
++
++    /// PigTV #616: on touch the player stays while the stream reconnects. Its view owns Picture in Picture, which closed for
++    /// good each time the stream had to reconnect. The Apple TV's is put in again with the new stream.
++    static func showsPlayer(ready: Bool, reconnecting: Bool, touch: Bool = PlayerScreenLayers.touch) -> Bool {
++        reconnecting ? touch : ready
++    }
++
++    #if os(iOS)
++    static let touch = true
++    #else
++    static let touch = false
++    #endif
+ }
+ 
+ 
+diff --git a/PigKit/Sources/PigState/PlaybackModel.swift b/PigKit/Sources/PigState/PlaybackModel.swift
+index 491e15a..42adfc0 100644
+--- a/PigKit/Sources/PigState/PlaybackModel.swift
++++ b/PigKit/Sources/PigState/PlaybackModel.swift
+@@ -1163,7 +1163,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         let failedURL = currentURL
+         let failedStrategy = currentStrategy
+         let failedContext = eventContext
+-        clearItem()
++        clearItem(reconnecting: true)
+         // Build 27: two device errors have a known cure, tried once instead of
+         // (and counting as) a recovery. Never forced, never repeated.
+         if let fallback = PlaybackFallback.for(errorCodes), canRecover {
+@@ -1209,6 +1209,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+             scheduleRecovery(after: 0, session: failedSession)
+         } else {
+             reconnecting = false
++            player.replaceCurrentItem(with: nil) // no picture is coming (`clearItem`)
+             error = hasPlayed ? "The stream ended. Try again to reconnect." : "This channel couldn’t start playing. Try again, or choose another channel."
+             canRetry = true
+         }
+@@ -1273,7 +1274,9 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         return parts.url
+     }
+ 
+-    private func clearItem() {
++    /// PigTV #616: `reconnecting`, in Picture in Picture: the last picture stays in its window until the new stream's (an
++    /// empty player closes the window, and the play with it).
++    private func clearItem(reconnecting: Bool = false) {
+         // #37: a pause belongs to the item it paused
+         pausedAt = nil
+         pausedEdge = nil
+@@ -1303,7 +1306,12 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         recordingPrompt = nil
+         player.pause()
+         transportSeekQueue.reset()
+-        player.replaceCurrentItem(with: nil)
++        #if os(iOS)
++        let keepsPicture = reconnecting && PictureInPictureState.shared.active
++        #else
++        let keepsPicture = false
++        #endif
++        if !keepsPicture { player.replaceCurrentItem(with: nil) }
+         ready = false
+     }
+ 
+diff --git a/PigTVTests/BrandRulesTests.swift b/PigTVTests/BrandRulesTests.swift
+index 502c702..eeda0cb 100644
+--- a/PigTVTests/BrandRulesTests.swift
++++ b/PigTVTests/BrandRulesTests.swift
+@@ -463,7 +463,7 @@ final class BrandRulesTests: XCTestCase {
+     }
+ 
+     // 1.12.0 (item 4, T17; tuning-screen TC1, TC4): the tuning card draws no "Next" row, Apple TV has no Close player
+-    // under either of the player screen's tuning cards (the card holds the focus; Menu closes), and its text on the
++    // under the player screen's tuning card (the card holds the focus; Menu closes), and its text on the
+     // television is at least 23 pt (the badge's letters excepted). Behaviour: PlayerTuningCardTests.
+     func testTheTuningCardShowsTheGameAndNoNextOrCloseOnTheTelevision() throws {
+         let shared = try SourceFiles.text("PlayerShared.swift")
+@@ -473,7 +473,7 @@ final class BrandRulesTests: XCTestCase {
+         XCTAssertTrue(card.body.contains("TuningCardContent.make("), "the card's content comes from TuningCardContent")
+         let screen = try SourceFiles.text("ContentView.swift")
+         let cards = screen.components(separatedBy: "TuningCard(playback:").count - 1
+-        XCTAssertEqual(cards, 2, "the tuning and reconnecting cards")
++        XCTAssertEqual(cards, 1, "one card, tuning and reconnecting")
+         XCTAssertEqual(screen.components(separatedBy: "if TuningCardContent.showsClose {").count - 1, cards,
+                        "a Close player under a tuning card on Apple TV")
+         XCTAssertEqual(screen.components(separatedBy: ".tuningCardFocus($stateFocus)").count - 1, cards,
+diff --git a/PigTVTests/PlayerCoverTests.swift b/PigTVTests/PlayerCoverTests.swift
+index 0f96fa1..df9274c 100644
+--- a/PigTVTests/PlayerCoverTests.swift
++++ b/PigTVTests/PlayerCoverTests.swift
+@@ -135,6 +135,50 @@ final class PlayerCoverTests: XCTestCase {
+         }
+     }
+ 
++    #if os(iOS)
++    /// PigTV #616: a reconnect took the player's view away, and Picture in Picture with it. The same view now stays, and
++    /// while Picture in Picture shows, so does its last picture until the new stream's.
++    func testThePlayersViewStaysThroughAReconnect() async throws {
++        guard HLSFixture.isComplete else { throw XCTSkip("no fixture") }
++        let server = try FakePigTVServer()
++        defer { server.http.stop() }
++        let app = AppModel()
++        app.injectHomeFixture()
++        let browse = try XCTUnwrap(app.browse)
++        app.configureClientForTesting(try server.client(), browse: browse)
++        let window = try host(LivePlayerCover(app: app))
++        window.frame = window.windowScene?.screen.bounds ?? window.frame
++        defer { window.rootViewController = nil; window.isHidden = true }
++        app.beginPlayback(browse.asChannel(browse.guide[0]))
++        let playing = try XCTUnwrap(app.playback)
++        try await until { playing.hasPlayed }
++        func layerView() -> NativePlayer.LayerView? {
++            func find(_ view: UIView) -> NativePlayer.LayerView? {
++                view as? NativePlayer.LayerView ?? view.subviews.lazy.compactMap(find).first
++            }
++            return (window.windowScene?.windows ?? [window]).lazy.compactMap { find($0) }.first
++        }
++        try await until { layerView() != nil }
++        let view = try XCTUnwrap(layerView())
++        for inWindow in [false, true] {
++            PictureInPictureState.shared.set(active: inWindow)
++            defer { PictureInPictureState.shared.set(active: false) }
++            let item = try XCTUnwrap(playing.player.currentItem)
++            playing.playbackFailed(detail: "Synthetic stop")
++            XCTAssertTrue(playing.reconnecting)
++            XCTAssertEqual(playing.player.currentItem === item, inWindow)
++            try await Task.sleep(for: .milliseconds(100))
++            XCTAssertTrue(layerView() === view, "the same view while it reconnects")
++            try await until { !playing.reconnecting && playing.player.currentItem !== item }
++            XCTAssertFalse(playing.reconnecting)
++            XCTAssertNotNil(playing.player.currentItem)
++            XCTAssertTrue(layerView() === view, "and after it")
++            XCTAssertTrue(view.playerLayer.player === playing.player)
++        }
++        await app.endPlayback(playing)
++    }
++    #endif
++
+     /// Second Codex round of #613: a player whose window or page tree is taken away with the player still wanted ends its play
+     /// and releases its stream, as before.
+     func testAPlayerWhoseWindowGoesEndsItsPlay() async throws {
+diff --git a/PigTVTests/PlayerTuningCardTests.swift b/PigTVTests/PlayerTuningCardTests.swift
+index 0667511..7cf9a2c 100644
+--- a/PigTVTests/PlayerTuningCardTests.swift
++++ b/PigTVTests/PlayerTuningCardTests.swift
+@@ -16,9 +16,21 @@ import XCTest
+ // BrandRulesTests (`testTheTuningCardShowsTheGameAndNoNextOrCloseOnTheTelevision`).
+ final class PlayerTuningCardTests: XCTestCase {
+     func testOneTuningCardFromTheResolveToTheFirstPicture() {
+-        XCTAssertTrue(PlayerScreenLayers.showsTuningCard(ready: false, hasPlayed: false), "resolving")
+-        XCTAssertTrue(PlayerScreenLayers.showsTuningCard(ready: true, hasPlayed: false), "installed, no picture yet")
+-        XCTAssertFalse(PlayerScreenLayers.showsTuningCard(ready: true, hasPlayed: true), "the picture shows")
++        XCTAssertTrue(PlayerScreenLayers.showsTuningCard(ready: false, hasPlayed: false, reconnecting: false), "resolving")
++        XCTAssertTrue(PlayerScreenLayers.showsTuningCard(ready: true, hasPlayed: false, reconnecting: false), "installed, no picture yet")
++        XCTAssertFalse(PlayerScreenLayers.showsTuningCard(ready: true, hasPlayed: true, reconnecting: false), "the picture shows")
++    }
++
++    /// PigTV #616: the player's view, which owns Picture in Picture, went with every reconnect.
++    func testOnTouchThePlayerStaysUnderTheReconnectingCard() {
++        for ready in [false, true] {
++            XCTAssertTrue(PlayerScreenLayers.showsTuningCard(ready: ready, hasPlayed: true, reconnecting: true))
++            XCTAssertTrue(PlayerScreenLayers.showsPlayer(ready: ready, reconnecting: true, touch: true))
++            XCTAssertFalse(PlayerScreenLayers.showsPlayer(ready: ready, reconnecting: true, touch: false), "the Apple TV's")
++            for touch in [false, true] {
++                XCTAssertEqual(PlayerScreenLayers.showsPlayer(ready: ready, reconnecting: false, touch: touch), ready)
++            }
++        }
+     }
+ 
+     // MARK: T17 fixtures
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 0227b84..995e273 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -342,7 +342,7 @@ controls are not used for live play.
+   background while `AppModel.endPlayback` awaits release; clearing `ready` during exit cannot show the tuning card again.
+   A player closed on the tuning card goes at once, while its play waits for its resolve and release: that play is closing,
+   not one to switch from. A new play opens the player at once and resolves after that release (PigTV #613).
+-- **Player layering:** conflict/error/reconnecting states replace the player. **tvOS:** `CustomPlayerView` (`CustomPlayer.swift`) is the only player — `PlayerLayerView` video + one chrome layer switching between hidden / info / scrub / switcher (`channels`) / tracks, driven by in-view remote handlers and `PlayerRemoteInput` (1.3.0, above), no AVKit. **iOS/iPadOS:** `NativePlayer` (AVPlayerViewController with **`showsPlaybackControls = false`** since build 31, so it only draws the picture) + PigTV's touch controls (`PadLivePlayerChrome`, below). A1.2: the "Preparing…"/reconnecting states in `ContentView.swift`'s `PlayerScreen` show a `TuningCard` (channel `LogoTile`, name, current/next programme from cached guide data, a "Tuning…"/"Reconnecting…" spinner), not a bare `ProgressView` — **on iOS too since build 29**. Since 1.12.0 (item 4, T17, TC1-TC4; `TuningCardContent`, pure) the card has two contents with its rows in one order (identity, middle, timing, grey line, Tuning…, the slow-start line) and never "Next": a play from Sport whose game is in the cached Sport answer shows the competition badge and round, the teams' logos and names with the score (only where Live games would show it) or "v" (or an event and session), the live state in red (`TuningCardContent.isLive`: in play, at a break or on air before play) and the channel as the grey line; every other play shows the channel, the programme's art, title, start · bar · end and the episode. On the Apple TV nothing sits under the card: it holds the focus and Menu closes the player (`TuningCardContent.showsClose`); touch keeps Close. Tests `PlayerTuningCardTests`, `PlayerTuningUITests` (fixture `player-tuning` with `PIGTV_UI_TEST_TUNING_SPORT=1`).
++- **Player layering:** conflict and error states replace the player; while the stream reconnects the Apple TV's goes too, and the touch player stays under the card, because its view owns Picture in Picture (`PlayerScreenLayers`, #616). **tvOS:** `CustomPlayerView` (`CustomPlayer.swift`) is the only player — `PlayerLayerView` video + one chrome layer switching between hidden / info / scrub / switcher (`channels`) / tracks, driven by in-view remote handlers and `PlayerRemoteInput` (1.3.0, above), no AVKit. **iOS/iPadOS:** `NativePlayer` (AVPlayerViewController with **`showsPlaybackControls = false`** since build 31, so it only draws the picture) + PigTV's touch controls (`PadLivePlayerChrome`, below). A1.2: the "Preparing…"/reconnecting states in `ContentView.swift`'s `PlayerScreen` show a `TuningCard` (channel `LogoTile`, name, current/next programme from cached guide data, a "Tuning…"/"Reconnecting…" spinner), not a bare `ProgressView` — **on iOS too since build 29**. Since 1.12.0 (item 4, T17, TC1-TC4; `TuningCardContent`, pure) the card has two contents with its rows in one order (identity, middle, timing, grey line, Tuning…, the slow-start line) and never "Next": a play from Sport whose game is in the cached Sport answer shows the competition badge and round, the teams' logos and names with the score (only where Live games would show it) or "v" (or an event and session), the live state in red (`TuningCardContent.isLive`: in play, at a break or on air before play) and the channel as the grey line; every other play shows the channel, the programme's art, title, start · bar · end and the episode. On the Apple TV nothing sits under the card: it holds the focus and Menu closes the player (`TuningCardContent.showsClose`); touch keeps Close. Tests `PlayerTuningCardTests`, `PlayerTuningUITests` (fixture `player-tuning` with `PIGTV_UI_TEST_TUNING_SPORT=1`).
+ - **Shared player parts** (`PlayerShared.swift`, sizes in `PlayerMetrics`): `LogoTile`, `TuningCard`, `PlayerChannelRow`
+   (the TV's rows), `PlayerCommands` (Favourite and Record now, with their notices), `PlayerInfoText`, `PlayerChromeTimer`
+   and `AppModel.playerChannels` (the zap list, else the guide). Tests `PlayerSharedTests`. **Fixture:**
+-- 
+2.43.0
+

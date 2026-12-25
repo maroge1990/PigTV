@@ -1,0 +1,195 @@
+From 61747c3b18c3e0902a21bb64238e990ada79b35d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:25:28 +0000
+Subject: [PATCH 04/18] Player: closing a recording never takes the sound from
+ the next play
+
+A closed player gives the audio session back only after its place is saved or its stream is on its way out; a play started by
+then lost its sound. The session is now given back when the last player lets go of it.
+
+Refs maroge1990/PigTV#616
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ PigKit/Sources/PigState/PlaybackModel.swift   |  9 +---
+ .../Sources/PigState/PlayerAudioSession.swift | 35 ++++++++++++++
+ .../Sources/PlayerUI/RecordingPlayback.swift  | 16 ++-----
+ PigTVTests/PlayerAudioSessionTests.swift      | 48 +++++++++++++++++++
+ 4 files changed, 90 insertions(+), 18 deletions(-)
+ create mode 100644 PigKit/Sources/PigState/PlayerAudioSession.swift
+ create mode 100644 PigTVTests/PlayerAudioSessionTests.swift
+
+diff --git a/PigKit/Sources/PigState/PlaybackModel.swift b/PigKit/Sources/PigState/PlaybackModel.swift
+index d8d7100..d4f19e7 100644
+--- a/PigKit/Sources/PigState/PlaybackModel.swift
++++ b/PigKit/Sources/PigState/PlaybackModel.swift
+@@ -575,10 +575,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+                 firstPlayReported = false
+                 watchedSeconds = 0
+                 stalls = 0
+-                try await Task.detached(priority: .userInitiated) {
+-                    try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+-                    try AVAudioSession.sharedInstance().setActive(true)
+-                }.value
++                try await PlayerAudioSession.shared.use(by: id)
+                 guard !ended else { return }
+                 installItem(url: url, strategy: decision.strategy,
+                             mode: DisplayMode.make(videoMode: decision.videoMode, info: decision.info),
+@@ -1374,9 +1371,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+                 replaced = nil
+                 if await old.stop() != nil { adoptUnreleased(from: old) }
+             }
+-            await Task.detached(priority: .utility) {
+-                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+-            }.value
++            await PlayerAudioSession.shared.letGo(by: id)
+             if let sessionID {
+                 do { try await client.release(sessionID) }
+                 catch PigTVError.http(404) { /* session already expired */ }
+diff --git a/PigKit/Sources/PigState/PlayerAudioSession.swift b/PigKit/Sources/PigState/PlayerAudioSession.swift
+new file mode 100644
+index 0000000..6c4c8ae
+--- /dev/null
++++ b/PigKit/Sources/PigState/PlayerAudioSession.swift
+@@ -0,0 +1,35 @@
++import AVFoundation
++
++/// PigTV #616: the app's one audio session, shared by its players. A closed player lets go of it only after its last
++/// requests (its place saved, its stream), and another may have started playing by then: the session is given up when the
++/// last player that asked for it lets go. One change at a time, off the main thread (both calls can block).
++package actor PlayerAudioSession {
++    package static let shared = PlayerAudioSession()
++
++    private let activate: @Sendable () throws -> Void
++    private let deactivate: @Sendable () -> Void
++    private var players: Set<UUID> = []
++
++    /// `activate` and `deactivate`: tests count them.
++    package init(activate: @escaping @Sendable () throws -> Void = {
++        try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
++        try AVAudioSession.sharedInstance().setActive(true)
++    }, deactivate: @escaping @Sendable () -> Void = {
++        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
++    }) {
++        self.activate = activate
++        self.deactivate = deactivate
++    }
++
++    /// Before `player` plays, and again after an interruption took the session away.
++    package func use(by player: UUID) throws {
++        players.insert(player)
++        try activate()
++    }
++
++    /// `player` has stopped. Nothing for one that never asked.
++    package func letGo(by player: UUID) {
++        guard players.remove(player) != nil, players.isEmpty else { return }
++        deactivate()
++    }
++}
+diff --git a/PigKit/Sources/PlayerUI/RecordingPlayback.swift b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+index bdd0210..f2c07d1 100644
+--- a/PigKit/Sources/PlayerUI/RecordingPlayback.swift
++++ b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+@@ -61,6 +61,8 @@ final class RecordingPlayerModel: ObservableObject {
+     var markersBudget: Duration = .seconds(3)
+     private var lastSkipped: Int?
+     private var generation = UUID()
++    /// This player in `PlayerAudioSession`.
++    private let soundID = UUID()
+     private var lastServerSave: Double?
+     /// C-L: play a recording that is still being made from its start (its
+     /// live HLS playlist), switching to the finished file when that goes.
+@@ -258,10 +260,7 @@ final class RecordingPlayerModel: ObservableObject {
+                     guard !stopped else { return }
+                     url = try client.playbackURL(playback.url)
+                 }
+-                try await Task.detached(priority: .userInitiated) {
+-                    try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+-                    try AVAudioSession.sharedInstance().setActive(true)
+-                }.value
++                try await PlayerAudioSession.shared.use(by: soundID)
+                 try Task.checkCancellation()
+                 guard !stopped else { return }
+                 let item = AVPlayerItem(url: url)
+@@ -342,10 +341,7 @@ final class RecordingPlayerModel: ObservableObject {
+     /// again and carries on at the same position (`liveEnded`).
+     private func installLive(_ watch: RecordingWatch, generation: UUID) async throws {
+         let url = try client.playbackURL(watch.url)
+-        try await Task.detached(priority: .userInitiated) {
+-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+-            try AVAudioSession.sharedInstance().setActive(true)
+-        }.value
++        try await PlayerAudioSession.shared.use(by: soundID)
+         try Task.checkCancellation()
+         guard !stopped, self.generation == generation else { return }
+         let item = AVPlayerItem(url: url)
+@@ -929,9 +925,7 @@ final class RecordingPlayerModel: ObservableObject {
+         let send = savesToServer ? final.map { sendPosition($0) } : nil
+         await pending?.value
+         await send?.value
+-        await Task.detached(priority: .utility) {
+-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+-        }.value
++        await PlayerAudioSession.shared.letGo(by: soundID)
+     }
+ }
+ 
+diff --git a/PigTVTests/PlayerAudioSessionTests.swift b/PigTVTests/PlayerAudioSessionTests.swift
+new file mode 100644
+index 0000000..d6ffd20
+--- /dev/null
++++ b/PigTVTests/PlayerAudioSessionTests.swift
+@@ -0,0 +1,48 @@
++import XCTest
++@testable import PigState
++
++/// PigTV #616: closing one player never takes the sound from the next.
++final class PlayerAudioSessionTests: XCTestCase {
++    private final class Calls: @unchecked Sendable {
++        private let lock = NSLock()
++        private var made: [String] = []
++        func add(_ call: String) { lock.withLock { made.append(call) } }
++        var all: [String] { lock.withLock { made } }
++    }
++
++    func testAPlayerClosedLateLeavesTheSoundToTheNext() async throws {
++        let calls = Calls()
++        let session = PlayerAudioSession(activate: { calls.add("on") }, deactivate: { calls.add("off") })
++        let recording = UUID(), live = UUID()
++        try await session.use(by: recording)
++        try await session.use(by: live) // started while the recording's place is still being saved
++        await session.letGo(by: recording)
++        XCTAssertEqual(calls.all, ["on", "on"], "the live play keeps its sound")
++        await session.letGo(by: live)
++        XCTAssertEqual(calls.all, ["on", "on", "off"], "given back once nothing plays")
++    }
++
++    func testEachPlayerCountsOnce() async throws {
++        let calls = Calls()
++        let session = PlayerAudioSession(activate: { calls.add("on") }, deactivate: { calls.add("off") })
++        let player = UUID()
++        await session.letGo(by: player)
++        XCTAssertEqual(calls.all, [], "one that never played has nothing to give back")
++        try await session.use(by: player)
++        try await session.use(by: player) // Try again, or after a call
++        await session.letGo(by: player)
++        await session.letGo(by: player)
++        XCTAssertEqual(calls.all, ["on", "on", "off"])
++    }
++
++    /// Refused (a call is on): the play fails, and its close still gives the session back.
++    func testARefusedSessionIsStillGivenBack() async {
++        struct Refused: Error {}
++        let calls = Calls()
++        let session = PlayerAudioSession(activate: { throw Refused() }, deactivate: { calls.add("off") })
++        let player = UUID()
++        do { try await session.use(by: player); XCTFail("refused") } catch {}
++        await session.letGo(by: player)
++        XCTAssertEqual(calls.all, ["off"])
++    }
++}
+-- 
+2.43.0
+

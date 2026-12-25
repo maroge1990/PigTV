@@ -1,0 +1,130 @@
+From 910476b630a8513e5eab5319dcb5b3280c9bbbcf Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:28:37 +0000
+Subject: [PATCH 09/18] Player: closing never waits for the server
+
+The Apple TV's player stayed on screen, black, until the server had answered for the stream, and a game opened from the Top
+Shelf waited for a play already closed. The player closes at once and its play ends behind it, as on the iPad.
+
+Refs maroge1990/PigTV#616
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ PigKit/Sources/PigKit/ContentView.swift |  8 +++----
+ PigKit/Sources/PigState/AppModel.swift  | 16 ++++++++-----
+ PigTVTests/PlayerCoverTests.swift       | 32 +++++++++++++++++++++++++
+ 3 files changed, 45 insertions(+), 11 deletions(-)
+
+diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
+index ed3c422..42028e1 100644
+--- a/PigKit/Sources/PigKit/ContentView.swift
++++ b/PigKit/Sources/PigKit/ContentView.swift
+@@ -464,7 +464,7 @@ struct PlayerScreen: View {
+                     if playback.ready {
+                         Group {
+                             #if os(tvOS)
+-                            CustomPlayerView(playback: playback, app: app) { Task { await app.endPlayback(playback) } }
++                            CustomPlayerView(playback: playback, app: app) { app.closePlayer(playback) }
+                                 // #132: no remote input reaches the hidden player's actions until it shows a picture
+                                 // (it takes focus then).
+                                 .disabled(!playback.hasPlayed)
+@@ -516,9 +516,7 @@ struct PlayerScreen: View {
+             get: { playback.recordingPrompt != nil },
+             set: { if !$0 { playback.recordingPrompt = nil } }
+         ), presenting: playback.recordingPrompt) { prompt in
+-            Button("Stop playback for recording") {
+-                Task { await app.endPlayback(playback) }
+-            }
++            Button("Stop playback for recording") { app.closePlayer(playback) }
+             Button("Keep watching", role: .cancel) { playback.keepWatching(prompt) }
+         } message: { prompt in
+             Text("\(prompt.title) on \(prompt.channelName) is due to record. Stop playback to allow it? If you keep watching, the recording will wait for the stream.")
+@@ -569,7 +567,7 @@ struct PlayerScreen: View {
+     /// The picture (AVKit, with its own controls off) and PigTV's controls over it (build 31).
+     private var touchPlayer: some View {
+         ZStack {
+-            NativePlayer(player: playback.player, pip: pip, onClosed: { Task { await app.endPlayback(playback) } })
++            NativePlayer(player: playback.player, pip: pip, onClosed: { app.closePlayer(playback) })
+                 .ignoresSafeArea()
+             // A tap on the picture (anywhere not on a control) shows or hides
+             // the controls.
+diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
+index c6f618e..ac2fac4 100644
+--- a/PigKit/Sources/PigState/AppModel.swift
++++ b/PigKit/Sources/PigState/AppModel.swift
+@@ -631,18 +631,22 @@ final package class AppModel: ChangeSuppressing {
+     }
+ 
+     /// #232: the Sport tab's front page with the game as its hero (its card, with Watch and Record). Open pages close,
+-    /// and a player that is up is closed first the normal way (`endPlayback`, as its own close does). A game the next
++    /// and a player that is up is closed the normal way (`closePlayer`, as its own close does). A game the next
+     /// answer does not have leaves the hero as the server chose it.
+     package func showGame(_ id: String) {
+         guard let browse else { return }
+         cancelHandoff() // a Top Shelf play still waiting for pages to close loses to this newer link
+         NotificationCenter.default.post(name: .pigCloseCovers, object: nil)
+         presenter.dismiss()
+-        guard let playing = currentPlayback else { revealGame(id, in: browse); return }
+-        Task { [weak self] in
+-            await self?.endPlayback(playing)
+-            self?.revealGame(id, in: browse)
+-        }
++        if let shownPlayback { closePlayer(shownPlayback) }
++        revealGame(id, in: browse)
++    }
++
++    /// Closes the player at once and ends its play behind it (PigTV #616: the server can take up to half a minute to answer
++    /// for a stream; the Apple TV showed a black screen until then).
++    package func closePlayer(_ model: PlaybackModel) {
++        if currentPlayback === model { playerPresented = false }
++        Task { await endPlayback(model) }
+     }
+ 
+     /// #308: the live player's Start over: the play ends the normal way (as its own close), then `recording`, the one
+diff --git a/PigTVTests/PlayerCoverTests.swift b/PigTVTests/PlayerCoverTests.swift
+index b3c70cf..0f96fa1 100644
+--- a/PigTVTests/PlayerCoverTests.swift
++++ b/PigTVTests/PlayerCoverTests.swift
+@@ -103,6 +103,38 @@ final class PlayerCoverTests: XCTestCase {
+         }
+     }
+ 
++    /// PigTV #616: the player's own Close goes at once. Before, the Apple TV's cover stayed, black, until the server had
++    /// answered for the stream; a game opened from the Top Shelf waited for that too.
++    func testClosingDoesNotWaitForTheServer() async throws {
++        let server = try FakePigTVServer(routes: .init(answer: { request in
++            guard request.method == "DELETE" else { return nil }
++            var answer = LocalHTTPServer.Response.json(#"{"success":true}"#)
++            answer.delay = 3
++            return answer
++        }))
++        defer { server.http.stop() }
++        for byAGame in [false, true] {
++            let app = AppModel()
++            app.injectHomeFixture(sportFront: true)
++            let browse = try XCTUnwrap(app.browse)
++            app.configureClientForTesting(try server.client(), browse: browse)
++            app.beginPlayback(browse.asChannel(browse.guide[0]))
++            let playing = try XCTUnwrap(app.playback)
++            app.playerAppeared(playing)
++            playing.start()
++            try await until { playing.ready }
++            XCTAssertTrue(playing.ready, "control: it has a stream to release")
++            if byAGame { app.showGame("espn:football/nfl:401") } else { app.closePlayer(playing) }
++            XCTAssertFalse(app.playerPresented, "closed at once")
++            if byAGame { XCTAssertEqual(app.requestedTab, AppModel.homeLinkTab, "the game's page too") }
++            try await until { playing.stopping }
++            XCTAssertTrue(playing.stopping, "and its play ends behind it")
++            XCTAssertNotNil(app.playback, "control: the server has not answered yet")
++            for _ in 0..<100 where app.playback != nil { try await Task.sleep(for: .milliseconds(50)) }
++            XCTAssertNil(app.playback)
++        }
++    }
++
+     /// Second Codex round of #613: a player whose window or page tree is taken away with the player still wanted ends its play
+     /// and releases its stream, as before.
+     func testAPlayerWhoseWindowGoesEndsItsPlay() async throws {
+-- 
+2.43.0
+

@@ -1,0 +1,384 @@
+From 77b0f15940b0dc8ee875b05a1638f496942784e3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:23:56 +0000
+Subject: [PATCH 01/18] Player: Try again keeps your place in a recording,
+ whichever way it was opened
+
+Only a play resumed from its card carried on where it stopped: from a Sport card, Start again and Watch from start it began
+again at the start, and Play asked about Resume. A seek still on its way when it stops counts as the place.
+
+Refs maroge1990/PigTV#615
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ .../Sources/PlayerCore/RecordingPlace.swift   |  28 +++++
+ .../Sources/PlayerUI/RecordingPlayback.swift  |  51 ++++++--
+ PigTVTests/RecordingPlaceTests.swift          |  41 ++++++
+ PigTVTests/RecordingStopTests.swift           | 118 ++++++++++++++++++
+ docs/ARCHITECTURE.md                          |   3 +
+ docs/areas/player.md                          |   2 +-
+ 6 files changed, 230 insertions(+), 13 deletions(-)
+ create mode 100644 PigKit/Sources/PlayerCore/RecordingPlace.swift
+ create mode 100644 PigTVTests/RecordingPlaceTests.swift
+ create mode 100644 PigTVTests/RecordingStopTests.swift
+
+diff --git a/PigKit/Sources/PlayerCore/RecordingPlace.swift b/PigKit/Sources/PlayerCore/RecordingPlace.swift
+new file mode 100644
+index 0000000..a090a7a
+--- /dev/null
++++ b/PigKit/Sources/PlayerCore/RecordingPlace.swift
+@@ -0,0 +1,28 @@
++import Foundation
++
++/// PigTV #615: where a recording that stopped mid-play carries on. A seek the player has not reached yet counts: the clock
++/// still says the place it was leaving. Pure (`RecordingPlaceTests`).
++nonisolated package struct RecordingPlace: Equatable, Sendable {
++    /// The seek under way, until the picture plays at it.
++    private var aim: Double?
++    /// Seconds played since the seek without reaching it: it landed somewhere else, or was dropped.
++    private var elsewhere = 0
++
++    package init() {}
++
++    package mutating func sought(_ seconds: Double) {
++        guard seconds.isFinite else { return }
++        aim = max(0, seconds)
++        elsewhere = 0
++    }
++
++    /// The clock while the picture plays, about once a second.
++    package mutating func played(at seconds: Double) {
++        guard let aim else { return }
++        elsewhere += 1
++        if abs(seconds - aim) < 3 || elsewhere >= 5 { self.aim = nil }
++    }
++
++    /// Where to carry on, `clock` being what the player last said (nil: nothing usable).
++    package func stopped(at clock: Double?) -> Double { aim ?? clock ?? 0 }
++}
+diff --git a/PigKit/Sources/PlayerUI/RecordingPlayback.swift b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+index 6991215..91d53c9 100644
+--- a/PigKit/Sources/PlayerUI/RecordingPlayback.swift
++++ b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+@@ -94,6 +94,8 @@ final class RecordingPlayerModel: ObservableObject {
+     /// picture), kept until the recording plays: every Try again goes there and asks nothing. nil: nothing chosen, so a
+     /// start finds its own place. Never a position they have watched to.
+     private var startChoice: Double?
++    /// PigTV #615: where it carries on if it stops now, once it has played.
++    private var place = RecordingPlace()
+     private var liveRestarts = 0
+     private var liveEndObserver: NSObjectProtocol?
+     static let maxLiveRestarts = 3
+@@ -273,9 +275,7 @@ final class RecordingPlayerModel: ObservableObject {
+                     guard item.status == .failed else { return }
+                     Task { @MainActor [weak self] in
+                         guard let self, !self.stopped, self.generation == generation else { return }
+-                        self.player.pause()
+-                        self.error = "This recording couldn’t start playing. Try again in a moment."
+-                        self.canRetry = true
++                        self.fileFailed()
+                     }
+                 }
+                 player.replaceCurrentItem(with: item)
+@@ -392,13 +392,14 @@ final class RecordingPlayerModel: ObservableObject {
+     /// finished. A few times at most, then an error with Retry.
+     private func liveEnded(generation: UUID) {
+         guard watchingLive, !stopped, error == nil, self.generation == generation else { return }
+-        let position = clearPlayer() ?? startChoice ?? 0
++        let place = place // cleared with the player
++        let position = place.stopped(at: clearPlayer() ?? startChoice)
+         // #17: a live join that has not happened yet is tried again at the edge, not carried on at the start.
+         startChoice = liveJoinPending ? nil : position
+         watchingLive = false
+         liveRestarts += 1
+         guard liveRestarts <= Self.maxLiveRestarts else {
+-            error = "The recording stopped playing. Try again in a moment."
++            error = Self.stoppedText
+             canRetry = true
+             return
+         }
+@@ -484,9 +485,33 @@ final class RecordingPlayerModel: ObservableObject {
+         canRetry = true
+     }
+ 
+-    /// A seek the viewer makes before the first picture is where the recording is to begin from then on.
++    /// The recording's file failed: before its first picture it did not start, after it it stopped.
++    func fileFailed() {
++        guard !stopped, error == nil else { return }
++        if hasPlayed { stoppedPlaying(); return }
++        player.pause()
++        error = "This recording couldn’t start playing. Try again in a moment."
++        canRetry = true
++    }
++
++    /// PigTV #615: a recording that had played stopped: this play of it is over, and Try again carries on at the same place
++    /// with no question, whichever way it was opened.
++    private func stoppedPlaying() {
++        let place = place // cleared with the player
++        let final = clearPlayer()
++        startChoice = place.stopped(at: final)
++        if let final, savesToServer { sendPosition(final) }
++        error = Self.stoppedText
++        canRetry = true
++    }
++
++    static let stoppedText = "The recording stopped playing. Try again in a moment."
++
++    /// Where a seek of the viewer's goes: before the first picture, where the recording is to begin from then on; after it,
++    /// where it carries on if it stops before getting there.
+     private func aimStart(at seconds: Double) {
+-        guard !hasPlayed, seconds.isFinite else { return }
++        guard seconds.isFinite else { return }
++        guard !hasPlayed else { place.sought(seconds); return }
+         startChoice = max(0, seconds)
+         liveJoinPending = false
+     }
+@@ -527,11 +552,9 @@ final class RecordingPlayerModel: ObservableObject {
+         if let final, savesToServer {
+             sendPosition(final)
+         }
+-        // Codex validate of round 1 (medium): one resumed from the card carries on where it was, never from the
+-        // server's answer (which may say watched, and start it again).
+-        if resumeAt != nil, playedOnce, let final, final > 1 { continueAt = final }
+-        // #541: one that never played goes where the viewer chose, with no second Resume question.
+-        if let startChoice { continueAt = startChoice }
++        // #541, #615: where the viewer chose to begin, or where it stopped once it had played: never the server's answer
++        // (which may say watched, and start it again), and no second Resume question.
++        if let place = startChoice ?? final { continueAt = place }
+         started = false
+         lastSkipped = nil
+         start()
+@@ -539,6 +562,7 @@ final class RecordingPlayerModel: ObservableObject {
+ 
+     private func tick(_ seconds: Double) {
+         guard seconds.isFinite else { return }
++        if player.timeControlStatus == .playing { place.played(at: seconds) }
+         // Before the first picture the clock only says where a seek went, not what was watched (#541).
+         if hasPlayed, Int(seconds) % 5 == 0 { saveLocal(seconds) }
+         if hasPlayed, savesToServer, RecordingResume.dueForPeriodicSave(now: seconds, lastSaved: lastServerSave) {
+@@ -559,6 +583,7 @@ final class RecordingPlayerModel: ObservableObject {
+     func skipBreak(_ marker: CommercialBreak? = nil) {
+         guard let marker = marker ?? inBreak else { return }
+         lastSkipped = marker.id
++        aimStart(at: marker.endMs / 1000)
+         player.seek(to: CMTime(seconds: marker.endMs / 1000, preferredTimescale: 600))
+         inBreak = nil
+     }
+@@ -676,6 +701,7 @@ final class RecordingPlayerModel: ObservableObject {
+             startChoice = nil
+             liveJoinPending = true
+         }
++        if hasPlayed { aimStart(at: target) }
+         let undo = RecordingGoLive.undo(from: current, at: now)
+         goLiveUndo = undo
+         goLiveUndoTask?.cancel()
+@@ -791,6 +817,7 @@ final class RecordingPlayerModel: ObservableObject {
+         seekQueue.reset()
+         resumePrompt = nil
+         lastServerSave = nil
++        place = RecordingPlace()
+         inBreak = nil
+         clearGoLiveUndo()
+         ready = false
+diff --git a/PigTVTests/RecordingPlaceTests.swift b/PigTVTests/RecordingPlaceTests.swift
+new file mode 100644
+index 0000000..5801607
+--- /dev/null
++++ b/PigTVTests/RecordingPlaceTests.swift
+@@ -0,0 +1,41 @@
++import XCTest
++@testable import PlayerCore
++
++/// PigTV #615: where a recording that stopped mid-play carries on.
++final class RecordingPlaceTests: XCTestCase {
++    func testItCarriesOnWhereTheClockWas() {
++        var place = RecordingPlace()
++        XCTAssertEqual(place.stopped(at: 1_800), 1_800)
++        XCTAssertEqual(place.stopped(at: nil), 0)
++        place.played(at: 12)
++        XCTAssertEqual(place.stopped(at: 13), 13)
++    }
++
++    /// The seek had not landed (its part of the file never came): the clock still says the place it was leaving.
++    func testASeekThatHasNotLandedIsThePlace() {
++        var place = RecordingPlace()
++        place.sought(3_000)
++        XCTAssertEqual(place.stopped(at: 60), 3_000)
++        place.played(at: 61) // the old picture runs on while it seeks
++        XCTAssertEqual(place.stopped(at: 61), 3_000)
++        place.sought(-5)
++        XCTAssertEqual(place.stopped(at: 61), 0)
++    }
++
++    func testALandedSeekLeavesTheClock() {
++        var place = RecordingPlace()
++        place.sought(3_000)
++        place.played(at: 3_001)
++        XCTAssertEqual(place.stopped(at: 3_030), 3_030)
++    }
++
++    /// A seek that landed somewhere else does not pull a much later stop back to it.
++    func testASeekThatNeverLandsIsForgotten() {
++        var place = RecordingPlace()
++        place.sought(3_000)
++        for second in 60..<65 { place.played(at: Double(second)) }
++        XCTAssertEqual(place.stopped(at: 65), 65)
++        place.sought(.nan)
++        XCTAssertEqual(place.stopped(at: 65), 65)
++    }
++}
+diff --git a/PigTVTests/RecordingStopTests.swift b/PigTVTests/RecordingStopTests.swift
+new file mode 100644
+index 0000000..97b27ea
+--- /dev/null
++++ b/PigTVTests/RecordingStopTests.swift
+@@ -0,0 +1,118 @@
++import XCTest
++import AVFoundation
++@testable import PigBase
++@testable import PigState
++@testable import PlayerCore
++@testable import PlayerUI
++@testable import RecordingsCore
++
++/// A recording that stops, ends or is interrupted once it has played, with AVPlayer really playing the bundled fixture
++/// from a socket on 127.0.0.1 (as `RealPlaybackTests`).
++@MainActor
++final class RecordingStopTests: XCTestCase {
++    /// A 90 s recording in 45 two-second pieces, whose pieces from `arriving` on never arrive.
++    private final class File: @unchecked Sendable {
++        let arriving = Locked(Int.max)
++        static let pieces = 45
++
++        static var playlist: Data {
++            var text = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n"
++            for n in 0..<pieces {
++                if n % 3 == 0 { text += (n > 0 ? "#EXT-X-DISCONTINUITY\n" : "") + "#EXT-X-MAP:URI=\"fixture-init.mp4\"\n" }
++                text += "#EXTINF:2.000000,\npiece-\(n).m4s\n"
++            }
++            return Data((text + "#EXT-X-ENDLIST\n").utf8)
++        }
++
++        func answer(_ request: LocalHTTPServer.Request) -> LocalHTTPServer.Response? {
++            guard request.path.hasPrefix("/api/recordings/"),
++                  let name = request.path.split(separator: "/").last.map(String.init) else { return nil }
++            if name == "playback" {
++                return .json(#"{"url":"/api/recordings/4242/file.m3u8","container":"hls"}"#)
++            }
++            if name == "file.m3u8" { return .init(status: 200, contentType: HLSFixture.contentType(name), body: Self.playlist) }
++            guard name.hasPrefix("piece-"), let n = Int(name.dropFirst(6).dropLast(4)),
++                  let data = HLSFixture.contents["fixture-seg\(n % 3).m4s"] else { return nil }
++            return .init(status: 200, contentType: HLSFixture.contentType(name), body: data, delay: n >= arriving.value ? 120 : 0)
++        }
++    }
++
++    private var servers: [FakePigTVServer] = []
++    private var keys: [String] = []
++
++    override func setUp() async throws {
++        guard HLSFixture.isComplete else { throw XCTSkip("no fixture") }
++    }
++
++    override func tearDown() async throws {
++        servers.forEach { $0.http.stop() }
++        servers = []
++        keys.forEach(UserDefaults.standard.removeObject(forKey:))
++        keys = []
++    }
++
++    private func server(_ file: File, position: String = #"{"position_sec":0,"watched":false}"#,
++                        watch: (@Sendable (Int) -> LocalHTTPServer.Response)? = nil) throws -> FakePigTVServer {
++        let server = try FakePigTVServer(watch: watch, position: .json(position), routes: .init(answer: { request in
++            request.method == "GET" ? file.answer(request) : nil
++        }))
++        servers.append(server)
++        if let key = try server.client().localResumeKey(4242) {
++            keys.append(key)
++            UserDefaults.standard.removeObject(forKey: key)
++        }
++        return server
++    }
++
++    private func recording(_ status: String = "completed") throws -> Recording {
++        try JSONDecoder().decode(Recording.self, from: Data(
++            #"{"id":4242,"title":"Harness","status":"\#(status)","watch_live":\#(status == "recording"),"duration_sec":90}"#.utf8))
++    }
++
++    private func waitFor(_ what: String, timeout: TimeInterval = 20, _ condition: () -> Bool,
++                         file: StaticString = #filePath, line: UInt = #line) async throws {
++        let deadline = Date().addingTimeInterval(timeout)
++        while Date() < deadline {
++            if condition() { return }
++            try await Task.sleep(for: .milliseconds(50))
++        }
++        XCTFail("Timed out after \(timeout) s waiting for \(what)", file: file, line: line)
++        throw XCTSkip("timed out")
++    }
++
++    private func clock(_ playback: RecordingPlayerModel) -> Double { playback.player.currentTime().seconds }
++
++    private static let finished = #"{"error":"Recording is finished: play it instead","finished":true}"#
++
++    /// PigTV #615: only a play resumed from its card carried on where it was: a Sport card's, Start again and Watch from
++    /// start began again at the start, and Play asked about Resume. Every way in now carries on at the same place.
++    func testTryAgainCarriesOnWhicheverWayItWasOpened() async throws {
++        let ways: [(String, (Recording, APIClient) -> RecordingPlayerModel)] = [
++            ("Play", { RecordingPlayerModel(recording: $0, client: $1) }),
++            ("a Sport card, or Start again", { RecordingPlayerModel(recording: $0, client: $1, fromBeginning: true) }),
++            ("Watch from start, finished since", { RecordingPlayerModel(recording: $0, client: $1, fromStart: true) }),
++            ("Resume on the card", { RecordingPlayerModel(recording: $0, client: $1, resumeAt: 20) }),
++        ]
++        for (way, open) in ways {
++            // The server's answer would be asked about (20 s), were it used again.
++            let server = try server(File(), position: #"{"position_sec":20,"watched":false}"#,
++                                    watch: { _ in .json(Self.finished, status: 409) })
++            let playback = open(try recording(), try server.client())
++            playback.autoSkip = false
++            playback.start()
++            try await waitFor("\(way): the start") { playback.hasPlayed || playback.resumePrompt != nil }
++            if playback.resumePrompt != nil { playback.chooseResume(false) }
++            try await waitFor("\(way): playing") { playback.hasPlayed && playback.timeline() != nil }
++            playback.seek(toTime: 50)
++            try await waitFor("\(way): past 50 s") { self.clock(playback) > 50.2 }
++            playback.fileFailed()
++            XCTAssertEqual(playback.error, RecordingPlayerModel.stoppedText, "\(way): it had started")
++            XCTAssertTrue(playback.canRetry, way)
++            playback.retry()
++            try await waitFor("\(way): playing again") { playback.hasPlayed || playback.resumePrompt != nil }
++            XCTAssertNil(playback.resumePrompt, "\(way): no question")
++            XCTAssertGreaterThan(clock(playback), 47, "\(way): at the same place")
++            await playback.stop()
++        }
++    }
++}
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 2db59da..f0f70da 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -441,6 +441,9 @@ controls are not used for live play.
+ 
+ - **Recordings on tvOS (A4.3, build 21): one player.** `RecordingPlayerScreen` shows `RecordingPlayerView` (`RecordingPlayer.swift`) once ready: `PlayerLayerView` video plus (since 1.3.0, #378) the glass info card, scrub strip and floating pills of `PlayerTVViews.swift` with Apple's transport (see Player); before that a recording overlay: channel and date, title, scrub bar with elapsed and remaining, Left/Right ±15 s, Play/Pause, a **Skip break** pill while inside a break and the info is hidden (Select skips; with the info up it is on the bar, #58), an **Auto-skip breaks** toggle in the row (only when the recording has breaks), Back hides chrome then closes. `RecordingPlayerModel` keeps lifecycle, resume and markers, and gains `timeline()` (`RecordingTimeline`, pure, in `DVRModels.swift`), `skip`, `togglePause` and display criteria (from the asset's `preferredDisplayCriteria`, applied whenever that load finishes and never awaited before playing — build 27 — since a bare layer does not switch HDR/frame rate). The tvOS `AVPlayerViewController` path (contextual action / transport-bar menu) is deleted. **iOS keeps AVKit** (`RecordingNativePlayer`, iOS only) for recordings, because touch scrubbing is AVKit's strength. Only a completed recording plays (`Recording.playLabel`).
+ 
++- **A recording that stops once it has played (PigTV #615).** Try again carries on at the same place with no Resume
++  question, whichever way it was opened (`RecordingPlayerModel.stoppedPlaying`; the place is `RecordingPlace`: the clock,
++  or a seek the player had not reached yet). Tests `RecordingStopTests`, `RecordingPlaceTests`.
+ - **Offline downloads (Apple 420, server 0926, #374; iPad and iPhone only).** A finished recording's page has
+   **Download** (`RecordingDownloadButton`): `RecordingDownloads` (one background `URLSession`,
+   `au.markrogers.PigTV.recording-downloads`, Wi-Fi only) asks the server to prepare the same MP4 Play uses
+diff --git a/docs/areas/player.md b/docs/areas/player.md
+index c2f430b..64aae6b 100644
+--- a/docs/areas/player.md
++++ b/docs/areas/player.md
+@@ -26,7 +26,7 @@ by itself). New playback code gets a test in `RealPlaybackTests`. Always the Cod
+ - Controls: `PlayerTVModelTests`, `PadPlayerModelTests`, `PlayerPhoneTests`, `PlayerButtonsTests`, `LiveViewingTests`, `PlayerSharedTests`, `PlayerRowPanelTests`, `PlayerGamesTests`
+ - Tracks and quality: `PlayerTrackKeyTests`, `PlayerQualityListTests`, `StreamInfoTests`
+ - Tuning, display, turning: `PlayerTuningCardTests`, `PlayerCoverTests`, `DisplayMode*Tests`, `OrientationLockTests`
+-- Recordings: `RecordingResumeTests`, `RecordingThumbnailsTests`; warming: `ChannelWarmerTests`
++- Recordings: `RecordingStopTests` (stopping, ending), `RecordingPlaceTests`, `RecordingResumeTests`, `RecordingThumbnailsTests`; warming: `ChannelWarmerTests`
+ 
+ **Screen tests:** `PlayerButtonsUITests`, `PlayerTuning*UITests`, `PlayerSlowStartUITests`, `PadPlayerUITests`, `TouchPlayerButtonsUITests`,
+ `OutsidePlayUITests`, `ReturnFromBackgroundUITests`.
+-- 
+2.43.0
+

@@ -1,0 +1,76 @@
+From 75bfb6654ab71dab65defcf625884bc06dea87bd Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 04:48:39 +0000
+Subject: [PATCH 17/17] Sport: what a press can't do is said once, also when
+ the game's broadcast has ended
+
+A started game whose channel has finished showing it did nothing when pressed, as one with no channel did.
+
+Refs maroge1990/PigTV#623, maroge1990/PigTV#652
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVi6Fd3uJXCQXi552t
+---
+ PigKit/Sources/SportCore/SportFrontModels.swift | 7 ++++---
+ PigKit/Sources/SportUI/SportGameCard.swift      | 4 ++--
+ PigTVTests/SportStartGapTests.swift             | 3 +++
+ 3 files changed, 9 insertions(+), 5 deletions(-)
+
+diff --git a/PigKit/Sources/SportCore/SportFrontModels.swift b/PigKit/Sources/SportCore/SportFrontModels.swift
+index 7de3bc0..46259d4 100644
+--- a/PigKit/Sources/SportCore/SportFrontModels.swift
++++ b/PigKit/Sources/SportCore/SportFrontModels.swift
+@@ -535,10 +535,11 @@ nonisolated package enum SportCardRules {
+         return select(event, now: now)
+     }
+ 
+-    /// PigTV#652: a game past its start that no channel lists: nothing to watch, and Record needs a start still to come.
++    /// PigTV#652: a game past its start that no channel lists, or whose broadcast has ended: nothing to watch, and Record
++    /// needs a start still to come.
+     package static func startedUnlisted(_ game: SportsGame, now: Date) -> Bool {
+-        !game.terminal && !SportFrontText.isNextRound(game) && SportFrontText.event(game) == nil
+-            && game.start <= now.timeIntervalSince1970 * 1000
++        !game.terminal && !SportFrontText.isNextRound(game) && game.start <= now.timeIntervalSince1970 * 1000
++            && (SportFrontText.event(game).map { select($0, now: now) == .none } ?? true)
+     }
+     package static let startedUnlistedWords = "There is no channel to watch this game on right now."
+ 
+diff --git a/PigKit/Sources/SportUI/SportGameCard.swift b/PigKit/Sources/SportUI/SportGameCard.swift
+index 203f074..21089c5 100644
+--- a/PigKit/Sources/SportUI/SportGameCard.swift
++++ b/PigKit/Sources/SportUI/SportGameCard.swift
+@@ -169,7 +169,7 @@ package enum SportGamePress {
+         case .none:
+             // PigTV#652: nothing to watch, and too late to set to record: say so (before, a press did nothing).
+             if SportCardRules.startedUnlisted(game, now: Date()) {
+-                app.presenter.tell("\(game.title): \(SportCardRules.startedUnlistedWords)")
++                app.presenter.answer("\(game.title): \(SportCardRules.startedUnlistedWords)")
+             }
+         }
+     }
+@@ -210,7 +210,7 @@ package enum SportGamePress {
+     /// PigTV#623: the recordings list could not be read at the press, so nothing plays: say so (before, a press did nothing).
+     static func tellUnread(_ app: AppModel, _ browse: BrowseModel) {
+         guard !browse.isRetired, app.browse === browse else { return }
+-        app.presenter.tell(unreadWords)
++        app.presenter.answer(unreadWords)
+     }
+ 
+     /// How old the recordings list may be when a finished game's card is pressed.
+diff --git a/PigTVTests/SportStartGapTests.swift b/PigTVTests/SportStartGapTests.swift
+index 014ede0..5cc1e6a 100644
+--- a/PigTVTests/SportStartGapTests.swift
++++ b/PigTVTests/SportStartGapTests.swift
+@@ -69,6 +69,9 @@ final class SportStartGapTests: XCTestCase {
+             SportCardRules.startedUnlisted(try XCTUnwrap(front.games.first), now: SportFrontText.date(front.now))
+         }
+         XCTAssertTrue(try says(front("scheduled", started: 9, channel: false)))
++        XCTAssertTrue(try says(front("scheduled", started: 9, change: {
++            $0["channels"] = [["sourceId": 1, "id": "pos_1", "name": "ESPN HD", "start": 1_000, "end": 2_000]]
++        })), "its broadcast has ended")
+         XCTAssertFalse(try says(front("scheduled", started: -9, channel: false)), "Record when it's listed")
+         XCTAssertFalse(try says(front("scheduled", started: 9)), "Watch")
+         XCTAssertFalse(try says(front("finished", started: 200, channel: false)), "its recording")
+-- 
+2.43.0
+

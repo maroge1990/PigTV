@@ -1,0 +1,335 @@
+From 628e42ed4595c13229a0bdd1318ed4217e7b8e56 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:24:58 +0000
+Subject: [PATCH 03/18] Player: close when a recording ends
+
+Mark's choice, 24 Dec 2026: a finished recording that plays to its end closes the player, back to the page it came from, its
+place sent first. One still being made stays open; one that breaks off is a stop. Its last 30 s are never offered as Resume.
+
+Refs maroge1990/PigTV#628
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ .../PigBase/RecordingActions+PigBase.swift    |   2 +-
+ .../PigBase/RecordingResume+PigBase.swift     |  12 ++
+ .../Sources/PlayerUI/RecordingPlayback.swift  |  29 ++++-
+ .../PlayerUI/RecordingTouchChrome.swift       |   2 +
+ PigTVTests/RealPlaybackTests.swift            |   4 +-
+ PigTVTests/RecordingResumeTests.swift         |  11 ++
+ PigTVTests/RecordingStopTests.swift           | 103 +++++++++++++++++-
+ docs/ARCHITECTURE.md                          |   5 +
+ 8 files changed, 163 insertions(+), 5 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/RecordingActions+PigBase.swift b/PigKit/Sources/PigBase/RecordingActions+PigBase.swift
+index f938726..9dbd042 100644
+--- a/PigKit/Sources/PigBase/RecordingActions+PigBase.swift
++++ b/PigKit/Sources/PigBase/RecordingActions+PigBase.swift
+@@ -23,7 +23,7 @@ nonisolated package enum RecordingActions {
+     package static func start(_ item: Recording, progress: RecordingProgress) -> Start {
+         guard !progress.watched, let position = item.position_sec,
+               RecordingResume.prompt(position: position, watched: false) != nil else { return .fromStart }
+-        if let duration = item.duration_sec, duration > 0, position >= duration - 30 { return .fromStart }
++        if RecordingResume.atEnd(position: position, of: item.duration_sec) { return .fromStart }
+         return .ask(position: position)
+     }
+ 
+diff --git a/PigKit/Sources/PigBase/RecordingResume+PigBase.swift b/PigKit/Sources/PigBase/RecordingResume+PigBase.swift
+index 9364401..af092e3 100644
+--- a/PigKit/Sources/PigBase/RecordingResume+PigBase.swift
++++ b/PigKit/Sources/PigBase/RecordingResume+PigBase.swift
+@@ -107,6 +107,18 @@ nonisolated package enum RecordingResume {
+         return position
+     }
+ 
++    /// Whether a saved position is the recording's end (its last 30 s): nothing is left to resume.
++    package static func atEnd(position: Double, of duration: Double?) -> Bool {
++        guard let duration, duration > 0 else { return false }
++        return position >= duration - 30
++    }
++
++    /// PigTV #628: whether a play that says it reached its end did, or broke off short of the file's own length.
++    package static func reachedEnd(clock: Double, duration: Double) -> Bool {
++        guard duration.isFinite, clock.isFinite else { return true }
++        return clock >= duration - 5
++    }
++
+     /// "1:05:09" / "12:03".
+     package static func clock(_ seconds: Double) -> String {
+         let total = max(0, Int(seconds.rounded()))
+diff --git a/PigKit/Sources/PlayerUI/RecordingPlayback.swift b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+index 8648e96..bdd0210 100644
+--- a/PigKit/Sources/PlayerUI/RecordingPlayback.swift
++++ b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+@@ -35,6 +35,8 @@ final class RecordingPlayerModel: ObservableObject {
+     /// PigTV #614: once it has played, it has been waiting for more of the recording for `bufferingAfter` seconds.
+     @Published private(set) var buffering = false
+     @Published private(set) var error: String?
++    /// PigTV #628: it played to its end; the screen closes, back to the page it came from.
++    @Published private(set) var finished = false
+     @Published private(set) var preparing = false
+     @Published private(set) var canRetry = false
+     @Published private(set) var inBreak: CommercialBreak?
+@@ -288,6 +290,7 @@ final class RecordingPlayerModel: ObservableObject {
+                 // PigTV #614: the server went away, or the file broke off, once some of it had arrived: the item itself does
+                 // not fail then.
+                 onEnd(AVPlayerItem.failedToPlayToEndTimeNotification, of: item, generation: generation) { $0.fileFailed() }
++                onEnd(AVPlayerItem.didPlayToEndTimeNotification, of: item, generation: generation) { $0.playedToEnd() }
+                 player.replaceCurrentItem(with: item)
+                 PigTVSignpost.eventWhenPlaying("RecordingPlaying", player)
+                 // Where to resume: the server's position or (when that request
+@@ -315,7 +318,9 @@ final class RecordingPlayerModel: ObservableObject {
+                         await RecordingResume.replay(pending, resumeKey: resumeKey) { await client.sendRecordingPosition(id: id, seconds: $0) }
+                     }
+                 }
+-                if let at = RecordingResume.prompt(position: known.position, watched: known.watched, fromBeginning: fromBeginning) {
++                // PigTV #628: one that played to its end begins again, also where only this device knows (offline).
++                let watched = known.watched || RecordingResume.atEnd(position: known.position, of: recording.duration_sec)
++                if let at = RecordingResume.prompt(position: known.position, watched: watched, fromBeginning: fromBeginning) {
+                     resumePrompt = at
+                     ready = true
+                     return
+@@ -354,6 +359,7 @@ final class RecordingPlayerModel: ObservableObject {
+         onEnd(AVPlayerItem.failedToPlayToEndTimeNotification, of: item, generation: generation) {
+             $0.liveEnded(generation: generation)
+         }
++        onEnd(AVPlayerItem.didPlayToEndTimeNotification, of: item, generation: generation) { $0.livePlayedToEnd(generation: generation) }
+         watchingLive = true
+         player.replaceCurrentItem(with: item)
+         PigTVSignpost.eventWhenPlaying("RecordingPlaying", player)
+@@ -539,6 +545,26 @@ final class RecordingPlayerModel: ObservableObject {
+         canRetry = true
+     }
+ 
++    /// PigTV #628: a finished recording that plays to its end closes the player. Its place, the end, is saved as it pauses
++    /// there and again as the screen goes (`stop`), before the page is told. One that ended short of its length broke off.
++    private func playedToEnd() {
++        guard error == nil, let item = player.currentItem else { return }
++        if RecordingResume.reachedEnd(clock: item.currentTime().seconds, duration: item.duration.seconds) { finished = true }
++        else { fileFailed() }
++    }
++
++    /// PigTV #628: watched while it was being made, up to the end of what it has: over only if the server says it has
++    /// finished. While it is still being made the player stays, as it does when the viewer has gone back meanwhile.
++    private func livePlayedToEnd(generation: UUID) {
++        let client = client, id = recording.id
++        Task { [weak self] in
++            guard case .finished? = try? await client.recordingWatch(id: id, timeout: 10) else { return }
++            guard let self, !self.stopped, self.generation == generation, self.error == nil, let item = self.player.currentItem,
++                  RecordingResume.reachedEnd(clock: item.currentTime().seconds, duration: item.duration.seconds) else { return }
++            self.finished = true
++        }
++    }
++
+     /// PigTV #615: a recording that had played stopped: this play of it is over, and Try again carries on at the same place
+     /// with no question, whichever way it was opened.
+     private func stoppedPlaying() {
+@@ -991,6 +1017,7 @@ package struct RecordingPlayerScreen: View {
+             model.start()
+             #endif
+         }
++        .onReceive(model.$finished) { if $0 { dismiss() } }
+         .onDisappear { cover(false); Task { await model.stop(); onClose?() } }
+         .environment(\.pigCoveredByPlayer, false) // inside the player, whileVisible work keeps running
+         .forcesLandscapeOnPhone()
+diff --git a/PigKit/Sources/PlayerUI/RecordingTouchChrome.swift b/PigKit/Sources/PlayerUI/RecordingTouchChrome.swift
+index c837615..bcc18c0 100644
+--- a/PigKit/Sources/PlayerUI/RecordingTouchChrome.swift
++++ b/PigKit/Sources/PlayerUI/RecordingTouchChrome.swift
+@@ -68,6 +68,8 @@ struct RecordingTouchPlayer: View {
+         .pigAnimation(value: padChrome.visible) // 1.10.0: card, pills and transport fade together (standard, 0.2 s)
+         .pigAnimation(value: model.inBreak != nil)
+         .pigAnimation(value: model.goLiveUndo)
++        // PigTV #628: a recording that ends in its Picture in Picture window closes that too.
++        .onReceive(model.$finished) { if $0 { pip.controller?.stopPictureInPicture() } }
+         .task(id: lastInput) {
+             while !Task.isCancelled {
+                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
+diff --git a/PigTVTests/RealPlaybackTests.swift b/PigTVTests/RealPlaybackTests.swift
+index 151f106..3581139 100644
+--- a/PigTVTests/RealPlaybackTests.swift
++++ b/PigTVTests/RealPlaybackTests.swift
+@@ -371,7 +371,7 @@ final class RealPlaybackTests: XCTestCase {
+     }
+ 
+     private func harnessRecording() throws -> Recording {
+-        try JSONDecoder().decode(Recording.self, from: Data(#"{"id":4242,"title":"Harness","status":"completed","duration_sec":6}"#.utf8))
++        try JSONDecoder().decode(Recording.self, from: Data(#"{"id":4242,"title":"Harness","status":"completed","duration_sec":3600}"#.utf8))
+     }
+ 
+     private static let oneBreak = #"{"status":"completed","markers":[{"id":1,"startMs":1000,"endMs":2000,"type":"ad"}]}"#
+@@ -460,7 +460,7 @@ final class RealPlaybackTests: XCTestCase {
+     func testRecordingReallyPlaysAndTheTimeObserverTicks() async throws {
+         try requireFixture()
+         let server = try FakePigTVServer()
+-        let recording = try JSONDecoder().decode(Recording.self, from: Data(#"{"id":4242,"title":"Harness","status":"completed","duration_sec":6}"#.utf8))
++        let recording = try JSONDecoder().decode(Recording.self, from: Data(#"{"id":4242,"title":"Harness","status":"completed","duration_sec":3600}"#.utf8))
+         let autoSkip = UserDefaults.standard.object(forKey: "pigtv.recordings.autoSkip")
+         UserDefaults.standard.removeObject(forKey: Self.resumeKey(server, 4242))
+         defer {
+diff --git a/PigTVTests/RecordingResumeTests.swift b/PigTVTests/RecordingResumeTests.swift
+index 86c98a8..412e15c 100644
+--- a/PigTVTests/RecordingResumeTests.swift
++++ b/PigTVTests/RecordingResumeTests.swift
+@@ -8,6 +8,17 @@ import XCTest
+ // Resume position: server vs local source, the Resume / Start over question
+ // and when a position is worth saving.
+ final class RecordingResumeTests: XCTestCase {
++    /// PigTV #628: the end of a recording is not a place to resume from; a play that ends short of the file broke off.
++    func testTheEndOfARecording() {
++        XCTAssertTrue(RecordingResume.atEnd(position: 3_575, of: 3_600))
++        XCTAssertFalse(RecordingResume.atEnd(position: 3_500, of: 3_600))
++        XCTAssertFalse(RecordingResume.atEnd(position: 3_575, of: nil))
++        XCTAssertFalse(RecordingResume.atEnd(position: 0, of: 0))
++        XCTAssertTrue(RecordingResume.reachedEnd(clock: 3_599.2, duration: 3_600))
++        XCTAssertFalse(RecordingResume.reachedEnd(clock: 1_800, duration: 3_600))
++        XCTAssertTrue(RecordingResume.reachedEnd(clock: 1_800, duration: .nan), "a length it does not say")
++    }
++
+     func testResumeFraction() {
+         XCTAssertEqual(Recording.resumeFraction(position: 900, duration: 1800), 0.5)
+         XCTAssertNil(Recording.resumeFraction(position: 5, duration: 1800), "barely started")
+diff --git a/PigTVTests/RecordingStopTests.swift b/PigTVTests/RecordingStopTests.swift
+index ada8f0e..50abcf8 100644
+--- a/PigTVTests/RecordingStopTests.swift
++++ b/PigTVTests/RecordingStopTests.swift
+@@ -1,5 +1,6 @@
+ import XCTest
+ import AVFoundation
++import SwiftUI
+ @testable import PigBase
+ @testable import PigState
+ @testable import PlayerCore
+@@ -82,7 +83,7 @@ final class RecordingStopTests: XCTestCase {
+ 
+     private func clock(_ playback: RecordingPlayerModel) -> Double { playback.player.currentTime().seconds }
+ 
+-    private static let finished = #"{"error":"Recording is finished: play it instead","finished":true}"#
++    nonisolated private static let finished = #"{"error":"Recording is finished: play it instead","finished":true}"#
+ 
+     /// PigTV #615: only a play resumed from its card carried on where it was: a Sport card's, Start again and Watch from
+     /// start began again at the start, and Play asked about Resume. Every way in now carries on at the same place.
+@@ -192,4 +193,104 @@ final class RecordingStopTests: XCTestCase {
+         XCTAssertTrue(playback.canRetry)
+         await playback.stop()
+     }
++
++    /// PigTV #628: a finished recording that plays to its end closes the player, its place (the end) sent to the server.
++    func testARecordingThatPlaysToItsEndFinishes() async throws {
++        let server = try server(File())
++        let playback = RecordingPlayerModel(recording: try recording(), client: try server.client(), fromBeginning: true)
++        playback.autoSkip = false
++        playback.start()
++        try await waitFor("playing") { playback.hasPlayed && playback.timeline() != nil }
++        XCTAssertFalse(playback.finished)
++        playback.seek(toTime: 87)
++        try await waitFor("the end", timeout: 30) { playback.finished }
++        XCTAssertNil(playback.error)
++        await playback.stop()
++        let sent = server.http.requests(path: "/api/recordings/4242/position", method: "PUT")
++            .compactMap { (try? JSONSerialization.jsonObject(with: $0.body) as? [String: Any])?["position_sec"] as? Double }
++        XCTAssertGreaterThan(sent.last ?? 0, 88, "its end is its place, which the server reads as watched")
++    }
++
++    /// PigTV #628: one that breaks off short of its length has not ended: the player stays, and says so (#614).
++    func testAPlayThatEndsShortOfItsLengthIsAStop() async throws {
++        let server = try server(File())
++        let playback = RecordingPlayerModel(recording: try recording(), client: try server.client(), fromBeginning: true)
++        playback.autoSkip = false
++        playback.start()
++        try await waitFor("playing") { playback.hasPlayed }
++        NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: try XCTUnwrap(playback.player.currentItem))
++        try await waitFor("the error") { playback.error != nil || playback.finished }
++        XCTAssertFalse(playback.finished)
++        XCTAssertEqual(playback.error, RecordingPlayerModel.stoppedText)
++        await playback.stop()
++    }
++
++    /// PigTV #628: a recording still being made never closes the player at the end of what there is; once the server says
++    /// it has finished, it does.
++    func testARecordingStillBeingMadeDoesNotCloseThePlayer() async throws {
++        let done = Locked(false)
++        let live = #"{"url":"/api/recordings/4242/file.m3u8","container":"hls","recording":true,"videoRange":"SDR","fps":"25/1","durationSec":90}"#
++        let server = try server(File(), watch: { _ in done.value ? .json(Self.finished, status: 409) : .json(live) })
++        let playback = RecordingPlayerModel(recording: try recording("recording"), client: try server.client(), fromStart: true)
++        playback.autoSkip = false
++        playback.start()
++        try await waitFor("playing") { playback.hasPlayed && playback.timeline() != nil }
++        XCTAssertTrue(playback.watchingLive)
++        playback.seek(toTime: 87)
++        try await waitFor("the end of what there is", timeout: 30) { self.clock(playback) > 89.5 && playback.paused }
++        try await waitFor("the server asked") { server.http.requests(path: "/api/recordings/4242/watch").count >= 2 }
++        try await Task.sleep(for: .seconds(1))
++        XCTAssertFalse(playback.finished, "still being made")
++        XCTAssertNil(playback.error)
++        done.value = true
++        playback.seek(toTime: 87)
++        playback.play()
++        try await waitFor("the end once it has finished", timeout: 30) { playback.finished }
++        await playback.stop()
++    }
++
++    /// PigTV #628: the real screen goes back to its page by itself, once its place has been sent.
++    func testTheScreenClosesByItselfAtTheEnd() async throws {
++        let server = try server(File())
++        let page = Page()
++        let window = UIWindow(windowScene: try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
++        window.rootViewController = UIHostingController(rootView: PageWithPlayer(
++            page: page, recording: try recording(), client: try server.client()))
++        window.makeKeyAndVisible()
++        defer { window.rootViewController = nil; window.isHidden = true }
++        page.playing = true
++        try await waitFor("the player closing at the end", timeout: 40) { !page.playing }
++        try await waitFor("the page told, after the player has stopped") { page.closed }
++        XCTAssertFalse(server.http.requests(path: "/api/recordings/4242/position", method: "PUT").isEmpty)
++    }
++
++    /// PigTV #628: an offline play that reached its end is not asked "Resume from" its end, which would close at once.
++    func testAPlaceAtTheEndIsNotResumed() async throws {
++        let server = try server(File(), position: #"{"position_sec":85,"watched":false}"#)
++        let playback = RecordingPlayerModel(recording: try recording(), client: try server.client())
++        playback.autoSkip = false
++        playback.start()
++        try await waitFor("playing") { playback.hasPlayed || playback.resumePrompt != nil }
++        XCTAssertNil(playback.resumePrompt)
++        XCTAssertLessThan(clock(playback), 5, "from the start")
++        await playback.stop()
++    }
++}
++
++@MainActor private final class Page: ObservableObject {
++    @Published var playing = false
++    var closed = false
++}
++
++/// A page that opens the recording player as the app's pages do; it resumes 5 s before the end.
++private struct PageWithPlayer: View {
++    @ObservedObject var page: Page
++    let recording: Recording
++    let client: APIClient
++
++    var body: some View {
++        Color.gray.fullScreenCover(isPresented: $page.playing) {
++            RecordingPlayerScreen(recording: recording, client: client, resumeAt: 85) { page.closed = true }
++        }
++    }
+ }
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index cd34396..c061969 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -446,6 +446,11 @@ controls are not used for live play.
+   "The recording stopped playing", with Try again (one still being made asks the server again by itself first). Try again carries on at the same place with no Resume
+   question, whichever way it was opened (`RecordingPlayerModel.stoppedPlaying`; the place is `RecordingPlace`: the clock,
+   or a seek the player had not reached yet). Tests `RecordingStopTests`, `RecordingPlaceTests`.
++- **A recording that plays to its end closes the player (PigTV #628, Mark's choice, 24 Dec 2026)**, on every device and in
++  Picture in Picture, back to its page: `RecordingPlayerModel.finished`, from the player's own end within 5 s of the file's
++  length (`RecordingResume.reachedEnd`; short of it, it broke off and is a stop, below). Its place, the end, is sent first.
++  One still being made stays open at the end of what there is, unless the server says it has finished by then. A place in
++  the last 30 s is never offered as Resume. Tests `RecordingStopTests`.
+ - **Offline downloads (Apple 420, server 0926, #374; iPad and iPhone only).** A finished recording's page has
+   **Download** (`RecordingDownloadButton`): `RecordingDownloads` (one background `URLSession`,
+   `au.markrogers.PigTV.recording-downloads`, Wi-Fi only) asks the server to prepare the same MP4 Play uses
+-- 
+2.43.0
+

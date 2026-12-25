@@ -1,0 +1,634 @@
+From 581db71e58afa3e19b88baf37d9b47f4405eb72b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 16:54:15 +0000
+Subject: [PATCH 02/17] Sport: "Remind me" asks when the game starts, with a
+ Watch button
+
+Mark, 24 Dec: "Ask first". It played the game over whatever was on, a recording or another game included, and at once when
+the game was within five minutes. Now, at the start, a question shows over whatever is on screen, on every device, and
+nothing plays until Watch is pressed. Watch plays the reminder's channel only while it airs the game; the question goes
+when the airing ends. The channel list's "Watch <channel> when it starts" still plays by itself, as its words say.
+
+Refs maroge1990/PigTV#626
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVi6Fd3uJXCQXi552t
+---
+ PigKit/Sources/PigKit/ContentView.swift       |   1 +
+ PigKit/Sources/PigKit/PigTVApp.swift          |   4 +
+ .../Sources/PigKit/WatchReminderAlert.swift   | 107 +++++++++++++
+ PigKit/Sources/PigState/AppModel.swift        |  82 ++++++++--
+ PigKit/Sources/SportUI/SportGameCard.swift    |   4 +-
+ PigTVTests/WatchReminderTests.swift           | 148 ++++++++++++++++++
+ PigTVUITests/WatchReminderUITests.swift       |  67 ++++++++
+ Tools/test-areas.json                         |   9 ++
+ docs/ARCHITECTURE.md                          |   3 +-
+ docs/areas/sport.md                           |   6 +-
+ 10 files changed, 416 insertions(+), 15 deletions(-)
+ create mode 100644 PigKit/Sources/PigKit/WatchReminderAlert.swift
+ create mode 100644 PigTVTests/WatchReminderTests.swift
+ create mode 100644 PigTVUITests/WatchReminderUITests.swift
+
+diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
+index 5d0d827..640af52 100644
+--- a/PigKit/Sources/PigKit/ContentView.swift
++++ b/PigKit/Sources/PigKit/ContentView.swift
+@@ -48,6 +48,7 @@ struct ContentView: View {
+             }
+             // #49 groundwork: the Undo toast (AppPresenter), over whatever shows.
+             .overlay(alignment: .bottom) { UndoToast(presenter: model.presenter, covered: model.pagesCovered) }
++            .watchReminderAlert(model)
+             // C-K: launch (once signed in), foreground, and after playback. 1.6.2: not under the launch splash's animation
+             // (the banner would slide in over it); once it has landed.
+             .task(id: model.loggedIn) { await checkRemindersAfterSplash() }
+diff --git a/PigKit/Sources/PigKit/PigTVApp.swift b/PigKit/Sources/PigKit/PigTVApp.swift
+index 01df096..4cbf99c 100644
+--- a/PigKit/Sources/PigKit/PigTVApp.swift
++++ b/PigKit/Sources/PigKit/PigTVApp.swift
+@@ -384,6 +384,7 @@ private struct HomeTestScreen: View {
+             #endif
+             // The Undo toast, as ContentView shows it over the tabs (Apple 122).
+             .overlay(alignment: .bottom) { UndoToast(presenter: model.presenter) }
++            .watchReminderAlert(model)
+             .task {
+                 // The fixture's server search (PIGTV_UI_TEST_LIBRARY_SEARCH=1) with the account's follows, as the
+                 // record screens have them: AFL and Collingwood followed (Following), so Carlton offers Follow.
+@@ -398,6 +399,7 @@ private struct HomeTestScreen: View {
+                 if Self.presentsPlayer, let address = try? ServerAddress("http://192.0.2.1:3000") {
+                     model.configureClientForTesting(APIClient(address: address, token: "fixture", info: model.serverInfo))
+                 }
++                WatchReminderFixture.start(model)
+                 // #179: PIGTV_UI_TEST_OPEN_URL="<seconds>|<pigtv:// link>" delivers that link as a Top Shelf card does
+                 // (ContentView's onOpenURL -> AppModel.open), after the test has opened a page (OutsidePlayUITests).
+                 if let spec = ProcessInfo.processInfo.environment["PIGTV_UI_TEST_OPEN_URL"],
+@@ -429,6 +431,7 @@ private struct PlayerTestScreen: View {
+             if model.playerPresented { PlayerHost(app: model) }
+         }
+         .tint(Color("AccentColor"))
++        .watchReminderAlert(model)
+         .preferredColorScheme(fixtureScheme)
+         .task {
+             let media = ProcessInfo.processInfo.environment["PIGTV_UI_TEST_MEDIA"].map { URL(fileURLWithPath: $0) }
+@@ -467,6 +470,7 @@ private struct PlayerTestScreen: View {
+                let playing = model.playback {
+                 PlayerButtonsFixture.recordNow(playing.channel, in: browse)
+             }
++            WatchReminderFixture.start(model)
+             model.playback?.applyReviewState(screen ?? "")
+             // #348: PIGTV_UI_TEST_PLAYED=1: the picture has shown (the list opens on the TV only then).
+             if ProcessInfo.processInfo.environment["PIGTV_UI_TEST_PLAYED"] == "1" { model.playback?.applyReviewState("player-played") }
+diff --git a/PigKit/Sources/PigKit/WatchReminderAlert.swift b/PigKit/Sources/PigKit/WatchReminderAlert.swift
+new file mode 100644
+index 0000000..004ed2f
+--- /dev/null
++++ b/PigKit/Sources/PigKit/WatchReminderAlert.swift
+@@ -0,0 +1,107 @@
++import PigState
++import SportCore
++import SwiftUI
++
++extension View {
++    /// PigTV#626: a "Remind me" whose game is starting asks here, over whatever is on screen.
++    func watchReminderAlert(_ app: AppModel) -> some View {
++        background(WatchReminderLayer(app: app).accessibilityHidden(true))
++    }
++}
++
++/// Reads the question by itself, so asking redraws nothing else.
++private struct WatchReminderLayer: View {
++    let app: AppModel
++    var body: some View { WatchReminderAlert(app: app, asked: app.askedWatch) }
++}
++
++/// The question, the system's own alert in a window of its own: a page's `.alert` cannot show over a page, a pop-up or a
++/// player presented above it, and one in each of those would compete with their own (a recording that needs the stream
++/// asks at the same moment, a game's start). Closed by an answer, or when `asked` goes (the airing ended, the app left).
++private struct WatchReminderAlert: UIViewRepresentable {
++    let app: AppModel
++    let asked: WatchReminder?
++
++    func makeCoordinator() -> Coordinator { Coordinator() }
++
++    func makeUIView(context: Context) -> SceneView {
++        let view = SceneView()
++        view.isUserInteractionEnabled = false
++        return view
++    }
++
++    func updateUIView(_ view: SceneView, context: Context) {
++        let coordinator = context.coordinator
++        // Not during the view update: a window's presentation runs layout.
++        Task { coordinator.show(asked, app: app, over: view) }
++    }
++
++    static func dismantleUIView(_ view: SceneView, coordinator: Coordinator) { coordinator.close() }
++
++    /// Remembers its window: a full-screen cover takes the page under it out of the window.
++    final class SceneView: UIView {
++        private(set) weak var lastWindow: UIWindow?
++        override func didMoveToWindow() {
++            super.didMoveToWindow()
++            if let window { lastWindow = window }
++        }
++    }
++
++    @MainActor final class Coordinator {
++        private var shown: WatchReminder?
++        private var window: UIWindow?
++        private weak var under: UIWindow?
++
++        func show(_ asked: WatchReminder?, app: AppModel, over view: SceneView) {
++            guard asked != shown else { return }
++            close()
++            guard let asked, let under = view.lastWindow, let scene = under.windowScene else { return }
++            shown = asked
++            self.under = under
++            let window = UIWindow(windowScene: scene)
++            window.windowLevel = .alert
++            window.backgroundColor = .clear
++            window.overrideUserInterfaceStyle = under.traitCollection.userInterfaceStyle
++            window.tintColor = UIColor(named: "AccentColor")
++            window.rootViewController = UIViewController()
++            self.window = window
++            let alert = UIAlertController(title: asked.title, message: asked.message, preferredStyle: .alert)
++            let watch = UIAlertAction(title: WatchReminder.watch, style: .default) { [weak self] _ in
++                self?.close()
++                app.answerWatchReminder(asked, watch: true)
++            }
++            alert.addAction(watch)
++            alert.addAction(UIAlertAction(title: WatchReminder.notNow, style: .cancel) { [weak self] _ in
++                self?.close()
++                app.answerWatchReminder(asked, watch: false)
++            })
++            alert.preferredAction = watch
++            window.makeKeyAndVisible()
++            window.rootViewController?.present(alert, animated: true)
++        }
++
++        /// Takes the question off the screen and gives the keys (the Apple TV's focus) back to the app's window.
++        func close() {
++            shown = nil
++            guard let window else { return }
++            self.window = nil
++            window.isHidden = true
++            window.windowScene = nil
++            under?.makeKey()
++        }
++    }
++}
++
++#if DEBUG
++/// PIGTV_UI_TEST_REMIND=<seconds>: a "Remind me" set on a game that starts then, on the guide's fourth channel.
++enum WatchReminderFixture {
++    static func start(_ app: AppModel) {
++        guard let seconds = ProcessInfo.processInfo.environment["PIGTV_UI_TEST_REMIND"].flatMap(Double.init),
++              let row = app.browse.flatMap({ $0.guide.count > 3 ? $0.guide[3] : nil }) else { return }
++        let start = (Date().timeIntervalSince1970 + seconds) * 1000
++        app.remindWhenStarts(SportEvent(id: "reminder", title: "Packers v Bears", league: "NFL", startTime: start,
++                                        endTime: start + 3 * 3_600_000,
++                                        channels: [SportEventChannel(sourceId: row.sourceId, rawID: row.rawID, name: row.name)]))
++    }
++}
++#endif
+diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
+index c6f618e..9aab621 100644
+--- a/PigKit/Sources/PigState/AppModel.swift
++++ b/PigKit/Sources/PigState/AppModel.swift
+@@ -139,6 +139,9 @@ final package class AppModel: ChangeSuppressing {
+     // C-I: "Watch <channel> when it starts" on an upcoming sport event.
+     private(set) package var pendingWatch: PendingWatch?
+     @ObservationIgnored private var pendingWatchTask: Task<Void, Never>?
++    /// PigTV#626: a "Remind me" whose game is starting: the question on screen (`WatchReminderAlert`), until it is
++    /// answered, its airing ends, or the app goes to the background.
++    private(set) package var askedWatch: WatchReminder?
+ 
+     /// R11: predictive channel warming (the policy lives in `ChannelWarmer`).
+     @ObservationIgnored private(set) lazy package var warmer = ChannelWarmer { [weak self] target in await self?.sendWarm(target) ?? false }
+@@ -1111,7 +1114,7 @@ final package class AppModel: ChangeSuppressing {
+         #if os(tvOS)
+         let before = currentPlayback // the step-down goes only on the play made below
+         #endif
+-        if pendingWatch?.eventID == event.id { cancelPendingWatch() }
++        if pendingWatch?.eventID == event.id || askedWatch?.event.id == event.id { cancelPendingWatch() }
+         // 1.10.0 (Codex): the game and list the switch leaves, for the iPad's Last channel.
+         if let shownPlayback, shownPlayback.channel.id != chosen.id {
+             leavingContext = PlayContext(channelID: shownPlayback.channel.id, sportPlay: sportPlay, zapList: zapList)
+@@ -1208,27 +1211,75 @@ final package class AppModel: ChangeSuppressing {
+             playSportEvent(event, channel: chosen)
+             return
+         }
+-        let pending = PendingWatch(eventID: event.id, title: event.title, channelName: chosen.name, at: start)
++        whenItStarts(event, on: chosen, at: start) { app in
++            app.pendingWatchTask = nil
++            app.playFromOutside(event, channel: chosen)
++        }
++    }
++
++    /// PigTV#626 (Mark, 24 Dec 2026: "Ask first"): "Remind me": at the start a question with a Watch button, never a
++    /// switch by itself, whatever is playing (before, it left a recording or another game for it). Nothing is asked when
++    /// that channel is already playing. As `watchWhenStarts`, one at a time and only while the app stays in the foreground.
++    package func remindWhenStarts(_ event: SportEvent, channel: SportEventChannel? = nil, now: Date = Date()) {
++        guard let chosen = channel ?? event.best else { return }
++        guard SportRows.channelAction(event, on: chosen, now: now) != .ended else { return }
++        cancelPendingWatch()
++        whenItStarts(event, on: chosen, at: event.start(on: chosen)) { app in
++            guard app.shownPlayback?.channel.id != chosen.id else { app.pendingWatchTask = nil; return }
++            let asked = WatchReminder(event: event, channel: chosen)
++            app.askedWatch = asked
++            // The question goes with the airing: Watch could no longer play it.
++            app.pendingWatchTask = Task { [weak app] in
++                do { try await Task.sleep(for: .seconds(max(0, asked.ends.timeIntervalSinceNow))) } catch { return }
++                guard let app, app.askedWatch == asked else { return }
++                app.cancelPendingWatch()
++            }
++        }
++    }
++
++    /// The question's answer. Watch plays the reminder's channel, only while it airs the game (`WatchOn.play`, checked
++    /// again just before its resolve); one that no longer does plays nothing and says so.
++    package func answerWatchReminder(_ asked: WatchReminder, watch: Bool, now: Date = Date()) {
++        guard askedWatch == asked else { return }
++        cancelPendingWatch()
++        guard watch else { return }
++        guard let current = WatchOn.play(asked.event, on: asked.channel, now: now) else {
++            let words = PlayerQualityList.notAiring(asked.channel.name)
++            if shownPlayback == nil { error = words } else { playerNotice = words }
++            return
++        }
++        playFromOutside(current, channel: asked.channel, withinAiring: true)
++    }
++
++    /// #14: a play not started from the page in front: a page may be open when it comes.
++    private func playFromOutside(_ event: SportEvent, channel: SportEventChannel, withinAiring: Bool = false) {
++        if shownPlayback == nil {
++            playOverCovers { $0.playSportEvent(event, channel: channel, withinAiring: withinAiring) }
++        } else {
++            playSportEvent(event, channel: channel, withinAiring: withinAiring)
++        }
++    }
++
++    /// Runs `then` at the event's start on the channel, unless cancelled first (`cancelPendingWatch`).
++    private func whenItStarts(_ event: SportEvent, on channel: SportEventChannel, at start: Date,
++                              then: @escaping @MainActor (AppModel) -> Void) {
++        let pending = PendingWatch(eventID: event.id, title: event.title, channelName: channel.name, at: start)
+         pendingWatch = pending
+         pendingWatchTask = Task { [weak self] in
+             let wait = max(0, pending.at.timeIntervalSinceNow)
+             do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+             guard let self, self.pendingWatch == pending else { return }
+             self.pendingWatch = nil
+-            self.pendingWatchTask = nil
+-            // #14: a page may be open when the time comes.
+-            if self.shownPlayback == nil {
+-                self.playOverCovers { $0.playSportEvent(event, channel: chosen) }
+-            } else {
+-                self.playSportEvent(event, channel: chosen)
+-            }
++            then(self)
+         }
+     }
+ 
++    /// Drops a watch or a reminder that is waiting, and a reminder's question on screen.
+     package func cancelPendingWatch() {
+         pendingWatchTask?.cancel()
+         pendingWatchTask = nil
+         pendingWatch = nil
++        askedWatch = nil
+     }
+ 
+     /// `reportingFailure` false (#54, a refused session's teardown): a release the server did not confirm is not shown.
+@@ -1518,7 +1569,7 @@ nonisolated package struct FeedAiring: Equatable, Sendable {
+     package let end: Date
+ }
+ 
+-/// An upcoming event the user asked to watch when it starts.
++/// An upcoming event the user asked to watch, or be reminded of, when it starts.
+ nonisolated package struct PendingWatch: Equatable, Sendable {
+     package let eventID: String
+     package let title: String
+@@ -1526,6 +1577,17 @@ nonisolated package struct PendingWatch: Equatable, Sendable {
+     package let at: Date
+ }
+ 
++/// PigTV#626: the question a "Remind me" asks at the start: the game, on the channel it was set for.
++nonisolated package struct WatchReminder: Equatable, Sendable {
++    package let event: SportEvent
++    package let channel: SportEventChannel
++    package var title: String { event.title }
++    package var message: String { "Starting now on \(channel.name)" }
++    package var ends: Date { event.end(on: channel) }
++    package static let watch = "Watch"
++    package static let notNow = "Not now"
++}
++
+ /// What the Offline screen says (review of 205, H1): its title and one line (N11). It retries by itself every 20 s.
+ nonisolated package struct OfflineNotice: Equatable, Sendable {
+     package let title: String
+diff --git a/PigKit/Sources/SportUI/SportGameCard.swift b/PigKit/Sources/SportUI/SportGameCard.swift
+index 4291403..b9d6bbc 100644
+--- a/PigKit/Sources/SportUI/SportGameCard.swift
++++ b/PigKit/Sources/SportUI/SportGameCard.swift
+@@ -30,8 +30,8 @@ final package class SportRecordFlow: ObservableObject {
+         app?.recordWhenListed(game, team: team, presenter: presenter)
+     }
+ 
+-    /// #345: the hold menu's Remind me: watch the preferred channel when it starts.
+-    package func remind(_ event: SportEvent) { app?.watchWhenStarts(event, now: Date()) }
++    /// #345: the hold menu's Remind me: asks whether to watch the preferred channel when it starts (PigTV#626).
++    package func remind(_ event: SportEvent) { app?.remindWhenStarts(event, now: Date()) }
+ 
+     /// The menu's RECORD items for a card: the same items as the Guide's (`ProgrammeMenu`), for its best channel.
+     /// `team`: the follow the menu is for (#49), so "Record every <team> game" is that team's.
+diff --git a/PigTVTests/WatchReminderTests.swift b/PigTVTests/WatchReminderTests.swift
+new file mode 100644
+index 0000000..7677f74
+--- /dev/null
++++ b/PigTVTests/WatchReminderTests.swift
+@@ -0,0 +1,148 @@
++import XCTest
++@testable import GuideCore
++@testable import PigBase
++@testable import PigState
++@testable import SportCore
++
++/// maroge1990/PigTV#626 (Mark, 24 Dec 2026: "Ask first"): "Remind me" asks at the game's start and never switches by
++/// itself. Before, it played the game over whatever was on, a recording or another game included, and at once when the
++/// game was within five minutes.
++@MainActor
++final class WatchReminderTests: XCTestCase {
++    private var cleanups: [@MainActor () async -> Void] = []
++
++    override func tearDown() async throws {
++        for cleanup in cleanups { await cleanup() }
++        cleanups = []
++    }
++
++    private let feed = SportEventChannel(sourceId: 1, rawID: "w1", name: "Watch One")
++
++    private func event(from start: TimeInterval, to end: TimeInterval = 3600) -> SportEvent {
++        let now = Date().timeIntervalSince1970
++        return SportEvent(id: "game", title: "Packers v Bears", league: "NFL", startTime: (now + start) * 1000,
++                          endTime: (now + end) * 1000, channels: [feed])
++    }
++
++    private func app() throws -> AppModel {
++        let server = try FakePigTVServer()
++        let client = try server.client()
++        let app = AppModel()
++        app.configureClientForTesting(client, browse: BrowseModel(client: client))
++        let delay = AppModel.coverCloseDelay
++        AppModel.coverCloseDelay = .milliseconds(50)
++        cleanups.append {
++            AppModel.coverCloseDelay = delay
++            app.cancelPendingWatch()
++            app.cancelHandoff()
++            if let playback = app.playback { await app.endPlayback(playback) }
++            server.http.stop()
++        }
++        return app
++    }
++
++    private func wait(_ seconds: TimeInterval = 5, until done: () -> Bool) async throws {
++        let end = Date().addingTimeInterval(seconds)
++        while !done() && Date() < end { try await Task.sleep(for: .milliseconds(20)) }
++    }
++
++    private func other(_ app: AppModel) throws -> PlaybackModel {
++        app.beginPlayback(Channel(rawID: "other", sourceId: 1, name: "Other", logo: nil, category: nil, now: nil, next: nil))
++        return try XCTUnwrap(app.playback)
++    }
++
++    func testAtTheStartItAsksAndNothingPlaysUntilWatch() async throws {
++        let app = try app()
++        app.remindWhenStarts(event(from: 0.5))
++        XCTAssertEqual(app.pendingWatch?.eventID, "game", "seconds before the start it still waits")
++        XCTAssertNil(app.playback, "never played at once")
++        try await wait { app.askedWatch != nil }
++        let asked = try XCTUnwrap(app.askedWatch)
++        XCTAssertEqual([asked.title, asked.message], ["Packers v Bears", "Starting now on Watch One"])
++        XCTAssertNil(app.pendingWatch)
++        try await Task.sleep(for: .milliseconds(400))
++        XCTAssertNil(app.playback, "nothing plays by itself")
++        app.answerWatchReminder(asked, watch: true)
++        XCTAssertNil(app.askedWatch)
++        try await wait { app.playback != nil }
++        XCTAssertEqual(app.playback?.channel.id, "1:w1")
++    }
++
++    func testLiveTVStaysUntilWatchSwitchesIt() async throws {
++        let app = try app()
++        let playing = try other(app)
++        app.remindWhenStarts(event(from: 0.3))
++        try await wait { app.askedWatch != nil }
++        let asked = try XCTUnwrap(app.askedWatch)
++        try await Task.sleep(for: .milliseconds(400))
++        XCTAssertTrue(app.playback === playing, "what is playing stays")
++        app.answerWatchReminder(asked, watch: true)
++        try await wait { app.playback?.channel.id == "1:w1" }
++        XCTAssertEqual(app.playback?.channel.id, "1:w1")
++    }
++
++    func testARecordingStaysOpenOnNotNow() async throws {
++        let app = try app()
++        let recording = try JSONDecoder().decode(Recording.self, from: Data(#"{"id":7,"title":"Match","status":"completed"}"#.utf8))
++        app.presenter.present(.recordingPlayer(recording))
++        let closed = expectation(forNotification: .pigCloseCovers, object: nil)
++        closed.isInverted = true
++        app.remindWhenStarts(event(from: 0.3))
++        try await wait { app.askedWatch != nil }
++        app.answerWatchReminder(try XCTUnwrap(app.askedWatch), watch: false)
++        await fulfillment(of: [closed], timeout: 0.6)
++        XCTAssertNil(app.askedWatch)
++        XCTAssertNil(app.playback)
++        XCTAssertNotNil(app.presenter.presented, "the recording is still open")
++    }
++
++    /// Watch never tunes what follows the game: the question goes when the airing ends, and a late press plays nothing.
++    func testTheQuestionGoesWithTheAiring() async throws {
++        let app = try app()
++        app.remindWhenStarts(event(from: 0.2, to: 1.2))
++        try await wait { app.askedWatch != nil }
++        let asked = try XCTUnwrap(app.askedWatch)
++        try await wait { app.askedWatch == nil }
++        XCTAssertNil(app.askedWatch, "gone with the airing")
++        app.answerWatchReminder(asked, watch: true)
++        try await Task.sleep(for: .milliseconds(200))
++        XCTAssertNil(app.playback, "a question no longer asked does nothing")
++
++        app.remindWhenStarts(event(from: 0.2))
++        try await wait { app.askedWatch != nil }
++        let late = try XCTUnwrap(app.askedWatch)
++        app.answerWatchReminder(late, watch: true, now: late.ends.addingTimeInterval(1))
++        try await Task.sleep(for: .milliseconds(200))
++        XCTAssertNil(app.playback)
++        XCTAssertEqual(app.error, "The game isn’t on Watch One now")
++    }
++
++    func testNothingIsAskedWhenItsChannelIsPlayingOrItIsCancelled() async throws {
++        let app = try app()
++        app.remindWhenStarts(event(from: 0.4))
++        app.cancelPendingWatch()
++        app.beginPlayback(Channel(rawID: "w1", sourceId: 1, name: "Watch One", logo: nil, category: nil, now: nil, next: nil))
++        try await Task.sleep(for: .milliseconds(800))
++        XCTAssertNil(app.askedWatch, "cancelled")
++        app.remindWhenStarts(event(from: 0.3))
++        try await wait { app.pendingWatch == nil }
++        try await Task.sleep(for: .milliseconds(200))
++        XCTAssertNil(app.askedWatch, "already watching it")
++    }
++
++    func testTheBackgroundTakesTheQuestionAway() async throws {
++        let app = try app()
++        app.remindWhenStarts(event(from: 0.2))
++        try await wait { app.askedWatch != nil }
++        XCTAssertNotNil(app.askedWatch)
++        await app.background()
++        XCTAssertNil(app.askedWatch)
++    }
++
++    /// The hold menu's Remind me is the one that asks; the channel picker's "Watch <channel> when it starts" still plays.
++    func testTheHoldMenusRemindMeAsks() throws {
++        let code = try SourceFiles.text("SportGameCard.swift")
++        XCTAssertTrue(code.contains("app?.remindWhenStarts("))
++        XCTAssertFalse(code.contains("watchWhenStarts("))
++    }
++}
+diff --git a/PigTVUITests/WatchReminderUITests.swift b/PigTVUITests/WatchReminderUITests.swift
+new file mode 100644
+index 0000000..45208ab
+--- /dev/null
++++ b/PigTVUITests/WatchReminderUITests.swift
+@@ -0,0 +1,67 @@
++import XCTest
++
++/// maroge1990/PigTV#626: a "Remind me" asks at the game's start over whatever is on screen (PIGTV_UI_TEST_REMIND: a game
++/// starting that many seconds after launch), on every device. Before, it switched to the game by itself.
++final class WatchReminderUITests: XCTestCase {
++    override func setUp() { continueAfterFailure = false }
++
++    @MainActor private func launch(_ screen: String, remind seconds: Int, _ more: [String: String] = [:]) -> XCUIApplication {
++        let app = XCUIApplication()
++        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = screen
++        app.launchEnvironment["PIGTV_UI_TEST_REMIND"] = String(seconds)
++        app.launchEnvironment.merge(more) { _, new in new }
++        app.launch()
++        return app
++    }
++
++    @MainActor private func question(_ app: XCUIApplication) -> XCUIElement {
++        let alert = app.alerts["Packers v Bears"]
++        XCTAssertTrue(alert.waitForExistence(timeout: 30), "the question")
++        XCTAssertTrue(alert.staticTexts["Starting now on \(Self.channel)"].exists)
++        XCTAssertTrue(alert.buttons["Watch"].exists && alert.buttons["Not now"].exists)
++        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
++        shot.name = "watch-reminder"
++        shot.lifetime = .keepAlways
++        add(shot)
++        return alert
++    }
++
++    /// The Apple TV's remote moves to the button; a finger taps it.
++    @MainActor private func choose(_ name: String, in alert: XCUIElement) {
++        let button = alert.buttons[name]
++        #if os(tvOS)
++        XCTAssertTrue(waitUntil(5) { alert.buttons.allElementsBoundByIndex.contains { $0.hasFocus } }, "the question has the focus")
++        for way in [XCUIRemote.Button.down, .down, .up, .up, .right, .left] where !button.hasFocus { XCUIRemote.shared.press(way) }
++        XCTAssertTrue(button.hasFocus, name)
++        XCUIRemote.shared.press(.select)
++        #else
++        button.tap()
++        #endif
++        XCTAssertTrue(waitUntil(5) { !alert.exists }, "\(name) closes the question")
++    }
++
++    private static let channel = "ESPN"
++
++    /// Over the player, itself a cover over the tabs: Not now leaves it as it was, with the remote's focus back on it.
++    @MainActor func testItAsksOverThePlayerAndNotNowLeavesItPlaying() throws {
++        let app = launch("player-tuning", remind: 6)
++        let tuning = app.staticTexts["Tuning…"]
++        XCTAssertTrue(tuning.waitForExistence(timeout: 15))
++        choose("Not now", in: question(app))
++        XCTAssertTrue(tuning.exists, "the player is still up")
++        #if os(tvOS)
++        let card = app.descendants(matching: .any)["tuning.card"].firstMatch
++        XCTAssertTrue(waitUntil(5) { card.hasFocus }, "the focus is back in the player")
++        #endif
++    }
++
++    /// Over the tabs, with nothing playing: nothing plays until Watch, which opens the player on the game's channel.
++    @MainActor func testWatchOpensThePlayerOnlyWhenPressed() throws {
++        let app = launch("tab-guide", remind: 10, ["PIGTV_UI_TEST_DASHBOARD_PLAY": "1"])
++        let alert = question(app)
++        let tuning = app.staticTexts["Tuning…"]
++        XCTAssertFalse(tuning.waitForExistence(timeout: 3), "nothing plays by itself")
++        choose("Watch", in: alert)
++        XCTAssertTrue(tuning.waitForExistence(timeout: 15), "the player opens")
++    }
++}
+diff --git a/Tools/test-areas.json b/Tools/test-areas.json
+index a969742..659f877 100644
+--- a/Tools/test-areas.json
++++ b/Tools/test-areas.json
+@@ -496,6 +496,15 @@
+   "UIFixtureTests": {
+    "areas": [],
+    "asserts": "the UI tests' own helper"
++  },
++  "WatchReminderUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "PlayerCore",
++    "PlayerUI"
++   ],
++   "asserts": "Remind me asks at the start, over the tabs and the player"
+   }
+  }
+ }
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 35034ce..b004805 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -604,7 +604,8 @@ controls are not used for live play.
+   which is the coverage after the game; else a partial one, the longest; always from the beginning, no Resume
+   question), else nothing; a finished F1 session likewise (never a channel still airing after it). A session card's word says the same ("Watch", "Record" or nothing). The
+   hold menu (`SportCardMenu`): live → Watch another channel (the channel picker, when more than one channel name is on
+-  air; iPhone and iPad only since 1.12.0) and RECORD; before → RECORD and Remind me; finished → only the page's Make this the hero. Remind me is in the
++  air; iPhone and iPad only since 1.12.0) and RECORD; before → RECORD and Remind me (it asks at the start and plays only on Watch, PigTV#626:
++  `AppModel.remindWhenStarts`, asked over any page or player by `WatchReminderAlert`, in a window of its own); finished → only the page's Make this the hero. Remind me is in the
+   hold menu only (not the heroes, the iPhone carousel card or the cricket lead); cards no longer open the event page.
+ - **Shared words (Apple 137–138)**: a next-round card (C-R `nextRound`, #218) reads "Next round · Sat 15 Nov" with no
+   channel or action word (`SportFrontText.isNextRound`/`startLine`/`channelLine`); a live card's clock is short
+diff --git a/docs/areas/sport.md b/docs/areas/sport.md
+index 1fba46a..bfd5051 100644
+--- a/docs/areas/sport.md
++++ b/docs/areas/sport.md
+@@ -13,6 +13,7 @@ The Sport tab, follows and hide-scores. The server decides what is a game; the a
+ | Pages' data, no page draws it since the sport pages went | `LeaguePageModel`, `NFLPageModel`, `F1PageModel` (also Hide scores), `CricketPageModel`, `SportEventsPageModel` |
+ | Follows | `SportFollowSettingsView`, `SportFollowSettingsModel`, `SportFollowModels`, `SettingsSportHomeView`, `SettingsSport` |
+ | Shared rows' words, line art, sizes | `SportSkeletonModels`, `SportPageParts`, `SportLineArt`, `SportMetrics` |
++| "Remind me" at the start | `AppModel.remindWhenStarts` (PigState), `WatchReminderAlert` (PigKit) |
+ | "Watch on…" for a guide event | `SportModel`, `SportModels`, `SportChannelCard` |
+ 
+ **Read as needed:** [`ARCHITECTURE.md`](../ARCHITECTURE.md) › Sport, and Settings › Sport · server
+@@ -20,13 +21,14 @@ The Sport tab, follows and hide-scores. The server decides what is a game; the a
+ C-P/C-Q/C-S/C-T/C-V pages.
+ 
+ **Unit tests:**
+-- Home: `SportHomeRulesTests`, `SportHomeColumnsTests`, `SportHomePhoneTests`, `SportFrontTests`, `SportFrontLayoutTests`, `SportFrontPhoneTests`
++- Home: `SportHomeRulesTests`, `SportHomeColumnsTests`, `SportHomePhoneTests`, `SportStartGapTests`, `SportFrontTests`, `SportFrontLayoutTests`, `SportFrontPhoneTests`
+ - Banners: `SportFrontBannersTests`
+ - Lists and cards: `SportScheduleRulesTests`, `SportUpcomingPagingTests`, `SportPlannedRecordTests`, `SportLiveGridRulesTests`, `SportCard*Tests`, `SportListFilterTests`
+ - Pages: `SportPage*Tests`, `CricketPageTests`, `F1PageTests`, `NFLPageTests`, `SportEventsTests`
++- Remind me: `WatchReminderTests`
+ - Follows, hidden scores: `SportFollowTests`, `SettingsSport*Tests`, `SportSpoiler*Tests`, `SportHideScoresWriterTests`
+ 
+ **Screen tests:** `SportHomeUITests`, `SportFrontUITests`, `SportUpcomingUITests`,
+-`SportSettingsUITests`, `IPadSport*UITests`, `PhoneUprightUITests`.
++`SportSettingsUITests`, `IPadSport*UITests`, `PhoneUprightUITests`, `WatchReminderUITests`.
+ 
+ **Watch for:** a score must never show where scores are hidden. Recording a game belongs to [Recordings](recordings.md).
+-- 
+2.43.0
+

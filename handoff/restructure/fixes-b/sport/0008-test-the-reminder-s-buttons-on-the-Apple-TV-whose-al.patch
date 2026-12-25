@@ -1,0 +1,38 @@
+From 8dda5363bb9e1e330bc528cef21c0431e390685a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 18:12:50 +0000
+Subject: [PATCH 08/17] test: the reminder's buttons on the Apple TV, whose
+ alert lists each twice
+
+Refs maroge1990/PigTV#626
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVi6Fd3uJXCQXi552t
+---
+ PigTVUITests/WatchReminderUITests.swift | 8 +++++---
+ 1 file changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/PigTVUITests/WatchReminderUITests.swift b/PigTVUITests/WatchReminderUITests.swift
+index 614a87e..18e8e49 100644
+--- a/PigTVUITests/WatchReminderUITests.swift
++++ b/PigTVUITests/WatchReminderUITests.swift
+@@ -28,11 +28,13 @@ final class WatchReminderUITests: XCTestCase {
+ 
+     /// The Apple TV's remote moves to the button; a finger taps it.
+     @MainActor private func choose(_ name: String, in alert: XCUIElement) {
+-        let button = alert.buttons[name]
++        let button = alert.buttons.matching(identifier: name).firstMatch
+         #if os(tvOS)
++        // The Apple TV's alert lists a button more than once (its label within it): the focus may be on either.
++        let focused = { alert.buttons.matching(identifier: name).allElementsBoundByIndex.contains { $0.hasFocus } }
+         XCTAssertTrue(waitUntil(5) { alert.buttons.allElementsBoundByIndex.contains { $0.hasFocus } }, "the question has the focus")
+-        for way in [XCUIRemote.Button.down, .down, .up, .up, .right, .left] where !button.hasFocus { XCUIRemote.shared.press(way) }
+-        XCTAssertTrue(button.hasFocus, name)
++        for way in [XCUIRemote.Button.down, .down, .up, .up, .right, .left] where !focused() { XCUIRemote.shared.press(way) }
++        XCTAssertTrue(focused(), name)
+         XCUIRemote.shared.press(.select)
+         #else
+         button.tap()
+-- 
+2.43.0
+

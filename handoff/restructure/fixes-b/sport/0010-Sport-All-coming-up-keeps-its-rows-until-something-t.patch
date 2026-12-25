@@ -1,0 +1,371 @@
+From 23ff8417fdffcfb1af36dc4304af14518a7b7c68 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:23:52 +0000
+Subject: [PATCH 10/17] Sport: All coming up keeps its rows until something
+ they show changes
+
+The list built every row again at each redraw, on the main thread (2,430 season games: 325 ms on a Linux machine), a
+third to two thirds of it one date formatter for each row. The rows are kept now (SportScheduleMemo), and built again
+only for new pages, a front page answer, a change of what will record, the scope, labels or time zone, or when an
+airing they show has ended. Building them is about six times quicker too (49 ms): the day's words come from names made
+once, and a league's round is told without a regular expression.
+
+Test: SportScheduleMemoTests. The day's words are compared with the old formatter's over a year in three zones.
+
+Refs maroge1990/PigTV#622
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVi6Fd3uJXCQXi552t
+---
+ PigKit/Sources/SportCore/SportHomeRules.swift |  24 +++-
+ .../Sources/SportCore/SportScheduleMemo.swift |  87 +++++++++++++++
+ .../Sources/SportUI/SportScheduleViews.swift  |  31 ++----
+ PigTVTests/SportScheduleMemoTests.swift       | 104 ++++++++++++++++++
+ docs/areas/sport.md                           |   4 +-
+ 5 files changed, 222 insertions(+), 28 deletions(-)
+ create mode 100644 PigKit/Sources/SportCore/SportScheduleMemo.swift
+ create mode 100644 PigTVTests/SportScheduleMemoTests.swift
+
+diff --git a/PigKit/Sources/SportCore/SportHomeRules.swift b/PigKit/Sources/SportCore/SportHomeRules.swift
+index 2bd8862..ad4f5a6 100644
+--- a/PigKit/Sources/SportCore/SportHomeRules.swift
++++ b/PigKit/Sources/SportCore/SportHomeRules.swift
+@@ -259,7 +259,11 @@ nonisolated package enum SportHomeRules {
+ 
+     /// A league's numbered round or week ("Round 20", "Week 5"): never on a card (as the row's tiles, D3).
+     package static func leagueRound(_ stage: String) -> Bool {
+-        stage.range(of: #"^(round|week) \d+$"#, options: [.regularExpression, .caseInsensitive]) != nil
++        // By hand (PigTV#622): asked for every row of a season, where a regular expression costs more than the row.
++        guard let space = stage.firstIndex(of: " ") else { return false }
++        let number = stage[stage.index(after: space)...].unicodeScalars
++        return !number.isEmpty && number.allSatisfy { $0.properties.generalCategory == .decimalNumber }
++            && ["round", "week"].contains(stage[..<space].lowercased())
+     }
+ 
+     /// A single event (F1, UFC, a tennis session): its title and, when it has one, the session ("Practice 1").
+@@ -269,16 +273,24 @@ nonisolated package enum SportHomeRules {
+         return (game.title, nil)
+     }
+ 
++    /// The short weekdays and months of `when`'s day, as Australian English writes them, without full stops.
++    private static let dayNames: (weekdays: [String], months: [String]) = {
++        let formatter = DateFormatter()
++        formatter.locale = Locale(identifier: "en_AU")
++        func plain(_ names: [String]) -> [String] { names.map { $0.replacingOccurrences(of: ".", with: "") } }
++        return (plain(formatter.shortWeekdaySymbols), plain(formatter.shortMonthSymbols))
++    }()
++
+     /// Coming up's bottom line: the day ("Fri 5 Mar") and, bold beside it, the time ("12:30 pm").
+     /// `timed` false (ESPN gives only the day): no time.
+     package static func when(_ start: Double, timed: Bool = true, calendar: Calendar = .current) -> (day: String, time: String) {
+         let date = SportFrontText.date(start)
+         // Mock 4: "Fri 5 Mar" whatever the region's order or punctuation (en_US would give "Fri, Mar 5").
+-        let formatter = DateFormatter()
+-        formatter.locale = Locale(identifier: "en_AU")
+-        formatter.timeZone = calendar.timeZone
+-        formatter.dateFormat = "EEE d MMM"
+-        let day = formatter.string(from: date).replacingOccurrences(of: ".", with: "")
++        // PigTV#622: from names made once, never a formatter for every row.
++        var gregorian = Calendar(identifier: .gregorian)
++        gregorian.timeZone = calendar.timeZone
++        let parts = gregorian.dateComponents([.weekday, .day, .month], from: date)
++        let day = "\(dayNames.weekdays[(parts.weekday ?? 1) - 1]) \(parts.day ?? 0) \(dayNames.months[(parts.month ?? 1) - 1])"
+         guard timed else { return (day, "") }
+         let time = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: calendar.timeZone))
+         return (day, time.lowercased())
+diff --git a/PigKit/Sources/SportCore/SportScheduleMemo.swift b/PigKit/Sources/SportCore/SportScheduleMemo.swift
+new file mode 100644
+index 0000000..621e117
+--- /dev/null
++++ b/PigKit/Sources/SportCore/SportScheduleMemo.swift
+@@ -0,0 +1,87 @@
++import Foundation
++import PigBase
++
++/// PigTV#622: Coming up's rows, kept until something they show changes. The list asks for them at every redraw (a page
++/// loading, a filter, a row's press), and a season is over a thousand rows. Not observed: asking never redraws anything.
++@MainActor
++final package class SportScheduleMemo {
++    /// Everything the rows are made of. Comparing two is quick: arrays and dictionaries nothing has changed share their storage.
++    package struct Input: Equatable {
++        package var scope: SportScheduleRules.Scope
++        /// The server's pages; nil: the front page's cards (an older server, and until the first page has come).
++        package var items: [SportUpcomingItem]?
++        package var front: SportFront
++        package var labels: [String: String]
++        package var rules: [RecordingRule]
++        package var schedules: [ScheduledRecording]
++        /// Rules and schedules being removed here, and those just removed (`RecordingsHome.key`).
++        package var removing: Set<String>
++        package var removed: Set<String>
++        /// This device's Record when it's listed answers (`SportPresenter.futureAnswers`).
++        package var answers: [String: SportFutureRecord.Answer]
++
++        package init(scope: SportScheduleRules.Scope, items: [SportUpcomingItem]?, front: SportFront, labels: [String: String],
++                     rules: [RecordingRule] = [], schedules: [ScheduledRecording] = [], removing: Set<String> = [],
++                     removed: Set<String> = [], answers: [String: SportFutureRecord.Answer] = [:]) {
++            self.scope = scope
++            self.items = items
++            self.front = front
++            self.labels = labels
++            self.rules = rules
++            self.schedules = schedules
++            self.removing = removing
++            self.removed = removed
++            self.answers = answers
++        }
++    }
++
++    private struct Kept {
++        let input: Input
++        /// The device's zone, for an account with none (`SportScheduleRules.timeZone`).
++        let timeZone: TimeZone
++        /// When it was built, and the first end of an airing it shows (a session that is over leaves its row).
++        let from: Date
++        let until: Date
++        let rows: [SportScheduleRules.Row]
++    }
++
++    private var kept: Kept?
++    /// How often the rows were built (tests).
++    private(set) package var builds = 0
++
++    package init() {}
++
++    package func rows(_ input: Input, now: Date = Date()) -> [SportScheduleRules.Row] {
++        let timeZone = SportScheduleRules.timeZone(input.front.timezone)
++        if let kept, kept.timeZone == timeZone, now >= kept.from, now < kept.until, kept.input == input { return kept.rows }
++        let rows = Self.build(input, timeZone: timeZone, now: now)
++        builds += 1
++        kept = Kept(input: input, timeZone: timeZone, from: now, until: Self.nextEnd(input, after: now), rows: rows)
++        return rows
++    }
++
++    private static func build(_ input: Input, timeZone: TimeZone, now: Date) -> [SportScheduleRules.Row] {
++        let front = input.front, answers = input.answers
++        let context = SportScheduleRules.Context(labels: input.labels, timeZone: timeZone, now: now,
++                                                 sport: { SportFrontLayout.sport(of: $0, in: front) })
++        let mark = { (game: SportsGame) in
++            SportHomeRules.mark(game, waiting: SportFutureRecord.waiting(game, answered: answers[game.id]) != nil)
++        }
++        guard let items = input.items else {
++            return SportScheduleRules.rows(input.scope, cards: SportHomeRules.comingUp(front), context: context, mark: mark)
++        }
++        // #540: what the rules and schedules held here say of the season's games.
++        let planned = SportPlannedRecord(rules: input.rules, schedules: input.schedules, hidden: input.removing.union(input.removed))
++        return SportScheduleRules.rows(input.scope, upcoming: items, frontGames: front.games, asOf: front.now, context: context,
++                                       mark: mark, plannedMark: { planned.mark($0, answered: answers[$0.id]) })
++    }
++
++    private static func nextEnd(_ input: Input, after now: Date) -> Date {
++        let now = now.timeIntervalSince1970 * 1000
++        var next = Double.infinity
++        for game in input.front.games + (input.items ?? []).lazy.map(\.game) {
++            for channel in game.recordSlots { if let end = channel.endTime, end > now, end < next { next = end } }
++        }
++        return next.isFinite ? Date(timeIntervalSince1970: next / 1000) : .distantFuture
++    }
++}
+diff --git a/PigKit/Sources/SportUI/SportScheduleViews.swift b/PigKit/Sources/SportUI/SportScheduleViews.swift
+index 95e6fb5..dd1d2c8 100644
+--- a/PigKit/Sources/SportUI/SportScheduleViews.swift
++++ b/PigKit/Sources/SportUI/SportScheduleViews.swift
+@@ -214,6 +214,8 @@ struct SportUpcomingCard: View {
+     /// both stay `fallback` and the rows come from the front page's cards, as before.
+     @StateObject private var pages: SportUpcomingLoader
+     @StateObject private var teamPages: SportUpcomingLoader
++    @State private var allMemo = SportScheduleMemo()
++    @State private var teamMemo = SportScheduleMemo()
+ 
+     init(app: AppModel, browse: BrowseModel, front: SportFront, frontAt: Date?, labels: [String: String], flow: SportRecordFlow,
+          arriveAt: String? = nil, resume: SportScheduleRules.Place? = nil,
+@@ -246,12 +248,6 @@ struct SportUpcomingCard: View {
+ 
+     private var timeZone: TimeZone { SportScheduleRules.timeZone(front.timezone) }
+ 
+-    private var context: SportScheduleRules.Context {
+-        let front = front
+-        return SportScheduleRules.Context(labels: labels, timeZone: timeZone, now: Date(),
+-                                          sport: { SportFrontLayout.sport(of: $0, in: front) })
+-    }
+-
+     private func mark(_ game: SportsGame) -> PigRecordingState? {
+         SportHomeRules.mark(game, waiting: SportFutureRecord.waiting(game, answered: presenter?.futureAnswer(game)) != nil)
+     }
+@@ -263,24 +259,19 @@ struct SportUpcomingCard: View {
+                                   hidden: store.pendingRemovals.union(store.tombstones.keys))
+     }
+ 
+-    /// The front page's cards to come (its near window): an older server's Upcoming, and the list until the first page
+-    /// of `sports/upcoming` has come.
+-    private var frontRows: [SportScheduleRules.Row] {
+-        SportScheduleRules.rows(scope, cards: SportHomeRules.comingUp(front), context: context, mark: { mark($0) })
+-    }
+-
+-    /// #437: a loader's pages as rows (the near window's cards, then the season's schedule and calendar cards).
+-    private func pagedRows(_ loader: SportUpcomingLoader) -> [SportScheduleRules.Row] {
+-        let planned = plannedRecord
+-        return SportScheduleRules.rows(scope, upcoming: loader.items, frontGames: front.games, asOf: front.now, context: context,
+-                                       mark: { mark($0) },
+-                                       plannedMark: { planned.mark($0, answered: presenter?.futureAnswer($0)) })
++    /// PigTV#622: the rows of `loader`'s pages (nil: of the front page's cards), built again only when something they show
++    /// has changed: this runs at every redraw, and a season is over a thousand rows.
++    private func rows(_ loader: SportUpcomingLoader?, in memo: SportScheduleMemo) -> [SportScheduleRules.Row] {
++        let store = browse.recordingStore
++        return memo.rows(.init(scope: scope, items: loader?.items, front: front, labels: labels, rules: store.rules,
++                               schedules: store.schedules, removing: store.pendingRemovals, removed: Set(store.tombstones.keys),
++                               answers: presenter?.futureAnswers ?? [:]))
+     }
+ 
+     /// Every row of the scope (the menus and the header's range come from these): the server's pages once the first
+     /// has come, else the front page's.
+     private var allRows: [SportScheduleRules.Row] {
+-        pages.paged ? pagedRows(pages) : frontRows
++        rows(pages.paged ? pages : nil, in: allMemo)
+     }
+ 
+     /// #437: the scope's query (a new scope starts again from the first page).
+@@ -302,7 +293,7 @@ struct SportUpcomingCard: View {
+         // when they hold nothing, the scope's rows filtered here.
+         let byTeam = team != nil && teamPages.paged && teamPages.query == team && !teamPages.items.isEmpty
+         let paging: SportUpcomingLoader? = byTeam ? teamPages : (pages.paged ? pages : nil)
+-        let rows = SportScheduleRules.filtered(byTeam ? pagedRows(teamPages) : all, chosen)
++        let rows = SportScheduleRules.filtered(byTeam ? self.rows(teamPages, in: teamMemo) : all, chosen)
+         let open = panel.flatMap { id in rows.first { $0.id == id } }
+         content(all: all, rows: rows, chosen: chosen, open: open, paging: paging)
+             .task(id: pagesQuery) { await pages.start(pagesQuery) }
+diff --git a/PigTVTests/SportScheduleMemoTests.swift b/PigTVTests/SportScheduleMemoTests.swift
+new file mode 100644
+index 0000000..d1d4eb4
+--- /dev/null
++++ b/PigTVTests/SportScheduleMemoTests.swift
+@@ -0,0 +1,104 @@
++import XCTest
++@testable import PigBase
++@testable import RecordingsCore
++@testable import SportCore
++
++/// PigTV#622: Coming up built every row again at every redraw, on the main thread, with a date formatter for each (a
++/// season of 2,430 games: 325 ms in a release build). The rows are kept until something they show changes, and the words are the same.
++@MainActor
++final class SportScheduleMemoTests: XCTestCase {
++    /// Fri 5 Mar 2027 09:00 Sydney.
++    private let now = Date(timeIntervalSince1970: 1_804_197_600)
++    private var nowMs: Double { now.timeIntervalSince1970 * 1000 }
++    private let hour: Double = 3_600_000
++
++    private func decode<T: Decodable>(_ json: Any) throws -> T {
++        try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: json))
++    }
++
++    private func card(_ id: String, start: Double, channelEnds: Double? = nil, planned: Bool = true) -> [String: Any] {
++        ["source": planned ? "schedule" : "scoreboard", "listed": !planned, "id": id, "league": "NFL", "title": "Packers v Bears",
++         "start": start, "end": NSNull(), "status": "scheduled", "freshness": "fresh", "progress": [String: Any](),
++         "availability": "matched", "broadcastStatus": "listed", "canWatch": false, "events": [Any](), "followed": true, "stage": "Week 5",
++         "competitors": [["id": "1", "name": "Packers", "logo": NSNull()], ["id": "2", "name": "Bears", "logo": NSNull()]],
++         "channels": channelEnds.map { [["sourceId": 1, "id": "w1", "name": "Watch One", "start": start, "end": $0]] } ?? [Any]()]
++    }
++
++    private func front(_ games: [[String: Any]] = [], at time: Double? = nil) throws -> SportFront {
++        try decode(["now": time ?? nowMs, "timezone": "Australia/Sydney", "games": games, "sports": [Any](), "follows": [Any]()])
++    }
++
++    private func season(_ count: Int = 40) throws -> [SportUpcomingItem] {
++        try decode((0..<count).map { card("espn:football/nfl:\($0)", start: nowMs + Double($0 + 1) * 30 * hour) })
++    }
++
++    func testARedrawWithNothingChangedBuildsNoRows() throws {
++        let memo = SportScheduleMemo()
++        let input = SportScheduleMemo.Input(scope: .following, items: try season(), front: try front(), labels: [:])
++        let first = memo.rows(input, now: now)
++        XCTAssertEqual(first.count, 40)
++        for second in 1...20 { XCTAssertEqual(memo.rows(input, now: now.addingTimeInterval(Double(second))), first) }
++        XCTAssertEqual(memo.builds, 1)
++    }
++
++    func testWhateverTheRowsShowBuildsThemAgain() throws {
++        let memo = SportScheduleMemo()
++        let items = try season(3)
++        var input = SportScheduleMemo.Input(scope: .following, items: items, front: try front(), labels: [:])
++        XCTAssertEqual(memo.rows(input, now: now).map(\.mark), [nil, nil, nil])
++
++        input.answers = [items[1].id: .init(basis: nil, rule: 7)]
++        XCTAssertEqual(memo.rows(input, now: now).map(\.mark), [nil, .willRecord, nil], "this device's answer")
++        input.removing = [PendingRemoval.key(.rule, 7)]
++        XCTAssertEqual(memo.rows(input, now: now).map(\.mark), [nil, nil, nil], "that rule being removed")
++        input.labels = ["NFL": "American football"]
++        XCTAssertEqual(memo.rows(input, now: now).first?.competition, "American football")
++        input.items = items + (try season(5)).suffix(2)
++        XCTAssertEqual(memo.rows(input, now: now).count, 5, "a page")
++        input.items = nil
++        XCTAssertEqual(memo.rows(input, now: now), [], "the front page's cards")
++        input.front = try front([card("near", start: nowMs + hour, channelEnds: nowMs + 4 * hour, planned: false)])
++        XCTAssertEqual(memo.rows(input, now: now).map(\.id), ["near"], "a refresh")
++        input.scope = .all
++        XCTAssertEqual(memo.rows(input, now: now).map(\.id), ["near"])
++        XCTAssertEqual(memo.builds, 8)
++    }
++
++    func testASessionThatEndsLeavesItsRowWithNoRefresh() throws {
++        let memo = SportScheduleMemo()
++        let near = card("near", start: nowMs + hour, channelEnds: nowMs + 2 * hour, planned: false)
++        let input = SportScheduleMemo.Input(scope: .all, items: nil, front: try front([near]), labels: [:])
++        XCTAssertEqual(memo.rows(input, now: now).first?.sessions.count, 1)
++        XCTAssertEqual(memo.rows(input, now: now.addingTimeInterval(7199)).first?.sessions.count, 1)
++        XCTAssertEqual(memo.builds, 1)
++        XCTAssertEqual(memo.rows(input, now: now.addingTimeInterval(7200)).first?.sessions.count, 0)
++        XCTAssertEqual(memo.builds, 2)
++    }
++
++    /// The day as the formatter it replaces wrote it: every day of a year, by the hour across a change of clocks, in three zones.
++    func testTheDaysWordsAreTheSame() throws {
++        for name in ["Australia/Sydney", "America/Los_Angeles", "Asia/Kolkata"] {
++            var calendar = Calendar(identifier: .gregorian)
++            calendar.timeZone = try XCTUnwrap(TimeZone(identifier: name))
++            let formatter = DateFormatter()
++            formatter.locale = Locale(identifier: "en_AU")
++            formatter.timeZone = calendar.timeZone
++            formatter.dateFormat = "EEE d MMM"
++            for step in 0..<800 {
++                let start = nowMs + Double(step) * 11 * hour
++                let words = formatter.string(from: Date(timeIntervalSince1970: start / 1000)).replacingOccurrences(of: ".", with: "")
++                XCTAssertEqual(SportHomeRules.when(start, timed: false, calendar: calendar).day, words, name)
++            }
++        }
++        var buddhist = Calendar(identifier: .buddhist)
++        buddhist.timeZone = try XCTUnwrap(TimeZone(identifier: "Australia/Sydney"))
++        XCTAssertEqual(SportHomeRules.when(nowMs, timed: false, calendar: buddhist).day, "Fri 5 Mar")
++    }
++
++    func testALeaguesRoundIsStillToldFromAStage() {
++        for stage in ["Round 20", "week 5", "ROUND 1"] { XCTAssertTrue(SportHomeRules.leagueRound(stage), stage) }
++        for stage in ["Round of 16", "Round", "Round ", "Week 5 - Final", "Rounds 2", "Final 4", "Round  2", " Round 2", ""] {
++            XCTAssertFalse(SportHomeRules.leagueRound(stage), stage)
++        }
++    }
++}
+diff --git a/docs/areas/sport.md b/docs/areas/sport.md
+index bfd5051..0b679d8 100644
+--- a/docs/areas/sport.md
++++ b/docs/areas/sport.md
+@@ -8,7 +8,7 @@ The Sport tab, follows and hide-scores. The server decides what is a game; the a
+ | Home | `SportHomePage`, `SportHomeCards`, `SportHomePhone` (iPhone), `SportFrontPadPage` (the iPad's pig); rules `SportHomeRules`, `SportHomeColumns` |
+ | Banners' data (a Top Shelf link, a recording's game) | `SportFrontBannerModels`, `SportFrontBannerRules`; `SportFrontBanners` (what a press does) |
+ | Home's data and refresh | `SportFrontModel`, `SportFrontModels`, `SportData` |
+-| Full lists: Live now, Coming up | `SportLiveGrid`, `SportListFilter`, `SportScheduleViews`; `SportLiveGridRules`, `SportListCardRules`, `SportScheduleRules`, `SportUpcomingPaging`, `SportPlannedRecord` |
++| Full lists: Live now, Coming up | `SportLiveGrid`, `SportListFilter`, `SportScheduleViews`; `SportLiveGridRules`, `SportListCardRules`, `SportScheduleRules`, `SportScheduleMemo`, `SportUpcomingPaging`, `SportPlannedRecord` |
+ | A game card, its colours, its long press | `SportGameCard`, `SportCardTint`, `SportsGameModels`, `SportHoldMenu` |
+ | Pages' data, no page draws it since the sport pages went | `LeaguePageModel`, `NFLPageModel`, `F1PageModel` (also Hide scores), `CricketPageModel`, `SportEventsPageModel` |
+ | Follows | `SportFollowSettingsView`, `SportFollowSettingsModel`, `SportFollowModels`, `SettingsSportHomeView`, `SettingsSport` |
+@@ -23,7 +23,7 @@ C-P/C-Q/C-S/C-T/C-V pages.
+ **Unit tests:**
+ - Home: `SportHomeRulesTests`, `SportHomeColumnsTests`, `SportHomePhoneTests`, `SportStartGapTests`, `SportFrontTests`, `SportFrontLayoutTests`, `SportFrontPhoneTests`
+ - Banners: `SportFrontBannersTests`
+-- Lists and cards: `SportScheduleRulesTests`, `SportUpcomingPagingTests`, `SportPlannedRecordTests`, `SportLiveGridRulesTests`, `SportCard*Tests`, `SportListFilterTests`
++- Lists and cards: `SportScheduleRulesTests`, `SportScheduleMemoTests`, `SportUpcomingPagingTests`, `SportPlannedRecordTests`, `SportLiveGridRulesTests`, `SportCard*Tests`, `SportListFilterTests`
+ - Pages: `SportPage*Tests`, `CricketPageTests`, `F1PageTests`, `NFLPageTests`, `SportEventsTests`
+ - Remind me: `WatchReminderTests`
+ - Follows, hidden scores: `SportFollowTests`, `SettingsSport*Tests`, `SportSpoiler*Tests`, `SportHideScoresWriterTests`
+-- 
+2.43.0
+
