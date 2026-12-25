@@ -212,6 +212,8 @@ test('#581: a missing channel\'s copy that was only renamed is still recorded fr
     };
     try {
         for (const now of ['AU: Fox Sports 505 HD', 'FOX SPORTS 505 FHD', '|AU| Fox-Sports 505 [4K]', 'FoxSports 505 HD', 'FoxSports505']) assert.equal(await ways('Fox Sports 505', now), 1, now);
+        assert.equal(await ways('Sports 505', 'Fox, Sports 505', ''), 1, '#631: noted when only what follows the last comma was read');
+        assert.equal(await ways('Sports 505', 'Fox, Sports 505', '', 'fs505.au'), 0, 'with another guide id');
         for (const [was, now, ...tvg] of [['Fox Sports 505', 'Fox Sports 506'], ['Event 1 12', 'Event 11 2'], ['News ١ ١٢', 'News ١١ ٢'], ['Fox Sports 505', 'NZ: Fox Sports 505'], ['Nine Sydney', 'Nine Melbourne'], ['Seven NSW', 'Seven QLD'],
             ['BT Sport (English)', 'BT Sport (Spanish)'], ['Sky Sports', 'Sky Sports +1'], ['ɴᴇᴡꜱ 1', 'ꜱᴘᴏʀᴛ 1'], ['HD', '4K'],
             ['Fox Sports 505', 'AU: Fox Sports 505', ''], ['Fox Sports 505', 'AU: Fox Sports 505', 'fs505.au', 'other.au']]) assert.equal(await ways(was, now, ...tvg), 0, now);

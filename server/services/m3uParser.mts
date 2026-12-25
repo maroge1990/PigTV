@@ -32,6 +32,24 @@ function generateStableId(name: string | null, group: string | null) {
 }
 
 /**
+ * #631: the channel's name in an EXTINF line: what follows the first comma outside a quoted attribute, commas of its own included
+ * ("US: News, Weather & Sport"; it used to be cut at the last one). A value that holds quotes itself (tvg-name="The "A, B" Show")
+ * can put that comma inside it: with an attribute or an odd quote after it, the name follows the last one. null without a comma.
+ */
+function nameIn(rest: string): string | null {
+    let quoted = false;
+    for (let i = 0; i < rest.length; i++) {
+        if (rest[i] === '"') quoted = quoted ? false : rest[i - 1] === '=';
+        else if (rest[i] === ',' && !quoted) {
+            const name = rest.slice(i + 1);
+            const inValue = /\s[\w-]+="/.test(name) || (name.match(/"/g) ?? []).length % 2;
+            return (inValue ? name.slice(name.lastIndexOf(',') + 1) : name).trim();
+        }
+    }
+    return rest.includes(',') ? rest.slice(rest.lastIndexOf(',') + 1).trim() : null;
+}
+
+/**
  * Parse EXTINF line and extract attributes
  * @param {string} line - EXTINF line
  * @returns {Object} Parsed channel info
@@ -68,10 +86,9 @@ function parseExtinf(line: string) {
         }
     }
 
-    // Extract channel name (after the comma)
-    const commaIndex = rest.lastIndexOf(',');
-    if (commaIndex !== -1) {
-        info.name = rest.substring(commaIndex + 1).trim();
+    const name = nameIn(rest);
+    if (name !== null) {
+        info.name = name;
     } else {
         // Fallback: use tvg-name or the whole rest
         info.name = info.tvgName || rest.trim();
