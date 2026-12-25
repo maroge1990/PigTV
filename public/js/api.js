@@ -14,12 +14,13 @@ const API = {
                 'Content-Type': 'application/json'
             }
         };
-        // #276: a request sent while the page goes away (a change waiting for its Undo notice) outlives the page.
-        if (keepalive) options.keepalive = true;
-
         if (data) {
             options.body = JSON.stringify(data);
         }
+
+        // #276: a request sent while the page goes away (a change waiting for its Undo notice) outlives the page.
+        // #557: not one over the browser's 64 KB limit for that, which it would refuse to send at all.
+        if (keepalive && !(options.body?.length > 60000)) options.keepalive = true;
 
         const response = await API.authFetch(`/api${endpoint}`, options);
 
@@ -136,7 +137,7 @@ const API = {
         // C-AB (1027): every category, the ones this account hides from its Guide too, each with `hidden`: the Guide leaves
         // those out itself; Live TV and the admin pages name every group the full channel feed lists.
         categories: () => API.request('GET', '/library/categories?all=1'),
-        saveCategories: (lists) => API.request('PUT', '/me/guide-categories', lists), // C-AB: { order, hidden }, the whole list
+        saveCategories: (lists) => API.request('PUT', '/me/guide-categories', lists, { keepalive: true }), // C-AB: { order, hidden }, the whole list
         setCategorySport: (sourceId, categoryId, sport) => API.request('PUT', '/library/categories/sport', { sourceId, categoryId, sport }), // 0146 (C-H)
         channels: ({ limit = 200, offset = 0, category = null, search = null } = {}) => {
             const params = [`limit=${limit}`, `offset=${offset}`];
@@ -208,13 +209,13 @@ const API = {
         pagePreferences: () => API.request('GET', '/sports/pages/preferences'),
         catalog: () => API.request('GET', '/sports/catalog'),
         follows: () => API.request('GET', '/sports/follows'),
-        setFollows: (follows) => API.request('PUT', '/sports/follows', follows),
+        setFollows: (follows) => API.request('PUT', '/sports/follows', follows, { keepalive: true }),
         names: (league) => API.request('GET', `/sports/names?league=${encodeURIComponent(league)}`),
         searchNames: (q) => API.request('GET', `/sports/names/search?q=${encodeURIComponent(q)}`), // 1.16.0 (C-U)
         suggestions: () => API.request('GET', '/sports/suggestions'),
         declineSuggestion: (team, league) => API.request('POST', '/sports/suggestions/decline', { team, league }),
         preferences: () => API.request('GET', '/sports/preferences'),
-        savePreferences: (data) => API.request('PUT', '/sports/preferences', data),
+        savePreferences: (data) => API.request('PUT', '/sports/preferences', data, { keepalive: true }),
         categories: () => API.request('GET', '/sports/categories'), // 0147
         follow: () => API.request('GET', '/sports/follow'), // 0148
         preview: () => API.request('GET', '/sports/preview')
@@ -261,7 +262,7 @@ const API = {
     // Settings
     settings: {
         get: () => API.request('GET', '/settings'),
-        update: (data) => API.request('PUT', '/settings', data),
+        update: (data) => API.request('PUT', '/settings', data, { keepalive: true }), // #557: a slow save outlives the tab
         hardware: () => API.request('GET', '/settings/hw-info'),
         detectHardware: () => API.request('POST', '/settings/hw-info/refresh'), // #61: probe again
         testNotification: () => API.request('POST', '/settings/notify-test')

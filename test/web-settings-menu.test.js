@@ -58,7 +58,7 @@ test('a viewer opens their own pages; an admin page in the address is Sport for 
 });
 
 test('on a phone Settings opens on the menu, a row opens its page, and Back is the menu again', () => {
-    const { page, lines, went } = make({ phone: true });
+    const { c, page, lines, went } = make({ phone: true });
     page.menu.load = () => {};
     const onMenu = () => lines['page-settings'].classList['on-menu'];
     page.openPath(undefined);
@@ -69,8 +69,44 @@ test('on a phone Settings opens on the menu, a row opens its page, and Back is t
     page.openPath(undefined);
     assert.equal(onMenu(), true);
     page.switchTab('sport');
+    const before = went.length;
+    let back = 0;
+    c.history = { back: () => { back++; } };
+    page.openMenu();
+    assert.deepEqual([back, went.length], [1, before], '#557: opened from the menu, Back is the browser\'s own, so it does not reopen the page');
+    page.openPath('appearance'); // an address or a link, not from the menu
     page.openMenu();
     assert.deepEqual(went.at(-1), ['settings', undefined, 'push']);
+    assert.equal(back, 1);
+});
+
+test('#557: an address Settings refuses gives way to the page opened', () => {
+    const { page, went } = make({ role: 'viewer' });
+    page.openPath('users');
+    assert.deepEqual(went, [['settings', 'sport', 'replace']]);
+    went.length = 0;
+    page.openPath('guide');
+    assert.deepEqual(went, []);
+});
+
+test('#557: a phone turned wide on the menu opens the page beside it', () => {
+    const { c, page, shown } = make({ phone: true });
+    page.menu.load = () => {};
+    page.app.currentPage = 'settings';
+    page.openPath(undefined);
+    page.widened({ matches: true });
+    assert.deepEqual(shown.filter(x => x !== 'hide'), []);
+    c.matchMedia = () => ({ matches: false });
+    page.widened({ matches: false });
+    assert.ok(shown.includes('sports'), 'a panel is loaded');
+});
+
+test('#557: leaving Settings closes its pop-ups', () => {
+    const { c, page } = make();
+    let closed = 0;
+    c.document.querySelectorAll = (s) => (s === 'dialog[open]' ? [{ close: () => { closed++; } }] : []);
+    page.hide();
+    assert.equal(closed, 1);
 });
 
 test('Status stops asking the server when another page, or the phone\'s menu, is opened', () => {

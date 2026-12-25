@@ -606,3 +606,37 @@ test('a team\'s pop-up opened from Search: a new one is followed with its id and
     await settings.openTeam({ id: '359', name: 'arsenal', league: 'EPL' });
     assert.match(sheets[1].body.innerHTML, /data-act="name-remove"[^>]*data-name="Arsenal"/);
 });
+
+test('#557: "Record every game" switched on and the team unfollowed at once: the rule still being made is switched off', async () => {
+    let stored = { spoilerFree: false, sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] };
+    const rules = [];
+    let made;
+    const { settings, calls, sheets } = panel({
+        'GET /sports/catalog': { sports: catalog }, 'GET /sports/follows': () => stored, 'PUT /sports/follows': (body) => (stored = JSON.parse(JSON.stringify(body))),
+        'GET /recordings/rules': () => rules, 'GET /sports/suggestions': { suggestions: [] }, 'GET /sports/names': { names: ['Arsenal'] },
+        'POST /recordings/rules': () => new Promise(res => { made = () => { rules.push({ id: 9, kind: 'team', sport: 'Football', match: 'Arsenal', enabled: true }); res({ id: 9 }); }; }),
+        'PUT /recordings/rules/9': { id: 9 } });
+    await settings.load();
+    await settings.act({ act: 'open-team', sport: 'Football', name: 'Arsenal' });
+    const on = settings.onChange({ target: { dataset: { recordEvery: 'Arsenal', sport: 'Football' }, checked: true } });
+    const gone = settings.act({ act: 'name-remove', sport: 'Football', name: 'Arsenal' });
+    await settle(); made(); await on; await gone; await settle();
+    assert.ok(sheets.length);
+    assert.ok(calls.some(c => c[0] === 'PUT' && c[1] === '/recordings/rules/9' && c[2].enabled === false), 'the new rule is switched off');
+});
+
+test('#557: two competitions switched off at once: nothing is said to be removed that was not', async () => {
+    let stored = { spoilerFree: false, sports: [{ sport: 'Football', leagues: ['EPL', 'Champions League'], teams: [] }] };
+    const { settings, ctx, root } = panel({
+        'GET /sports/catalog': { sports: catalog }, 'GET /sports/follows': () => stored, 'PUT /sports/follows': (body) => (stored = JSON.parse(JSON.stringify(body))),
+        'GET /recordings/rules': [], 'GET /sports/suggestions': { suggestions: [] }, 'GET /sports/names': { names: [] } });
+    await settings.load();
+    const click = (data) => root.listeners.click({ target: { closest: () => ({ dataset: data }) } });
+    await Promise.all([click({ act: 'league-remove', sport: 'Football', league: 'Champions League' }), click({ act: 'league-remove', sport: 'Football', league: 'EPL' })]);
+    await settle();
+    assert.deepEqual(stored.sports, [], 'the last one unfollows the sport');
+    assert.match(ctx.toasts.at(-1)[0], /^Stopped following Football/);
+    const said = ctx.toasts.length;
+    await click({ act: 'league-remove', sport: 'Football', league: 'EPL' });
+    assert.equal(ctx.toasts.length, said, 'already gone: nothing more is said');
+});

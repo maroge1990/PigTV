@@ -147,3 +147,22 @@ test('two failures in a row go back to the value the server held, not to the fir
     assert.equal(settings.providerOptions.saved.userAgentPreset, 'chrome');
     assert.equal(toasts.length, 2);
 });
+
+test('#557: a settings save outlives a tab closed while it is slow, unless it is too big to be sent that way', async () => {
+    const vm = require('node:vm');
+    const { loadApi } = require('./helpers/webApi');
+    const sent = [];
+    const context = vm.createContext({ console, localStorage: { getItem: () => 'tok' }, fetch: async (url, options) => {
+        sent.push([url, options.keepalive === true]);
+        return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({}) };
+    } });
+    context.window = context;
+    loadApi(context);
+    const API = context.API;
+    await API.settings.update({ a: 1 });
+    await API.sports.setFollows({});
+    await API.sports.savePreferences({});
+    await API.library.saveCategories({ order: [], hidden: [] });
+    await API.library.saveCategories({ order: Array.from({ length: 4000 }, (_, i) => ({ sourceId: 1, id: `category-${i}` })), hidden: [] });
+    assert.deepEqual(sent.map(x => x[1]), [true, true, true, true, false]);
+});

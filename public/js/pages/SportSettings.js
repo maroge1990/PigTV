@@ -325,16 +325,8 @@ class SportFollowSettings {
         if (act === 'open-add') return this.openSheet({ kind: 'add', results: [] });
         if (act === 'sport-move') return this.save(st => M.moveSport(st, sport, target));
         if (act === 'result-follow') return this.followResult(this.sheet?.results?.[Number(row)]);
-        if (act === 'league-remove') {
-            // The last one: the sport is no longer followed.
-            if (this.state.sports.find(s => s.sport === sport)?.leagues.length === 1) return this.act({ act: 'sport-remove', sport });
-            const { orphans } = M.removeLeague(this.state, sport, league, this.namesOf);
-            // #276 (C12): no question; Undo for 10 s puts the league (and any team it took with it) back.
-            const alone = orphans.length ? ` ${orphans.join(', ')} ${orphans.length === 1 ? 'plays' : 'play'} in no other league you follow in ${sport}, so ${orphans.length === 1 ? 'it is' : 'they are'} unfollowed too.` : '';
-            return this.removeWithUndo({ message: `Removed ${this.label(league)}.${alone}`, sport, names: orphans, leagues: [league],
-                next: st => M.removeNames(M.removeLeague(st, sport, league).state, sport, orphans),
-                undoFocus: `league ${league}` });
-        }
+        // #557: one at a time, so the second of two quick removals sees what the first left
+        if (act === 'league-remove') return (this.removing = Promise.resolve(this.removing).catch(() => {}).then(() => this.removeLeague(sport, league)));
         if (act === 'sport-add') {
             if (this.state.sports.some(s => s.sport === sport) || this.adding === sport) return;
             this.adding = sport;
@@ -368,6 +360,21 @@ class SportFollowSettings {
             await this.loadSuggestions();
             return this.render();
         }
+    }
+
+    /** One competition switched off; with it, the followed names only it lists. */
+    async removeLeague(sport, league) {
+        const M = SportFollowModel;
+        // already gone (#557): nothing to say it removed
+        if (!this.state.sports.find(s => s.sport === sport)?.leagues.includes(league)) return undefined;
+        // The last one: the sport is no longer followed.
+        if (this.state.sports.find(s => s.sport === sport)?.leagues.length === 1) return this.act({ act: 'sport-remove', sport });
+        const { orphans } = M.removeLeague(this.state, sport, league, this.namesOf);
+        // #276 (C12): no question; Undo for 10 s puts the league (and any team it took with it) back.
+        const alone = orphans.length ? ` ${orphans.join(', ')} ${orphans.length === 1 ? 'plays' : 'play'} in no other league you follow in ${sport}, so ${orphans.length === 1 ? 'it is' : 'they are'} unfollowed too.` : '';
+        return this.removeWithUndo({ message: `Removed ${this.label(league)}.${alone}`, sport, names: orphans, leagues: [league],
+            next: st => M.removeNames(M.removeLeague(st, sport, league).state, sport, orphans),
+            undoFocus: `league ${league}` });
     }
 
     /** Followed again from its own pop-up: with the ids and, if its sport went meanwhile, the leagues it had. */
@@ -413,6 +420,7 @@ class SportFollowSettings {
      */
     async activeRules(sport, names) {
         if (!names.length) return { rules: [], others: [], unknown: false };
+        await this.ruleWrites;
         await this.loadRules(); // what is set now, not when the page opened
         if (!this.rulesKnown) return { rules: [], others: [], unknown: true };
         const on = this.rules.filter(r => r.enabled), mine = on.filter(r => this.isMine(r));
@@ -571,7 +579,14 @@ class SportFollowSettings {
         return failed.length ? `${done} Every ${failed.join(', ')} game is still being recorded: stop it in Recordings › Recording rules.`.trim() : done;
     }
 
-    async toggleRecording(sport, name, on, box) {
+    toggleRecording(sport, name, on, box) {
+        const run = this.changeRecording(sport, name, on, box);
+        // #557: unfollowing waits for this, so a rule still being made is there to be switched off
+        this.ruleWrites = Promise.all([this.ruleWrites, run.catch(() => {})]);
+        return run;
+    }
+
+    async changeRecording(sport, name, on, box) {
         try {
             const rule = SportFollowModel.ruleFor(this.rules, sport, name);
             // 0420 (0419 Codex round 1, medium): a rule switched off in Recordings is switched back on, keeping its settings
