@@ -10,15 +10,15 @@ process.env.PIGTV_DB_BACKUPS = '0';
 const sandbox = serverSandbox('sync-asked-again');
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db.mts'), { getDb } = load('db/sqlite.mts'), sync = load('services/syncService.mts').default;
-load('services/providerAccounts.mts'); // read after a sync, from an address nobody answers
+const accounts = load('services/providerAccounts.mts');
 
-let server, address, source, asked, gate, size;
-const list = () => ['#EXTM3U', ...Array.from({ length: size }, (_, i) => `#EXTINF:-1 tvg-id="c${i}" group-title="G",Channel ${i}\nhttp://p.invalid/live/${100 + i}.ts`)].join('\n');
+let server, address, source, asked, gate, size, header = '';
+const list = () => ['#EXTM3U', header, ...Array.from({ length: size }, (_, i) => `#EXTINF:-1 tvg-id="c${i}" group-title="G",Channel ${i}\nhttp://p.invalid/live/${100 + i}.ts`)].join('\n');
 before(async () => {
     server = http.createServer(async (req, res) => {
         asked.push(req.url);
         if (gate) await gate.open;
-        res.end(list());
+        res.end(req.url.startsWith('/a.m3u') ? list() : list().replace(header, ''));
     }).listen(0, '127.0.0.1');
     await once(server, 'listening');
     address = `http://127.0.0.1:${server.address().port}`;
@@ -55,6 +55,24 @@ test('an address changed during a sync is read after it, once however often it i
     await Promise.all([first.run, ...more]);
     assert.deepEqual(asked, ['/a.m3u', '/b.m3u']);
     assert.equal(sync.isSyncing(source.id), false);
+});
+
+for (const role of ['primary', 'backup']) test(`the login the old playlist names is not kept once the address is another (${role})`, async () => {
+    header = `#EXT-X-CREDENTIALS:[{"dns":"http://127.0.0.1:1","username":"old","password":"p"}]`;
+    try {
+        await db.sources.update(source.id, { role });
+        await sync.syncSource(source.id);
+        const saved = () => getDb().prepare('SELECT m3u_login FROM provider_accounts WHERE source_id = ?').get(source.id).m3u_login;
+        assert.match(saved(), /old/);
+        asked = [];
+        const first = await underWay();
+        await db.sources.update(source.id, { url: `${address}/b.m3u` });
+        accounts.loginChanged(source.id); // as the route does
+        const again = sync.syncSource(source.id);
+        first.end();
+        await Promise.all([first.run, again]);
+        assert.equal(saved(), null);
+    } finally { header = ''; }
 });
 
 test('accepting a smaller list during a sync applies it', async () => {

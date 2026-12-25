@@ -36,9 +36,11 @@ const userInfo = (over = {}) => ({ user_info: { auth: 1, status: 'Active', exp_d
     is_trial: '0', active_cons: '1', max_connections: '2', ...over }, server_info: {} });
 
 before(async () => {
-    fake = http.createServer((req, res) => {
+    fake = http.createServer(async (req, res) => {
         requests.push({ url: req.url, ua: req.headers['user-agent'] });
-        if (reply.hang) return; // never answers
+        const { hang, until } = reply;
+        if (hang) return; // never answers
+        if (until) await until; // answers once this is settled, with the reply set by then
         res.statusCode = reply.status || 200;
         res.setHeader('Content-Type', 'application/json');
         res.end(reply.raw ?? JSON.stringify(reply.body));
@@ -193,7 +195,7 @@ test('#632: an end date that passes while the account cannot be read is not held
     assert.deepEqual(expired(), [false, false], 'renewed or not: nobody can say');
     await accounts.refresh(s.id);
     assert.deepEqual(expired(), [false, false]);
-    for (const refused of [{ body: { user_info: { auth: 0 } } }, { status: 403, body: {} }]) {
+    for (const refused of [{ body: { user_info: { auth: 0 } } }, { status: 403, body: {} }, { body: [] }]) {
         passes();
         reply = refused;
         await accounts.refresh(s.id);
@@ -220,12 +222,18 @@ test('#632: a changed address or login leaves the old account behind', async () 
     assert.equal(accounts.isExpired(s, accounts.getAccount(s.id)), true);
 
     // read while the address is changed: the old account's answer is not the new one's
+    let answer;
+    reply = { ...reply, until: new Promise(resolve => { answer = resolve; }) };
     const read = accounts.refresh(s.id);
+    while (requests.length < 2) await new Promise(r => setTimeout(r, 1)); // the old account is asked
     await put({ url: `${fakeUrl}/get.php?username=new&password=p` });
+    reply = { body: userInfo({ max_connections: '5' }) };
+    answer();
     await read;
     assert.equal(await login(), 'new');
     assert.equal(accounts.isExpired(s, accounts.getAccount(s.id)), false);
-    assert.equal(accounts.effectiveLimit(s, accounts.getAccount(s.id)), 2, 'until it is read');
+    assert.deepEqual(requests.map(r => new URL(r.url, 'http://x').searchParams.get('username')), ['old', 'old', 'new'], 'read again at once');
+    assert.equal(accounts.effectiveLimit(s, accounts.getAccount(s.id)), 5);
 });
 
 test('a provider with no derivable login is a plain error, and unlimited (exp_date null) reads as no expiry', async () => {

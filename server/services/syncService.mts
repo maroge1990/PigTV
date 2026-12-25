@@ -444,6 +444,13 @@ class SyncService {
         try { await run; } finally { if (syncEnds.get(sourceId) === run) syncEnds.delete(sourceId); }
     }
 
+    /** The login a playlist names, kept for its account (providerAccounts.mts); #632: not that of an address changed since. */
+    noteLogin(source: Source, line: unknown) {
+        const now = sources.listParsed().find(s => s.id === source.id);
+        if (!now || settingsOf(now) !== settingsOf(source)) return;
+        try { lazyRequire('./providerAccounts.mts').noteM3uHeader(source.id, line); } catch (e) { /* the stream URLs are the fallback */ }
+    }
+
     /** #636: a sync under way begins to write the library's channels. */
     writing(sourceId: number) {
         const run = this._running.get(sourceId);
@@ -810,7 +817,7 @@ class SyncService {
                 }
             }
             if (credentialsLine) {
-                try { lazyRequire('./providerAccounts.mts').noteM3uHeader(source.id, credentialsLine); } catch (e) { /* the stream URLs are the fallback */ }
+                this.noteLogin(source, credentialsLine);
             }
             // 0183: the playlist (an EPGenius M3U is a curated cut) is not all the provider has.
             // With the login the playlist names, the provider's whole list is read too, and the
@@ -1024,7 +1031,7 @@ class SyncService {
             pending.length = 0;
 
             if (credentialsLine) {
-                try { lazyRequire('./providerAccounts.mts').noteM3uHeader(source.id, credentialsLine); } catch (e) { /* the stream URLs are the fallback */ }
+                this.noteLogin(source, credentialsLine);
             }
 
             console.log(`[Sync] M3U Parsed: ${totalChannels} channels, ${allGroups.size} groups`);
