@@ -15,6 +15,7 @@
  * by an admin's "Check now". Error text is fixed sentences, redacted; never a URL.
  */
 
+import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import * as sqlite from '../db/sqlite.mts';
 import { sources, settings, getUserAgent } from '../db.mts';
@@ -125,7 +126,7 @@ const LOOK_AT = 300;
 /** #667: the login in the stream addresses of its stored channels, those of a backup too. Only the first ones: this is asked often. */
 function loginInStreams(sourceId: number): Login | null {
     const rows = getDb().prepare<{ id: number; n: number }, { url: string | null }>(`SELECT * FROM (SELECT COALESCE(stream_url, json_extract(data, '$.stream_url')) AS url
-            FROM playlist_items WHERE source_id = @id AND type = 'live' LIMIT @n)
+            FROM playlist_items INDEXED BY idx_items_source_type WHERE source_id = @id AND type = 'live' ORDER BY rowid LIMIT @n)
         UNION ALL SELECT * FROM (SELECT url_data AS url FROM backup_channels WHERE source_id = @id LIMIT @n)`).all({ id: sourceId, n: LOOK_AT });
     for (const { url } of rows) {
         const login = loginFromStreamUrl(url);
@@ -254,19 +255,22 @@ async function readOnce(id: number): Promise<AccountRow | null | 'changed'> {
     if (!source || source.type === 'epg') return null;
     const now = Date.now();
     const login = deriveLogin(source);
+    const readAs = login && crypto.createHash('sha256').update(JSON.stringify(login)).digest('hex').slice(0, 16);
+    // #667: the playlist names another login than the one its end date was read with: that is the old account's.
+    if (readAs) db.prepare('UPDATE provider_accounts SET exp_date = NULL, answered_at = NULL, read_as = NULL WHERE source_id = ? AND read_as <> ?').run(id, readAs);
     try {
         if (!login) throw new Error('No login could be found for this provider (no Xtream address in its playlist)');
         const a = await fetchAccount(login, getUserAgent(await settings.get()));
         const after = await sources.getById(id);
         if (!after) return null; // deleted meanwhile
         if (JSON.stringify(deriveLogin(after)) !== JSON.stringify(login)) return 'changed';
-        db.prepare(`INSERT INTO provider_accounts (source_id, status, exp_date, max_connections, active_cons, is_trial, checked_at, ok, error, answered_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 1, NULL, ?)
+        db.prepare(`INSERT INTO provider_accounts (source_id, status, exp_date, max_connections, active_cons, is_trial, checked_at, ok, error, answered_at, read_as)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, ?)
                     ON CONFLICT(source_id) DO UPDATE SET status = excluded.status, exp_date = excluded.exp_date,
                         max_connections = excluded.max_connections, active_cons = excluded.active_cons,
                         is_trial = excluded.is_trial, checked_at = excluded.checked_at, ok = 1, error = NULL,
-                        answered_at = excluded.answered_at`)
-            .run(id, a.status, a.exp_date, a.max_connections, a.active_cons, a.is_trial, now, now);
+                        answered_at = excluded.answered_at, read_as = excluded.read_as`)
+            .run(id, a.status, a.exp_date, a.max_connections, a.active_cons, a.is_trial, now, now, readAs);
     } catch (err) {
         const after = await sources.getById(id);
         if (!after) return null;
@@ -304,9 +308,9 @@ export function startTimers({ delayMs = STARTUP_DELAY_MS, everyMs = REFRESH_MS }
 
 /** The stored row (without the M3U login), or null. */
 export function getAccount(sourceId: number | string): AccountRow | null {
-    const row = (getDb() as Db).prepare<[number], AccountRow & { m3u_login: string | null }>('SELECT * FROM provider_accounts WHERE source_id = ?').get(Number(sourceId));
+    const row = (getDb() as Db).prepare<[number], AccountRow & { m3u_login: string | null; read_as: string | null }>('SELECT * FROM provider_accounts WHERE source_id = ?').get(Number(sourceId));
     if (!row) return null;
-    const { m3u_login, ...rest } = row;
+    const { m3u_login, read_as, ...rest } = row;
     return rest;
 }
 

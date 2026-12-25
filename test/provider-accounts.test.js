@@ -291,6 +291,15 @@ for (const role of ['primary', 'backup']) test(`#667: a login that only the stre
     await accounts.refresh(s.id);
     assert.equal(accounts.deriveLogin(moved).username, 'down');
     assert.equal(accounts.isExpired(moved, accounts.getAccount(s.id)), false, 'the old account\'s end date');
+
+    // the address stays and the playlist names another account
+    answer('three');
+    await read(s.id); await accounts.refresh(s.id);
+    assert.equal(accounts.isExpired(moved, accounts.getAccount(s.id)), true);
+    answer('down');
+    await read(s.id); await accounts.refresh(s.id);
+    assert.equal(accounts.isExpired(moved, accounts.getAccount(s.id)), false, 'nor of the login before');
+    assert.equal(accounts.getAccount(s.id).read_as, undefined);
 });
 
 test('a provider with no derivable login is a plain error, and unlimited (exp_date null) reads as no expiry', async () => {
