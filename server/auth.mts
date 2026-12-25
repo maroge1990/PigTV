@@ -4,6 +4,7 @@ import type { NextFunction, Request, Response } from 'express';
 import JWT_SECRET from './authSecret.mts';
 import { users } from './db.mts';
 import * as deviceAuth from './services/deviceAuth.mts';
+import * as webSignIn from './services/webSignIn.mts';
 import type { User } from './db.mts';
 import type { Account } from './routes/types.mts';
 
@@ -30,6 +31,23 @@ export async function hashPassword(password: string): Promise<string> {
  */
 export async function verifyPassword(password: string, hash: string): Promise<boolean> {
     return bcrypt.compare(password, hash);
+}
+
+/**
+ * A token for this person's sign-in with a password: it lasts while it is used (webSignIn.mts, #654). While the database
+ * cannot be written to (a full disk) it is one that needs nothing kept and ends after a day, so Status can still be reached.
+ */
+export function signIn(user: Pick<User, 'id' | 'username' | 'role' | 'sessionEpoch'>): string {
+    try { return webSignIn.start(user); } catch (err) {
+        console.warn('[Auth] A sign-in could not be kept, so it lasts a day:', (err as Error).message);
+        return generateToken(user);
+    }
+}
+
+/** Signing out ends the sign-in the request came with. A paired device's stays: it is removed on the Devices page. */
+export function signOut(req: Request): void {
+    const token = bearerToken(req);
+    if (token && webSignIn.isOne(token)) webSignIn.end(token);
 }
 
 /**
@@ -121,7 +139,7 @@ function bearerToken(req: Request): string | null {
     return match && match[1]!.toLowerCase() === 'bearer' ? match[2]! : null;
 }
 
-/** What PigTV signs into a token (generateToken above, deviceAuth's device tokens). */
+/** What PigTV signs into a token (generateToken above, deviceAuth's device tokens), or keeps of a browser's sign-in. */
 interface Claims { id: number; deviceId?: string; epoch?: number }
 
 /**
@@ -134,10 +152,14 @@ interface Claims { id: number; deviceId?: string; epoch?: number }
 async function userFromToken(token: string | null, client: string | null = null): Promise<Account | null> {
     if (!token || typeof token !== 'string') return null;
     let payload: Claims;
-    try {
-        payload = jwt.verify(token, JWT_SECRET) as unknown as Claims;
-    } catch (err) {
-        return null;
+    const kept = webSignIn.isOne(token) ? webSignIn.find(token) : null;
+    if (kept) payload = { id: kept.user_id, epoch: kept.epoch };
+    else {
+        try {
+            payload = jwt.verify(token, JWT_SECRET) as unknown as Claims;
+        } catch (err) {
+            return null;
+        }
     }
 
     const user = await lookupById(payload.id);
@@ -150,6 +172,7 @@ async function userFromToken(token: string | null, client: string | null = null)
         if (!deviceAuth.isDeviceValid(payload.deviceId)) return null;
         deviceAuth.touchDevice(payload.deviceId, client);
     }
+    if (kept) webSignIn.used(token, kept);
 
     return {
         id: user.id,

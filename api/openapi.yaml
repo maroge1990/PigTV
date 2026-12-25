@@ -326,7 +326,7 @@ paths:
   /api/auth/logout:
     post:
       operationId: postAuthLogout
-      summary: Sign out (the client drops its token)
+      summary: Sign out (ends the password sign-in whose token is sent; a paired device's stays)
       tags:
         - Auth
       x-pigtv-clients:

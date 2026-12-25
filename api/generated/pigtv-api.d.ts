@@ -100,7 +100,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sign out (the client drops its token) */
+        /** Sign out (ends the password sign-in whose token is sent; a paired device's stays) */
         post: operations["postAuthLogout"];
         delete?: never;
         options?: never;

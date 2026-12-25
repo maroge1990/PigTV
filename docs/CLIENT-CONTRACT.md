@@ -219,6 +219,9 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
 - **What accounts and settings accept (#655).** A new or changed user name is kept without spaces around it and has 1 to 64
   characters (one from before keeps working); a taken name is **409**, an unknown user **404**. `PUT /api/settings` saves nothing
   and answers **400** `{error}`, a sentence for the person, when a value is not one the setting can have.
+- **How long a sign-in lasts (#654, D-102).** The `token` of `POST /api/auth/login` and `/setup` lasts while it is used, on any
+  request or stream, and gets **401** after 7 days unused, or once `POST /api/auth/logout` was sent with it. Nothing renews it: keep
+  the one token. (It lasted 24 hours; one from an older server still does.) A paired device's token is as before, a year.
 - **A new password ends that user's sign-ins** (1137): every browser token and paired device of theirs gets **401** from the
   next request (its devices show as revoked), as for a revoked device. Tokens are opaque: the claim behind this is the server's.
 - **`X-PigTV-Client`** (0363, #19; Apple 84 sends it on every API request, pairing included):

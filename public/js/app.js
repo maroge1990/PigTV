@@ -254,8 +254,8 @@ class App {
      * sign-out it would be refused.
      *
      * #130: whatever fails on the way (no server, no answer, an error), this browser forgets the sign-in and goes to
-     * the sign-in page. Nothing is said: the server keeps nothing for a web sign-in (POST /api/auth/logout only
-     * answers), so a logout it never heard changes nothing for the person.
+     * the sign-in page. Nothing is said: the server ends the sign-in when it hears of it (#654), and one it never heard
+     * of ends by itself after 7 days, with nobody holding its token any more.
      */
     async signOut() {
         try {
@@ -272,9 +272,9 @@ class App {
             let timer = null;
             const gaveUp = new Promise(resolve => { timer = setTimeout(resolve, 3000); });
             try {
-                await Promise.race([API.authFetch('/api/auth/logout', { method: 'POST' }), gaveUp]);
+                await Promise.race([API.authFetch('/api/auth/logout', { method: 'POST', keepalive: true }), gaveUp]);
             } catch (err) {
-                console.warn('Sign-out: the server was not told (nothing depends on it):', err);
+                console.warn('Sign-out: the server was not told:', err);
             } finally {
                 clearTimeout(timer);
             }

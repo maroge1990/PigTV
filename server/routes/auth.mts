@@ -93,7 +93,7 @@ router.post('/setup', async (req, res) => {
         }, { first: true });
 
         // Generate token for immediate login
-        const token = auth.generateToken(adminUser);
+        const token = auth.signIn(adminUser);
 
         res.status(201).json({
             message: 'Admin user created successfully',
@@ -106,7 +106,7 @@ router.post('/setup', async (req, res) => {
 });
 
 /**
- * Login with username and password (bcrypt), answered with a JWT
+ * Login with username and password (bcrypt), answered with a token
  * POST /api/auth/login
  */
 router.post('/login', (req, res, next) => {
@@ -129,8 +129,7 @@ router.post('/login', (req, res, next) => {
         }
         loginFailures.clear(key);
 
-        // Generate JWT token
-        const token = auth.generateToken(user);
+        const token = auth.signIn(user);
 
         res.json({
             token,
@@ -150,13 +149,14 @@ router.post('/login', (req, res, next) => {
 });
 
 /**
- * Logout (client-side handles token removal)
+ * Sign out: this browser's sign-in ends at once (#654)
  * POST /api/auth/logout
  */
 router.post('/logout', (req, res) => {
-    // With JWT, logout is handled client-side by removing the token
-    // This endpoint exists for consistency and future server-side token blacklisting
-    res.json({ success: true, message: 'Logged out successfully' });
+    try {
+        auth.signOut(req);
+        res.json({ success: true, message: 'Logged out successfully' });
+    } catch (err) { answerError(res, err, 'in /logout'); }
 });
 
 /**

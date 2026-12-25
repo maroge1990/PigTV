@@ -38,6 +38,8 @@ take it back if the game returns to its first time. Stop the container, then put
 `docker run --rm -v /mnt/disk1/appdata/pigtv/data:/app/data --entrypoint node <the 4.20.x image> server/tools/unmoveBookings.mts`
 (it prints each one). A game that is still at its new time must then be booked again by hand.
 
+Rolling back below the release with D-102 (web sign-ins kept on the server): everyone signs in again on the web, once. Paired devices are not affected.
+
 Rolling back to 4.25.3 or older while a device is being paired: a code approved but not yet collected gives that device a sign-in
 that does not work. Wait ten minutes after the last pairing, or pair it again afterwards.
 
