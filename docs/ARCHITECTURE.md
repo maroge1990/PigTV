@@ -150,6 +150,8 @@ The `channelNumbers` flag is always sent (its off switch went in 0204).
   `RESULT_FINGERPRINT_VERSION` when the way rows are derived changes. **A relink is a debt:** `meta` `relink_owed` is set
   around every channel write and cleared only by a relink that ran to the end, so a failed or interrupted one is retried by
   the next sync even when nothing changed. Its sequence never resets: do not delete the row.
+- **A sync asked for while the source is syncing** runs once more after it when that one misses something of it (#633, `missedBy`):
+  settings edited since it read them, a smaller list accepted, a full read during a scheduled one. Otherwise it adds nothing.
 - **A shrunken answer is held** (0348, #42): a playlist with fewer than 70% of the last good sync's lines (kept in `meta`
   `playlist_lines:<id>`; the whole M3U is parsed before any row is written), or a guide with under half the programmes or
   reaching under half as far ahead, is not applied. The sync row says `held` with the counts (Status, Providers); the next

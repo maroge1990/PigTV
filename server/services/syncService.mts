@@ -48,11 +48,13 @@ const syncEnds = new Map<number, Promise<void>>(); // sourceId -> its running sy
 // primary's byte fingerprint (feedCheck.fetchFeed).
 const RESULT_FINGERPRINT_VERSION = 1;
 
-/** Whether a provider is on and has the settings it was read with; its name and place in the order do not matter. */
+/** What a provider is read with; its name and place in the order do not matter. */
+const settingsOf = ({ name, role, priority, enabled, updated_at, created_at, ...rest }: Source): string => JSON.stringify(Object.entries(rest).sort(([a], [b]) => a.localeCompare(b)));
+
+/** Whether a provider is on and has the settings it was read with. */
 function asRead(source: Source): boolean {
     const now = sources.listParsed().find(s => s.id === source.id);
-    const settings = ({ name, role, priority, enabled, updated_at, created_at, ...rest }: Source) => JSON.stringify(Object.entries(rest).sort(([a], [b]) => a.localeCompare(b)));
-    return !!now?.enabled && settings(now) === settings(source);
+    return !!now?.enabled && settingsOf(now) === settingsOf(source);
 }
 
 // #11 (0350): the scheduled sync runs at fixed local times (04:30, then every `epgRefreshInterval` hours from it), not
@@ -87,6 +89,7 @@ class SyncService {
     declare _switching: { id: number; done: Promise<void> } | null;
     declare _waitingForTurn: Set<number>;
     declare _queued: Map<number, { options: SyncOptions; run: Promise<void> }>;
+    declare _running: Map<number, { options: SyncOptions; source: Source | null }>;
     declare _relinkDeferred: { pending: boolean } | null | undefined;
     declare _batchDepth: number | undefined;
     declare _globalDepth: number | undefined;
@@ -101,7 +104,8 @@ class SyncService {
         this.resultFingerprintVersion = RESULT_FINGERPRINT_VERSION; // I-7: a test may change it
         this._switching = null; // turnToSwitch
         this._waitingForTurn = new Set();
-        this._queued = new Map(); // syncSource: held up by another's turn
+        this._queued = new Map(); // syncSource: held up by another's turn, or by its own sync under way
+        this._running = new Map(); // syncSource: how each sync under way was asked for, and the settings it reads with
         this._relinkRuns = 0; // I-7: relinks attempted, so a sync knows whether it already tried one
     }
 
@@ -399,7 +403,8 @@ class SyncService {
 
     /**
      * Start sync for a source. While another is being made the primary (turnToSwitch) it waits, as one sync however often
-     * it is asked for, doing the most that any of them asked; each of them ends when it has run.
+     * it is asked for, doing the most that any of them asked; each of them ends when it has run. #633: so does one asked for
+     * while the source is syncing, if that sync does not do what is asked (missedBy); one that does, does for both.
      */
     async syncSource(sourceId: number, options: SyncOptions = {}): Promise<void> {
         const waits = this._queued.get(sourceId);
@@ -407,7 +412,9 @@ class SyncService {
             waits.options = { ...waits.options, ...options, ifChanged: !!waits.options.ifChanged && !!options.ifChanged, acceptSmaller: !!waits.options.acceptSmaller || !!options.acceptSmaller };
             return waits.run;
         }
-        if (this._switching && this._switching.id !== sourceId) {
+        const running = activeSyncs.has(sourceId), missed = running && this.missedBy(sourceId, options);
+        if ((this._switching && this._switching.id !== sourceId) || missed) {
+            if (missed) console.log(`[Sync] Source ${sourceId} is syncing: once more after it`);
             const queued: { options: SyncOptions; run: Promise<void> } = { options, run: Promise.resolve() };
             this._queued.set(sourceId, queued);
             return queued.run = (async () => {
@@ -420,13 +427,22 @@ class SyncService {
                 await this.syncSource(sourceId, queued.options);
             })();
         }
-        if (activeSyncs.has(sourceId)) {
+        if (running) {
             console.log(`[Sync] Source ${sourceId} is already syncing`);
             return;
         }
         const run = this._syncSource(sourceId, options);
         syncEnds.set(sourceId, run);
         try { await run; } finally { if (syncEnds.get(sourceId) === run) syncEnds.delete(sourceId); }
+    }
+
+    /** #633: does the sync under way leave out something of the one asked for: a list to be read in full, a smaller one accepted, or settings changed since it read them? */
+    missedBy(sourceId: number, options: SyncOptions): boolean {
+        const run = this._running.get(sourceId);
+        if (!run) return false;
+        const now = sources.listParsed().find(s => s.id === sourceId);
+        return (!!run.options.ifChanged && !options.ifChanged) || (!run.options.acceptSmaller && !!options.acceptSmaller)
+            || (!!now && !!run.source && settingsOf(now) !== settingsOf(run.source));
     }
 
     /** Sync a provider whose role has just changed: after a sync already running, which read the role before, and again later if it fails. */
@@ -443,6 +459,8 @@ class SyncService {
     async _syncSource(sourceId: number, options: SyncOptions) {
 
         activeSyncs.add(sourceId);
+        const running: { options: SyncOptions; source: Source | null } = { options, source: null };
+        this._running.set(sourceId, running);
         const relinkRunsBefore = this._relinkRuns;
         let outgoing: number | null = null; // the primary this one has taken over from
         let snapshot: Source | null = null; // the settings a coming primary is read with
@@ -458,6 +476,7 @@ class SyncService {
                 throw new Error(`Source ${sourceId} not found`);
             }
             known = [source.url, source.epgUrl, source.idOverlayUrl];
+            running.source = source;
 
             console.log(`[Sync] Starting sync for source ${source.name} (ID: ${sourceId})`);
 
@@ -478,6 +497,7 @@ class SyncService {
                 source = await sources.getById(sourceId); // it may have waited a while
                 if (!source) throw new Error(`Source ${sourceId} not found`);
                 known.push(source.url, source.epgUrl, source.idOverlayUrl);
+                running.source = source;
                 arriving = providerPromotion.arriving(db) === sourceId;
                 if (!arriving || !source.enabled) endTurn();
                 if (!source.enabled) {
@@ -567,9 +587,10 @@ class SyncService {
                 if (ran && !await sources.getById(sourceId)) { dropRows(sourceId); bumpLibraryRev(); }
             } catch (e) { console.warn(`[Sync] The rows of deleted source ${sourceId} were not removed:`, (e as Error).message); }
             activeSyncs.delete(sourceId);
+            this._running.delete(sourceId);
             if (ran) this.mirrorGuideMatches();
-            // Edited while it was read as the coming primary: what was read is not used, and the edit's own sync found this one running.
-            if (snapshot && !asRead(snapshot) && providerPromotion.arriving() === sourceId) this.syncSwitched(sourceId).catch(console.error);
+            // Edited while it was read as the coming primary: what was read is not used. The edit's own sync waits for this one, if it asked for one.
+            if (snapshot && !this._queued.has(sourceId) && !asRead(snapshot) && providerPromotion.arriving() === sourceId) this.syncSwitched(sourceId).catch(console.error);
             // The old primary leaves the library last, once the new one and its guide are in.
             if (outgoing !== null) this.syncSwitched(outgoing).catch(console.error);
         }
