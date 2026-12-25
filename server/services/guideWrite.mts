@@ -306,7 +306,7 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
         // the new one and never a mixture or an empty table.
         retired = guideGoesLive(sourceId, newGen);
         guideReach.remember(sourceId, newGen, ends);
-        guideEntries.rememberClosed(sourceId, url, closed);
+        guideEntries.rememberClosed(sourceId, url, closed, acceptSmaller);
 
         epgMapping.reset(); // which guide ids have programmes, before anything below reads the new guide
         // 0159: the Sport tab's event list is keyed on the guide version (among

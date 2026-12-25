@@ -17,10 +17,10 @@ const base = Math.floor(Date.now() / H) * H - H;
 const at = ms => `${new Date(ms).toISOString().replace(/[-:T]/g, '').slice(0, 14)} +0000`;
 const entry = (channel, start, stop, title) => `<programme${start ? ` start="${start}"` : ''}${stop ? ` stop="${stop}"` : ''}${channel ? ` channel="${channel}"` : ''}><title>${title}</title></programme>`;
 /** 2,000 good programmes named `title`, then `extra`; `end` is what follows them. */
-function guide(title, extra = [], { end = '</tv>', first = '' } = {}) {
+function guide(title, extra = [], { end = '</tv>', first = '', each = EACH } = {}) {
     const lines = ['<?xml version="1.0"?>', '<tv>', first];
     for (let c = 0; c < CHANNELS; c++) lines.push(`<channel id="ch${c}"><display-name>Channel ${c}</display-name></channel>`);
-    for (let c = 0; c < CHANNELS; c++) for (let i = 0; i < EACH; i++) lines.push(entry(`ch${c}`, at(base + i * H), at(base + (i + 1) * H), title));
+    for (let c = 0; c < CHANNELS; c++) for (let i = 0; i < each; i++) lines.push(entry(`ch${c}`, at(base + i * H), at(base + (i + 1) * H), title));
     return [...lines, ...extra, end].join('\n');
 }
 
@@ -130,6 +130,15 @@ test('a guide that only lacks the closing tag is read', async () => {
     await read(guide('Fifth'));
     await read(guide('Sixth', [], { end: '' }));
     assert.equal(listed('Sixth'), CHANNELS * EACH);
+});
+
+test('a guide cut off is held though its channels list further ahead, also after one that only lacked the tag', async () => {
+    const cut = (title, share) => { const whole = guide(title, [], { each: 70 }); return whole.slice(0, Math.floor(whole.length * share)); };
+    await read(cut('Ahead', 0.85));
+    assert.match(status().error, /^Held: the guide stops part-way/);
+    await read(guide('Seventh', [], { end: '' }));
+    await read(cut('Ahead', 0.85));
+    assert.equal(listed('Seventh'), CHANNELS * EACH);
 });
 
 test('a guide in which nothing can be read is an error, tried again; the usual ways to write UTC are read', async () => {
