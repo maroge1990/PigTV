@@ -27,7 +27,7 @@ const { scheduled } = load('db/recordingsDb.mts');
 
 const HOUR = 3600000;
 let A, B, C, running = [];
-const connections = (id, n, expires = null) => sqlite.getDb().prepare(`INSERT INTO provider_accounts (source_id, max_connections, exp_date) VALUES (?, ?, ?)
+const connections = (id, n, expires = null) => sqlite.getDb().prepare(`INSERT INTO provider_accounts (source_id, max_connections, exp_date, ok) VALUES (?, ?, ?, 1)
     ON CONFLICT(source_id) DO UPDATE SET max_connections = excluded.max_connections, exp_date = excluded.exp_date`).run(id, n, expires);
 before(async () => {
     const login = (host, username) => ({ type: 'xtream', url: `http://${host}.invalid`, username, password: 'x' });

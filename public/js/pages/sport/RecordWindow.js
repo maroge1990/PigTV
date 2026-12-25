@@ -386,7 +386,6 @@ Object.assign(SportsPage.prototype, {
                 // during the Undo, with its failed recordings and files). Nothing left to cancel (409 `ended`, 410) is
                 // not an error: the page shows what the server holds now.
                 const done = () => { Promise.resolve(this.refresh()).finally(() => this.cancels.delete(id)); };
-                const ended = (err) => !!err && (err.status === 410 || (err.status === 409 && err.code === 'ended'));
                 entry.sending = this.hasStarted(id, known, () => row, ctl).then((started) => {
                     if (ctl.withdrawn) { restore(); return undefined; } // recorded again meanwhile, on another page
                     if (started !== false) {
@@ -398,7 +397,7 @@ Object.assign(SportsPage.prototype, {
                     const sent = API.recordings.cancelScheduled(id, { keepalive: true, booking: row });
                     ctl.dispatched?.(sent);
                     return sent.then(done, (err) => {
-                        if (ended(err)) return done();
+                        if (API.recordings.nothingToCancel(err)) return done();
                         restore();
                         const kept = API.recordings.notCancelled(err, g.title);
                         if (!kept) throw err;

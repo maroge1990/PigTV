@@ -193,6 +193,7 @@ class EpgMatchingSettings {
     selectEpgRow(key) {
         this.epgSelected = this.epgSelected === key ? null : key;
         this.epgSearchResults = [];
+        this._epgSearch = (this._epgSearch || 0) + 1; // an answer for the row before is not this one's
         const search = document.getElementById('epg-match-search');
         const row = this.epgUnmatched.find(r => this.epgKey(r) === this.epgSelected);
         if (search) search.value = row ? row.name : '';
@@ -201,12 +202,16 @@ class EpgMatchingSettings {
     }
 
     async searchEpgChannels(query) {
+        const ask = this._epgSearch = (this._epgSearch || 0) + 1; // #661: only the newest search is drawn
         if (!this.epgSelected) return;
         const q = String(query || '').trim();
         if (!q) { this.epgSearchResults = []; this.renderEpgMatching(); return; }
         try {
-            this.epgSearchResults = await API.epg.searchChannels(q) || [];
+            const found = await API.epg.searchChannels(q) || [];
+            if (ask !== this._epgSearch) return;
+            this.epgSearchResults = found;
         } catch (err) {
+            if (ask !== this._epgSearch) return;
             this.epgSearchResults = [];
             this.setEpgStatus(UI.errorText(err, 'The search could not be finished.'), true);
         }
@@ -215,13 +220,11 @@ class EpgMatchingSettings {
 
     /** Map the channel `key` (sourceId:id) to `tvgId`; null removes its mapping. */
     async mapEpgChannel(key, tvgId) {
-        const [sourceText, ...rest] = String(key || '').split(':');
-        const sourceId = parseInt(sourceText, 10);
-        const channelId = rest.join(':');
-        if (!Number.isFinite(sourceId) || !channelId) return;
+        const row = [...this.epgUnmatched, ...this.epgMappings].find(r => r.id && this.epgKey(r) === key);
+        if (!row) return;
         this.setEpgStatus('Saving…');
         try {
-            await API.epg.setMapping(sourceId, channelId, tvgId);
+            await API.epg.setMapping(row, tvgId);
             this.epgSelected = null;
             this.epgSearchResults = [];
             await this.loadEpgMatching();
@@ -230,6 +233,7 @@ class EpgMatchingSettings {
             window.app?.channelList?.loadChannels?.();
             if (window.app?.epgGuide?.loaded) window.app.epgGuide.loadEpg();
         } catch (err) {
+            if (err.code === 'channel-list-changed') await this.loadEpgMatching(); // #656
             this.setEpgStatus(UI.errorText(err, 'The mapping was not saved.'), true);
         }
     }

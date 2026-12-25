@@ -24,7 +24,7 @@ test('GET /api/health answers 200 with no token, in a fixed small shape', async 
     assert.equal(r.status, 200);
     assert.match(r.headers.get('content-type'), /json/);
     const body = await r.json();
-    assert.deepEqual(Object.keys(body).sort(), ['db', 'ok', 'recordingsFolder']);
+    assert.deepEqual(Object.keys(body).sort(), ['db', 'ok', 'recorder', 'recordingsFolder']);
     assert.equal(body.ok, true);
     assert.equal(body.db, true);
     assert.ok(body.recordingsFolder === null || typeof body.recordingsFolder === 'boolean');

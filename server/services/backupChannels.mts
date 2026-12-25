@@ -8,6 +8,7 @@
  * nothing here returns it to a route.
  */
 import * as sqlite from '../db/sqlite.mts';
+import { bringTo, text } from './channelRows.mts';
 
 const { getDb } = sqlite;
 
@@ -29,22 +30,14 @@ function overlayOf(sourceId: number) {
     return map;
 }
 
-/** Replace all of a source's rows in one transaction (a throw leaves the old rows). */
-function replaceAll(sourceId: number, rows: any[], overlay: Overlay | null | undefined) {
-    const db = getDb();
-    const now = Date.now();
-    const insert = db.prepare(`
-        INSERT OR IGNORE INTO backup_channels
-            (source_id, stream_id, name, category_id, category_name, tvg_id, overlay_tvg_id, logo, url_data, updated_at, listed)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    db.transaction(() => {
-        db.prepare('DELETE FROM backup_channels WHERE source_id = ?').run(sourceId);
-        for (const r of rows) {
-            insert.run(sourceId, r.streamId, r.name, r.categoryId, r.categoryName, r.tvgId,
-                (overlay && overlay.get(r.streamId)) || null, r.logo, r.urlData, now, r.listed === false ? 0 : 1);
-        }
-    })();
+/** Make a source's rows these (channelRows.mts); of two with the same stream id the first counts. */
+async function replaceAll(sourceId: number, rows: any[], overlay: Overlay | null | undefined) {
+    const values = new Map();
+    for (const r of rows) {
+        const id = String(r.streamId);
+        if (!values.has(id)) values.set(id, [text(r.name), text(r.categoryId), text(r.categoryName), text(r.tvgId), overlay?.get(id) || null, text(r.logo), text(r.urlData), r.listed === false ? 0 : 1]);
+    }
+    return bringTo(sourceId, { table: 'backup_channels', columns: ['name', 'category_id', 'category_name', 'tvg_id', 'overlay_tvg_id', 'logo', 'url_data', 'listed'], values });
 }
 
 function removeFor(sourceId: number) {

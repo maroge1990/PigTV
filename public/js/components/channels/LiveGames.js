@@ -274,7 +274,7 @@ Object.assign(ChannelList.prototype, {
         const match = this.gameChannel(g);
         if (!match) { UI.toast('That channel isn’t in your channel list. Refresh the library and try again.'); return false; }
         window.app?.player?.closeList?.(); // accepted: the list closes (a refused choice leaves it open)
-        await this.selectChannel({ sourceId: match.sourceId, channelId: match.id }, { game: g.id, channel: match });
+        await this.selectChannel({ sourceId: match.sourceId, channelId: match.id, stableId: match.stableId }, { game: g.id, channel: match });
         return true;
     },
 
@@ -284,7 +284,7 @@ Object.assign(ChannelList.prototype, {
         const match = g && this.gameFeeds(g).find(f => f.channel === channel);
         if (!match) { UI.toast('That channel isn’t showing the game now.'); return false; }
         window.app?.player?.closeList?.();
-        if (!this.isPlaying(match.library)) this.selectChannel({ sourceId: match.library.sourceId, channelId: match.library.id }, { game: id, channel: match.library });
+        if (!this.isPlaying(match.library)) this.selectChannel({ sourceId: match.library.sourceId, channelId: match.library.id, stableId: match.library.stableId }, { game: id, channel: match.library });
         return true;
     },
 

@@ -365,7 +365,7 @@ test('another account can neither remove a device nor send it a test', async () 
 test('a revoked device, a new password and a deleted account end their alerts', async () => {
     const { code } = deviceAuth.startPairing({ name: 'iPad', platform: 'iPadOS' });
     const { deviceId } = deviceAuth.approvePairing(code, await db.users.getById(mark.id));
-    const token = sqlite.getDb().prepare('SELECT token FROM pairing_codes WHERE code = ?').get(code).token;
+    const { token } = deviceAuth.pollPairing(code);
     assert.equal((await call(token, 'PUT', `/devices/${install(5)}`, { token: phone(5), platform: 'iPad', seq: ++seq })).status, 200);
     await join(mark, 1);
     deviceAuth.revokeDevice(mark.id, deviceId);

@@ -44,6 +44,7 @@ import * as sportsFixtures from '../services/sportsFixtures.mts';
 import * as providerRouting from '../services/providerRouting.mts';
 import * as providerAccounts from '../services/providerAccounts.mts';
 import * as streamCoordinator from '../services/streamCoordinator.mts';
+import * as recorderStart from '../services/recorderStart.mts';
 import * as recordingEngine from '../services/recordingEngine.mts';
 
 const lazyRequire = createRequire(import.meta.url);
@@ -262,7 +263,22 @@ const leastReliable = memo(() => {
         return [];
     }
 }, SLOW_TTL_MS);
-const interruptionsSummary = memo(() => lazyRequire('../services/playbackInterruptions.mts').summary(), SLOW_TTL_MS);
+/**
+ * #653: a part that cannot be read is null and the rest of the page is still there: with a full disk the page failed
+ * whole, when it was needed most. Its reason goes to the log (the message only).
+ */
+function part<T>(name: string, read: () => T): T | null {
+    try { return read(); } catch (err) {
+        console.warn(`[Status] The ${name} could not be read:`, (err as Error).message);
+        return null;
+    }
+}
+/** The recordings' tables may not be there yet while the recorder cannot start: none are listed then, and `recorder` says why. */
+function whileStarting<T>(read: () => T, none: T): T {
+    if (recorderStart.state().running !== false) return read();
+    return part('recordings', read) ?? none;
+}
+const interruptionsSummary = memo(() => part('interruptions', () => lazyRequire('../services/playbackInterruptions.mts').summary()), SLOW_TTL_MS);
 const memos = [ownerNames, leastReliable, interruptionsSummary];
 
 /** For tests: drop every memo (and the clock override). */
@@ -370,9 +386,11 @@ router.get('/', async (req, res) => {
             build: lazyRequire('../version.mts').default,
             providers: connectionUse(providersStatus(settings)),
             sessions: liveSessions().map(withOwnerName(names)),
-            recordings: recordings(),
-            recentProblems: recentProblems(),
+            recordings: whileStarting(recordings, { active: [], upcoming: [] }),
+            recentProblems: whileStarting(recentProblems, []),
             recordingsFolder: recordingsFolderHealth(),
+            // #653: { running, since, reason }: false while it cannot start, when nothing records
+            recorder: recorderStart.state(),
             events: detail(() => playbackEvents.recent().map(withOwnerName(names))),
             // #36 (0487): the median and p90 of each step of a start (the Apple client's phases)
             startTiming: detail(() => lazyRequire('../services/startPhases.mts').summary(playbackEvents.recent())),
@@ -390,10 +408,10 @@ router.get('/', async (req, res) => {
             }),
             // 0161 (C-I): ESPN fixture coverage, per league - last successful fetch, fixture
             // count, last error. Never a URL (sportsFixtures.statusSummary never puts one in).
-            sportFixtures: detail(() => sportsFixtures.statusSummary()),
+            sportFixtures: detail(() => part('fixtures', () => sportsFixtures.statusSummary())),
             // R09: the sport event list's builds (on a worker thread): count, last build time, the
             // worst event-loop stall seen during it, and how long the served list has been stale.
-            sportEvents: detail(() => lazyRequire('../services/sportsEvents.mts').status()),
+            sportEvents: detail(() => part('sport events', () => lazyRequire('../services/sportsEvents.mts').status())),
             // R16: the recording preparation queue (0193), and the server's own event-loop lateness.
             preparation: detail(preparationQueue),
             // R3: segmented recordings' appdata folder and what is still in it (being recorded, being
@@ -405,7 +423,7 @@ router.get('/', async (req, res) => {
             sportCollector: detail(() => ({ ...lazyRequire('../services/sportCollectorCost.mts').summary(),
                 cadence: lazyRequire('../services/sportsDashboard.mts').cadence() })),
             // #272: the event-list rebuild and the fixture refresh: { running, why, idleSince } each (idle = a pass skipped).
-            sportLoops: detail(() => lazyRequire('../services/sportDemand.mts').status()),
+            sportLoops: detail(() => part('sport loops', () => lazyRequire('../services/sportDemand.mts').status())),
             sync: await syncStatus(),
             // Plan B1 (0216): catch-up as each provider flags it (tv_archive), from the last raw fetch.
             catchup: detail(() => {

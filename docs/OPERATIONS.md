@@ -38,6 +38,12 @@ take it back if the game returns to its first time. Stop the container, then put
 `docker run --rm -v /mnt/disk1/appdata/pigtv/data:/app/data --entrypoint node <the 4.20.x image> server/tools/unmoveBookings.mts`
 (it prints each one). A game that is still at its new time must then be booked again by hand.
 
+Rolling back to 4.25.3 or older while a device is being paired: a code approved but not yet collected gives that device a sign-in
+that does not work. Wait ten minutes after the last pairing, or pair it again afterwards.
+
+Rolling back below server 4.25.0: a rule's booking moved to the home broadcast (D-101) and not yet begun is cancelled and booked
+again on the channel the older server prefers. No game is lost; one already recording stays where it is (rehearsed, 25 Dec 2026).
+
 Rolling back below server 3.8.0 drops game rules made from a team schedule for games not yet in the catalogue (Record on a
 banner game weeks ahead), and the older server refuses to make them again. Before rolling back, list them:
 `docker exec PigTV node -e "const d=new (require('better-sqlite3'))('/app/data/content.db',{readonly:true});console.table(d.prepare(\"SELECT id,game_id,match,datetime(game_start/1000,'unixepoch') AS start FROM recording_rules WHERE kind='game' AND game_start IS NOT NULL\").all())"`.
@@ -111,10 +117,12 @@ template's own Icon URL field is set it wins; to set it by hand use
 
 ## Health check
 
-`GET /api/health` is unauthenticated and returns `{ "ok": true, "db": true, "recordingsFolder": true }`.
+`GET /api/health` is unauthenticated and returns `{ "ok": true, "db": true, "recordingsFolder": true, "recorder": true }`.
 `recordingsFolder` is the last periodic check held in memory (`null` before the first one), so a call
 never touches the share. A bad recordings folder does not fail the check (restarting would not fix a
-share); only an unusable database returns 503. The image `HEALTHCHECK` calls it every 30 s; Unraid shows
+share); only an unusable database returns 503. `recorder` is `false` while the recorder cannot start (a full disk
+or a busy database at the first start of a new build): nothing records, and it is tried again every 30 s until it runs
+(`services/recorderStart.mts`, #653); Status says why. The image `HEALTHCHECK` calls it every 30 s; Unraid shows
 the container as healthy/unhealthy.
 
 ## Logs

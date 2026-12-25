@@ -7,13 +7,13 @@
 Object.assign(RecordingsPage.prototype, {
     /** Games asked for that no channel lists yet: a rule each, shown among the bookings at the game's time. */
     waitingGames() {
-        return this.failed.rules ? [] : this.visible(this.data.rules, 'rule').filter(r => r.kind === 'game' && r.waiting === true);
+        return this.visible(this.data.rules, 'rule').filter(r => r.kind === 'game' && r.waiting === true);
     },
 
     drawComingUp() {
         const el = this.lists.scheduled;
         if (!el) return;
-        if (this.failed.scheduled) {
+        if (this.unavailable('scheduled')) {
             this.count('scheduled', null);
             UI.setState(el, 'error', { title: 'What is coming up could not be loaded.', detail: 'Scheduled recordings still record.' },
                 { run: () => this.loadScheduled() });

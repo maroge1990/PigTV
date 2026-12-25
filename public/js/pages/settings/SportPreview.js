@@ -31,13 +31,6 @@ class SportPreviewSettings {
         this.renderSportsPreview();
     }
 
-    setSportsStatus(text, isError = false) {
-        const status = document.getElementById('sports-status');
-        if (!status) return;
-        status.textContent = text;
-        status.classList.toggle('error', isError);
-    }
-
     async loadSports() {
         try {
             const follow = await API.sports.follow();

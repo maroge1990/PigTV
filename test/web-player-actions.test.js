@@ -147,7 +147,7 @@ test('Last channel: hidden until there is one, then jumps back (button, L or Bac
     assert.equal(last.getAttribute('aria-label'), 'Last channel: Seven News');
     last.click();
     await h.clock.flush();
-    assert.deepEqual({ ...h.selected[0] }, { channelId: '7', sourceId: 1 }, 'selected in the list, so the list and the player agree');
+    assert.deepEqual({ ...h.selected[0] }, { channelId: '7', sourceId: 1, stableId: 's7' }, 'selected in the list, so the list and the player agree');
     assert.equal(h.player.currentChannel, SEVEN);
     assert.equal(last.getAttribute('aria-label'), 'Last channel: Nine', 'and the two swap');
     assert.equal(h.key('l').defaultPrevented, true);

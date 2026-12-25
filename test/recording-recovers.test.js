@@ -212,6 +212,8 @@ test('#581: a missing channel\'s copy that was only renamed is still recorded fr
     };
     try {
         for (const now of ['AU: Fox Sports 505 HD', 'FOX SPORTS 505 FHD', '|AU| Fox-Sports 505 [4K]', 'FoxSports 505 HD', 'FoxSports505']) assert.equal(await ways('Fox Sports 505', now), 1, now);
+        assert.equal(await ways('Sports 505', 'Fox, Sports 505', ''), 1, '#631: noted when only what follows the last comma was read');
+        assert.equal(await ways('Sports 505', 'Fox, Sports 505', '', 'fs505.au'), 0, 'with another guide id');
         for (const [was, now, ...tvg] of [['Fox Sports 505', 'Fox Sports 506'], ['Event 1 12', 'Event 11 2'], ['News ١ ١٢', 'News ١١ ٢'], ['Fox Sports 505', 'NZ: Fox Sports 505'], ['Nine Sydney', 'Nine Melbourne'], ['Seven NSW', 'Seven QLD'],
             ['BT Sport (English)', 'BT Sport (Spanish)'], ['Sky Sports', 'Sky Sports +1'], ['ɴᴇᴡꜱ 1', 'ꜱᴘᴏʀᴛ 1'], ['HD', '4K'],
             ['Fox Sports 505', 'AU: Fox Sports 505', ''], ['Fox Sports 505', 'AU: Fox Sports 505', 'fs505.au', 'other.au']]) assert.equal(await ways(was, now, ...tvg), 0, now);
@@ -941,6 +943,16 @@ for (const state of ['finishing', 'moving', 'capturing']) test(`#580: nor is a r
     assert.deepEqual([recordings.getById(id).status, recordings.getById(id).segment_state], ['failed', 'failed']);
     if (state !== 'capturing') assert.match(recordings.getById(id).error, /its folder held another recording, which was kept/);
     assert.equal(piece(path.join(workRoot, keptOf(id)[0])), 'ANOTHER PROGRAMME');
+});
+
+test('#653: a start tried again keeps the length of the gap the first try found', async () => {
+    const { id, workDir } = stopped();
+    const lost = new Date(Date.now() - 600e3);
+    fs.utimesSync(path.join(workDir, 'e1', 'archive.m3u8'), lost, lost);
+    await engine._reconcileOnStartup();
+    await engine._reconcileOnStartup();
+    await until(() => captures().length === 1, 'it goes on');
+    assert.match(recordings.getById(id).error, /^Gaps: 1, (?:59|60)\d s in all/);
 });
 
 test('#580: a folder that cannot be renamed is left alone, also when its recording is deleted', async () => {

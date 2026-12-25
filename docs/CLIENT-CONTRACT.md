@@ -216,6 +216,11 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
 - `POST /api/devices/pair/start` stores `name` and `platform` as a single-line label: control characters removed,
   whitespace collapsed and trimmed, at most 64 and 32 characters; a non-string or empty value takes the default label.
   The Apple client's `"PigTV tvOS"`/`"PigTV iOS"` and `"tvOS"`/`"iOS"` are kept as sent.
+- `GET /api/devices/pair/poll` hands a sign-in over once, when it is collected. A device the account removes after approving
+  it and before it has collected answers `expired`, as a code past its ten minutes does: start again with a new code.
+- **What accounts and settings accept (#655).** A new or changed user name is kept without spaces around it and has 1 to 64
+  characters (one from before keeps working); a taken name is **409**, an unknown user **404**. `PUT /api/settings` saves nothing
+  and answers **400** `{error}`, a sentence for the person, when a value is not one the setting can have.
 - **A new password ends that user's sign-ins** (1137): every browser token and paired device of theirs gets **401** from the
   next request (its devices show as revoked), as for a revoked device. Tokens are opaque: the claim behind this is the server's.
 - **`X-PigTV-Client`** (0363, #19; Apple 84 sends it on every API request, pairing included):
@@ -285,7 +290,7 @@ onwards are not verified yet.
 - **Labels only**: `library/guide` and `/channels` keep the provider's order, which groups channels under its
   placeholder channels (Mark, 24 Sept; 0139).
 - Admin (web only): `GET /api/lineup` → `[{sourceId, id, stableId, name, number, category}]`; `PUT /api/lineup/numbers`
-  `{numbers: [{sourceId, id, number}]}` → `{success}`; a duplicate is a 400.
+  `{numbers: [{sourceId, id, stableId, name, number}]}` → `{success}`; a duplicate is a 400, a channel no longer listed a 409.
 - Apple: small muted text after the name, never over a logo, not in the Top Shelf title; channel up/down follows guide
   order; no number entry on tvOS; iOS has "Go to number".
 

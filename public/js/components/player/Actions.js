@@ -177,7 +177,7 @@ Object.assign(VideoPlayer.prototype, {
         const previous = this.previousChannel();
         if (!previous) return;
         const list = window.app && window.app.channelList;
-        if (list && typeof list.selectChannel === 'function') list.selectChannel({ channelId: previous.id, sourceId: previous.sourceId });
+        if (list && typeof list.selectChannel === 'function') list.selectChannel({ channelId: previous.id, sourceId: previous.sourceId, stableId: previous.stableId });
         else this.play(previous, null);
     },
 

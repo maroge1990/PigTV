@@ -250,6 +250,28 @@ test('the web Settings panel lists unmatched channels with candidate buttons and
 
     await settings.epgMatching.mapEpgChannel('1:pos_1', 'seven.au');
     const put = requests.find(r => r.key === 'PUT /api/epg/mapping');
-    assert.deepEqual(JSON.parse(JSON.stringify(put.body)), { sourceId: 1, channelId: 'pos_1', tvgId: 'seven.au' });
+    assert.deepEqual(JSON.parse(JSON.stringify(put.body)), { sourceId: 1, channelId: 'pos_1', name: 'AU: <Seven> HD', tvgId: 'seven.au' });
     assert.equal(elements['epg-match-status'].textContent, 'Mapped to seven.au');
+});
+
+test('#661: an older guide search that answers last never replaces the newer one', async () => {
+    const waiting = {};
+    const context = vm.createContext({ console, document: { getElementById: () => null }, setTimeout, clearTimeout,
+        API: { epg: { searchChannels: (q) => new Promise(r => { waiting[q] = () => r([{ tvgId: q, name: q }]); }) } } });
+    context.window = context;
+    loadUi(context);
+    vm.runInContext(settingsSource(), context);
+    const epg = newSettingsPage(context).epgMatching;
+    const row = (id, name) => ({ sourceId: 1, id, name });
+    Object.assign(epg, { epgUnmatched: [row('pos_1', 'Alpha'), row('pos_2', 'Bravo')], epgMappings: [], epgSearchResults: [], epgSelected: '1:pos_1' });
+    const found = () => epg.epgSearchResults.map(r => r.name).join();
+    const searches = [epg.searchEpgChannels('old'), epg.searchEpgChannels('new')];
+    waiting.new(); waiting.old();
+    await Promise.all(searches);
+    assert.equal(found(), 'new');
+    const late = epg.searchEpgChannels('for Alpha');
+    epg.selectEpgRow('1:pos_2');
+    waiting['for Alpha']();
+    await late;
+    assert.equal(found(), '', 'nor one for the channel chosen before');
 });

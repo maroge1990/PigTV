@@ -107,11 +107,6 @@ class App {
         console.log('PigTV initialized');
     }
 
-    /** The page a start-up hash names; Sport for none, an unknown one, or the retired #live and #home. */
-    initialPage(hash) {
-        return this.parseHash(hash).page;
-    }
-
     /**
      * #276 (C14): "settings/channels/lineup" is the page "settings" and, for a page that has places inside it, the
      * place "channels/lineup" ("sub"). Unknown pages, #home and #live (the player, which opens on a channel) are Sport; #status is a page of Settings.

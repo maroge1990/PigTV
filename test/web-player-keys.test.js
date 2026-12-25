@@ -52,6 +52,32 @@ test('on Live TV the same keys still work', () => {
     assert.ok(Math.abs(player.video.volume - 0.6) < 1e-9);
 });
 
+// #660
+test('the browser keeps its own shortcuts: with Ctrl, Alt or Cmd no key is the player’s', () => {
+    const { context, player, calls } = harness();
+    vm.runInContext(webSource('js/pages/LivePage.js'), context);
+    const stepped = [], page = Object.create(context.window.LivePage.prototype);
+    page.app = { player, channelList: { step: (n) => stepped.push(n) } };
+    player.previousChannel = () => ({});
+    player.lastChannel = () => calls.push('last');
+    for (const held of ['ctrlKey', 'altKey', 'metaKey']) for (const k of ['f', 'm', 'k', 'l', 'ArrowLeft', 'ArrowUp']) {
+        const e = Object.assign(key(k), { [held]: true });
+        player.handleKeyboard(e);
+        page.handleKeydown(e);
+        assert.equal(e.defaultPrevented, false, `${held} ${k}`);
+    }
+    assert.deepEqual([calls, stepped, player.video.muted, player.video.volume], [[], [], false, 0.5]);
+    page.handleKeydown(key('ArrowUp'));
+    assert.deepEqual(stepped, [-1]);
+});
+
+test('with the volume slider focused the arrows are the slider’s and every other key the player’s', () => {
+    const { player, calls } = harness({ documentExtra: { activeElement: { tagName: 'INPUT', type: 'range' } } });
+    for (const k of ['ArrowLeft', 'ArrowRight', 'PageUp', 'f', 'm', ' ']) player.handleKeyboard(key(k));
+    assert.deepEqual(calls, ['fullscreen', 'play']);
+    assert.deepEqual([player.video.muted, player.video.volume], [true, 0.5]);
+});
+
 test('a text field still keeps its own keys on Live TV', () => {
     const { player, calls } = harness({ page: 'live', documentExtra: { activeElement: { tagName: 'INPUT' } } });
     player.handleKeyboard(key('k'));

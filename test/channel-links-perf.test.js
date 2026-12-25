@@ -69,12 +69,12 @@ test('1,000 visible channels against a 55,000-row backup relink in under 10 s', 
             tvgId: s.epg_channel_id, logo: null, urlData: null
         });
     }
-    backupChannels.replaceAll(backup.id, rows, null);
+    await backupChannels.replaceAll(backup.id, rows, null);
     assert.equal(backupChannels.count(backup.id), 55000);
     // 0178 (P9): the raw rows of both sides too (every primary channel has one, every backup row has one),
     // so the raw-name / raw-epg buckets are as crowded as a real pair of providers'.
-    rawChannels.replaceAll(backup.id, rows.map(r => ({ streamId: r.streamId, name: r.name, epg: r.tvgId, category: r.categoryName })));
-    rawChannels.replaceAll(primary.id, Array.from({ length: 1000 }, (_, i) => {
+    await rawChannels.replaceAll(backup.id, rows.map(r => ({ streamId: r.streamId, name: r.name, epg: r.tvgId, category: r.categoryName })));
+    await rawChannels.replaceAll(primary.id, Array.from({ length: 1000 }, (_, i) => {
         const r = rows[i * 37];
         return { streamId: String(900000 + i), name: r.name, epg: r.tvgId, category: r.categoryName };
     }));

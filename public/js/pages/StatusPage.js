@@ -330,6 +330,15 @@ class StatusPage {
         </div>`;
     }
 
+    /** #653: the recorder could not start, so nothing records until it does (the server goes on trying). */
+    renderRecorderWarning(recorder) {
+        if (!recorder || recorder.running !== false) return '';
+        return `<div class="settings-section status-section status-warning">
+            <h3>The recorder is not running</h3>
+            <p class="setting-hint">${UI.escape(recorder.reason || '')} Nothing records until it runs. PigTV keeps trying to start it.</p>
+        </div>`;
+    }
+
     /** Sport fixtures (0161): per league, last successful fetch, fixture count, last error. */
     renderSportFixtures(fx) {
         const e = (v) => UI.escape(v);
@@ -446,6 +455,7 @@ class StatusPage {
         const add = (key, html) => out.push([key, html]);
 
         // ---- 0288: always shown: what an admin acts on ----
+        add('recorder', this.renderRecorderWarning(status.recorder));
         add('folder', this.renderRecordingsFolderWarning(status.recordingsFolder));
         add('attention', this.renderAttention(status));
         add('restarts', this.renderRestarts(status.crashes));

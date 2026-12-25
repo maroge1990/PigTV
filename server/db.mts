@@ -181,8 +181,9 @@ function write<T>(fn: (db: Db) => T): T {
   }
 }
 
-/** An error meant for the caller as it is (e.g. "Username already exists"). */
-const refuse = (message: string) => Object.assign(new Error(message), { userFacing: true });
+/** An error meant for the caller as it is (e.g. "Username already exists"), with the status to answer it with. */
+const refuse = (status: number, message: string) => Object.assign(new Error(message), { userFacing: true, status });
+const adminsIn = (db: Db): number => db.prepare<[], DataRow>('SELECT data FROM app_users').all().filter(row => parseRow<User>(row).role === 'admin').length;
 
 function takeId(db: Db): number {
   const id = parseInt(metaGet(db, 'next_id') || '1', 10) || 1;
@@ -396,6 +397,9 @@ function userByIdStatement(db: Db): Statement<[number], DataRow> {
   return byIdStmt!;
 }
 
+/** Tables of one person's own things, some made only when first used. */
+const PERSONAL = ['favorites', 'account_guide_categories', 'account_guide_category_revs', 'recording_positions', 'sports_user_preferences', 'sport_suggestion_no'];
+
 export const users = {
   async getAll(): Promise<User[]> {
     return store().prepare<[], DataRow>('SELECT data FROM app_users ORDER BY id').all().map((row) => parseRow<User>(row));
@@ -409,10 +413,12 @@ export const users = {
     return parseRow<User>(store().prepare<[string], DataRow>('SELECT data FROM app_users WHERE username = ? ORDER BY id LIMIT 1').get(String(username)));
   },
 
-  async create(userData: { username: string; passwordHash?: string | null; role?: string; email?: string | null }): Promise<PublicUser> {
+  /** `first`: the first set-up's account, which is made only while there is none. */
+  async create(userData: { username: string; passwordHash?: string | null; role?: string; email?: string | null }, { first = false }: { first?: boolean } = {}): Promise<PublicUser> {
     return write((db) => {
+      if (first && db.prepare('SELECT 1 FROM app_users LIMIT 1').get()) throw refuse(400, 'Setup already completed');
       if (db.prepare('SELECT 1 FROM app_users WHERE username = ?').get(String(userData.username))) {
-        throw refuse('Username already exists');
+        throw refuse(409, 'Username already exists');
       }
       const newUser = {
         id: takeId(db),
@@ -437,11 +443,14 @@ export const users = {
     const key = parseInt(id as string);
     return write((db) => {
       const current = parseRow<User>(db.prepare<[number], DataRow>('SELECT data FROM app_users WHERE id = ?').get(key));
-      if (!current) throw refuse('User not found');
+      if (!current) throw refuse(404, 'User not found');
       // Check if username is being changed and if it already exists
       if (updates.username && updates.username !== current.username &&
           db.prepare('SELECT 1 FROM app_users WHERE username = ?').get(String(updates.username))) {
-        throw refuse('Username already exists');
+        throw refuse(409, 'Username already exists');
+      }
+      if (current.role === 'admin' && updates.role && updates.role !== 'admin' && adminsIn(db) <= 1) {
+        throw refuse(400, 'Cannot remove admin role from the last admin user');
       }
       const updated: User = { ...current, ...updates, id: current.id, updatedAt: new Date().toISOString() };
       if (updates.passwordHash) {
@@ -459,15 +468,18 @@ export const users = {
     const key = parseInt(id as string);
     return write((db) => {
       const user = parseRow<User>(db.prepare<[number], DataRow>('SELECT data FROM app_users WHERE id = ?').get(key));
-      if (!user) throw refuse('User not found');
+      if (!user) throw refuse(404, 'User not found');
       // Prevent deleting the last admin
       if (user.role === 'admin') {
-        const admins = db.prepare<[], DataRow>('SELECT data FROM app_users').all().map((row) => parseRow<User>(row)).filter(u => u.role === 'admin').length;
-        if (admins <= 1) throw refuse('Cannot delete the last admin user');
+        if (adminsIn(db) <= 1) throw refuse(400, 'Cannot delete the last admin user');
       }
       db.prepare('DELETE FROM app_users WHERE id = ?').run(key);
       // #300: their paired devices go too (rows and pending last-seen entries), so no token of theirs outlives them.
       deviceAuth().removeUserDevices(key);
+      // #655: and what only they had. Not the sports they followed, which recording rules read, nor their recordings and rules.
+      for (const table of PERSONAL) {
+        if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)) db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(String(key));
+      }
       return true;
     });
   },

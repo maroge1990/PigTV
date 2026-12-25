@@ -28,33 +28,35 @@ function markFlag(obj: XmlObject, tag: string) {
 }
 
 /**
- * Parse XMLTV date format (YYYYMMDDHHmmss +ZZZZ)
+ * Parse XMLTV date format (YYYYMMDDHHmmss +ZZZZ); the seconds may be missing.
  * @param {string} dateStr - XMLTV format date string
- * @returns {Date}
+ * @returns {Date|null} null when it cannot be read (#630)
  */
 function parseXmltvDate(dateStr: string | null | undefined) {
     if (!dateStr) return null;
 
     // Format: 20231225120000 +0000
-    const match = dateStr.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\s*([+-]\d{4})?$/);
+    const match = dateStr.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?\s*([+-]\d{2}:?\d{2}|Z|UTC|GMT)?$/i);
     if (!match) {
         // Try ISO format fallback
-        return new Date(dateStr);
+        return readable(new Date(dateStr));
     }
 
-    const [, year, month, day, hour, minute, second, tz] = match;
+    const [, year, month, day, hour, minute, second = '00', tz] = match;
     let isoStr = `${year}-${month}-${day}T${hour}:${minute}:${second}`;
 
-    if (tz) {
+    if (tz && /^[+-]/.test(tz)) {
         const tzHours = tz.substring(0, 3);
-        const tzMins = tz.substring(3);
+        const tzMins = tz.slice(-2);
         isoStr += `${tzHours}:${tzMins}`;
     } else {
         isoStr += 'Z';
     }
 
-    return new Date(isoStr);
+    return readable(new Date(isoStr));
 }
+
+const readable = (date: Date) => (Number.isFinite(date.getTime()) ? date : null);
 
 /**
  * Parse XMLTV content (Stream or String)
@@ -276,8 +278,13 @@ async function* parseFileStreaming(file: string, url: string, contentType = '', 
     yield* parseStreaming(stream, batchSize);
 }
 
-/** What parseStreaming yields: the channels once (with the first batch), and programmes by the batchful. */
-interface Batch { channels: XmlObject[] | null; programmes: XmlObject[]; isLast: boolean }
+/** What parseStreaming yields: the channels once (with the first batch), and programmes by the batchful; with the last, whether the file had its closing tag. */
+interface Batch { channels: XmlObject[] | null; programmes: XmlObject[]; isLast: boolean; closed?: boolean }
+
+/** How much of a guide's end is searched for its closing tag: a comment can follow it. */
+const TAIL = 4096;
+/** Of a guide's faults in the text, the first few are logged: one fault can be on every line. */
+const FAULTS_LOGGED = 5;
 
 /**
  * Parse XMLTV as streaming async generator
@@ -311,13 +318,13 @@ async function* parseStreaming(input: any, batchSize = 1000): AsyncGenerator<Bat
     let rejectNext: ((err: unknown) => void) | null = null;
     const batchQueue: Batch[] = [];
     let ended = false;
+    let faults = 0;
     // #166: a failed download (its deadline, a reset connection, broken gzip) ends the sync with that error,
     // instead of an uncaught stream 'error' and a generator waiting forever.
     let failure: unknown = null;
     input.on('error', (err: unknown) => {
         if (failure) return;
         failure = err;
-        try { input.unpipe(saxStream); } catch { /* not piped yet */ }
         if (rejectNext) { const reject = rejectNext; resolveNext = null; rejectNext = null; reject(err); }
     });
 
@@ -350,7 +357,7 @@ async function* parseStreaming(input: any, batchSize = 1000): AsyncGenerator<Bat
     saxStream.on('error', function (this: any, e: Error) {
         this._parser.error = null;
         this._parser.resume();
-        console.warn('XML Parse Warning:', e.message);
+        if (++faults <= FAULTS_LOGGED) console.warn('XML Parse Warning:', e.message);
     });
 
     saxStream.on('opentag', function (node: any) {
@@ -447,33 +454,29 @@ async function* parseStreaming(input: any, batchSize = 1000): AsyncGenerator<Bat
         }
     });
 
-    // Not saxStream.on('end', ...): after a recoverable error+resume (above),
-    // sax's internal parser.closed flag never flips true even though the
-    // document parses correctly to the end - verified directly (closetag
-    // fires for every element including the root, the tag stack correctly
-    // empties to 0), so saxStream's own end/finish/close events silently
-    // never fire, and a sync that hit one recoverable warning would hang
-    // forever instead of completing. This is a sax quirk in its own
-    // error-recovery path, not something worth working around inside sax
-    // itself - the input stream's end event is the actually trustworthy
-    // "no more data is coming" signal, unaffected by the parser's opinion
-    // of its own state, and by the time it fires every write() into
-    // saxStream has already been made (pipe() only calls dest.end() after
-    // every upstream 'data' event, and therefore every write(), completes).
+    // The input's own end, not saxStream's: after an error resumed from, sax never says that it has ended.
     function finishParsing() {
         if (ended) return;
+        saxStream.end();
+        if (faults > FAULTS_LOGGED) console.warn(`XML Parse Warning: ${faults - FAULTS_LOGGED} more`);
         ended = true;
         const batch = {
             channels: !channelsYielded ? channels : null,
             programmes: programmeBatch,
-            isLast: true
+            isLast: true,
+            closed: /<\/tv\s*>/i.test(tail)
         };
         enqueueBatch(batch);
     }
     input.on('end', finishParsing);
-
-    // Start piping
-    input.pipe(saxStream);
+    // #630: written by hand, not piped: pipe() lets go of its target at the target's first 'error', so one unescaped "&" in a guide
+    // larger than one read left the sync waiting for ever. (sax takes every write at once; enqueueBatch does the pausing.)
+    // The closing tag is looked for in the text itself, whatever the parser made of a fault before it.
+    let tail = '';
+    input.on('data', (chunk: Buffer | string) => {
+        tail = (tail + (typeof chunk === 'string' ? chunk : chunk.subarray(-TAIL).toString('latin1'))).slice(-TAIL);
+        saxStream.write(chunk);
+    });
 
     // Yield batches as they become available
     try {

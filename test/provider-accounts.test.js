@@ -36,9 +36,11 @@ const userInfo = (over = {}) => ({ user_info: { auth: 1, status: 'Active', exp_d
     is_trial: '0', active_cons: '1', max_connections: '2', ...over }, server_info: {} });
 
 before(async () => {
-    fake = http.createServer((req, res) => {
+    fake = http.createServer(async (req, res) => {
         requests.push({ url: req.url, ua: req.headers['user-agent'] });
-        if (reply.hang) return; // never answers
+        const { hang, until } = reply;
+        if (hang) return; // never answers
+        if (until) await until; // answers once this is settled, with the reply set by then
         res.statusCode = reply.status || 200;
         res.setHeader('Content-Type', 'application/json');
         res.end(reply.raw ?? JSON.stringify(reply.body));
@@ -142,9 +144,9 @@ test('a good read stores status, expiry (ms), connections, trial and time; the r
     await db.settings.update({ userAgentPreset: 'vlc' });
     const s = await newSource();
     const row = await accounts.refresh(s.id);
-    assert.deepEqual({ ...row, checked_at: typeof row.checked_at }, {
+    assert.deepEqual({ ...row, checked_at: typeof row.checked_at, answered_at: typeof row.answered_at }, {
         source_id: s.id, status: 'Active', exp_date: exp * 1000, max_connections: 3, active_cons: 0,
-        is_trial: 1, checked_at: 'number', ok: 1, error: null
+        is_trial: 1, checked_at: 'number', ok: 1, error: null, answered_at: 'number'
     });
     assert.equal(requests.length, 1);
     assert.match(requests[0].url, /^\/player_api\.php\?username=trexuser&password=trexpass$/);
@@ -177,6 +179,92 @@ test('a failed read keeps the last good values, records a plain error with no UR
     reply = { body: userInfo() };
     const recovered = await accounts.refresh(s.id);
     assert.equal(recovered.ok, 1); assert.equal(recovered.error, null);
+});
+
+test('#632: an end date that passes while the account cannot be read is not held against the provider', async () => {
+    reset();
+    const s = await newSource();
+    const passes = (ms = 1000) => sqlite.getDb().prepare('UPDATE provider_accounts SET exp_date = ? WHERE source_id = ?').run(Date.now() - ms, s.id);
+    const expired = () => [accounts.isExpired(s, accounts.getAccount(s.id)), accounts.describe(s).effective.expired];
+    await accounts.refresh(s.id);
+    const lastAnswer = Date.now();
+    await new Promise(r => setTimeout(r, 20));
+    reply = { status: 502, body: {} };
+    await accounts.refresh(s.id);
+    passes(Date.now() - lastAnswer - 5); // it ran out after the last answer
+    assert.deepEqual(expired(), [false, false], 'renewed or not: nobody can say');
+    await accounts.refresh(s.id);
+    assert.deepEqual(expired(), [false, false]);
+    for (const refused of [{ body: { user_info: { auth: 0 } } }, { status: 403, body: {} }, { body: [] }]) {
+        passes();
+        reply = refused;
+        await accounts.refresh(s.id);
+        assert.deepEqual(expired(), [true, true], 'it answers, and refuses the login');
+    }
+    reply = { body: userInfo({ exp_date: String(Math.floor(Date.now() / 1000) - 60), status: 'Expired' }) };
+    await accounts.refresh(s.id);
+    assert.deepEqual(expired(), [true, true]);
+    reply = { status: 502, body: {} };
+    await accounts.refresh(s.id);
+    assert.deepEqual(expired(), [true, true], 'known to have run out before the account went away');
+});
+
+test('#632: a changed address or login leaves the old account behind', async () => {
+    reset();
+    const s = await db.sources.create({ type: 'm3u', name: 'List', url: `${fakeUrl}/list.m3u` });
+    const put = body => fetch(`${base}/api/sources/${s.id}`, { method: 'PUT', headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => assert.equal(r.status, 200));
+    const login = async () => accounts.deriveLogin(await db.sources.getById(s.id))?.username ?? null;
+    accounts.noteM3uHeader(s.id, `#EXT-X-CREDENTIALS:[{"dns":"${fakeUrl}","username":"old","password":"p"}]`);
+    reply = { body: userInfo({ exp_date: String(Math.floor(Date.now() / 1000) - 60) }) };
+    await accounts.refresh(s.id);
+    await put({ name: 'Renamed' });
+    assert.equal(await login(), 'old', 'the same address');
+    assert.equal(accounts.isExpired(s, accounts.getAccount(s.id)), true);
+
+    // read while the address is changed: the old account's answer is not the new one's
+    let answer;
+    reply = { ...reply, until: new Promise(resolve => { answer = resolve; }) };
+    const read = accounts.refresh(s.id);
+    while (requests.length < 2) await new Promise(r => setTimeout(r, 1)); // the old account is asked
+    await put({ url: `${fakeUrl}/get.php?username=new&password=p` });
+    reply = { body: userInfo({ max_connections: '5' }) };
+    answer();
+    await read;
+    assert.equal(await login(), 'new');
+    assert.equal(accounts.isExpired(s, accounts.getAccount(s.id)), false);
+    assert.deepEqual(requests.map(r => new URL(r.url, 'http://x').searchParams.get('username')), ['old', 'old', 'new'], 'read again at once');
+    assert.equal(accounts.effectiveLimit(s, accounts.getAccount(s.id)), 5);
+});
+
+test('#632: the login its playlist named holds until the playlist at the new address is read', async () => {
+    reset();
+    const { accountKeyFor } = load('services/accountKey.mts');
+    const header = username => `#EXT-X-CREDENTIALS:[{"dns":"${fakeUrl}","username":"${username}","password":"p"}]`;
+    const s = await db.sources.create({ type: 'm3u', name: 'Moves', url: `${fakeUrl}/one.m3u` });
+    const row = () => accounts.getAccount(s.id);
+    accounts.noteM3uHeader(s.id, header('old'));
+    reply = { body: userInfo() };
+    await accounts.refresh(s.id);
+    const key = accountKeyFor(s);
+    assert.ok(key && row().exp_date);
+
+    const moved = await db.sources.update(s.id, { url: `${fakeUrl}/two.m3u` });
+    accounts.loginChanged(s.id);
+    assert.equal(accountKeyFor(moved), key, 'still one account with the providers it shares it with');
+    assert.equal(row().exp_date, null);
+    await accounts.refresh(s.id);
+    assert.ok(row().exp_date);
+    accounts.noteM3uHeader(s.id, header('old'));
+    assert.ok(row().exp_date, 'the same account after all');
+    accounts.noteM3uHeader(s.id, header('new'));
+    assert.equal(accounts.deriveLogin(moved).username, 'new');
+    assert.equal(row().exp_date, null, 'the old account\'s');
+
+    accounts.noteM3uHeader(s.id, null);
+    assert.equal(accounts.deriveLogin(moved).username, 'new', 'one playlist without the line changes nothing');
+    accounts.loginChanged(s.id);
+    accounts.noteM3uHeader(s.id, null);
+    assert.equal(accounts.deriveLogin(moved), null, 'the playlist of the new address names none');
 });
 
 test('a provider with no derivable login is a plain error, and unlimited (exp_date null) reads as no expiry', async () => {

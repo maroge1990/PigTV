@@ -171,7 +171,7 @@ test('the guide pages /api/library/guide 500 rows at a time over the window on s
 
     assert.deepEqual(plain(guide.rows.map(r => [r.id, r.number, r.groupTitle])), [['pos_1', 1, 'News'], ['pos_2', 2, 'Sport']]);
     assert.equal(guide.getCurrentProgramFor({ sourceId: 1, id: 'pos_1' }).title, 'Now show');
-    assert.equal(guide.getCurrentProgram('One.tv', 'One').title, 'Now show', 'the old lookup by tvg-id still works');
+    assert.equal(guide.getCurrentProgramFor({ tvgId: 'One.tv', name: 'One' }).title, 'Now show', 'the old lookup by tvg-id still works');
     assert.ok(guide.favorites.has('1:s2'));
 });
 

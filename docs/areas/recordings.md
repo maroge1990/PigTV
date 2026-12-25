@@ -20,7 +20,7 @@ A schedule (made by hand or by a rule) is started by the engine, captured in pie
 | Watching while it records | `services/recordingWatchCopy.mts` |
 | Sending the file, share that hangs | `services/recordingFileServe.mts`, `recordingReader*.mts`, `shareFs*.mts` |
 | Deleting while a job runs, jobs keeping apart | `services/recordingOwners.mts`, `services/recordingJobs.mts` |
-| After a restart | `services/recordingStartup.mts` |
+| Starting it, until it runs; after a restart | `services/recorderStart.mts`; `services/recordingStartup.mts` |
 | Rows as clients see them; the tables | `services/recordingRows.mts`; `db/recordingsDb.mts` |
 | Folder space and health | `services/recordingsFolder.mts`, `recordingFolderHealth.mts` |
 
