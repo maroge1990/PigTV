@@ -27,6 +27,14 @@ test('a name keeps its commas', () => {
     assert.equal(name(', Plain '), 'Plain');
     assert.equal(name('tvg-id="a",Movie "Me, You" HD'), 'Movie "Me, You" HD');
     assert.equal(name('tvg-name="The "A, B" Show" group-title="G",The A Show'), 'The A Show', 'quotes inside a quoted value');
+    // as they were read before: attributes set apart by commas, quotes or a comma inside a value, other quotes, none
+    assert.equal(name('tvg-id="a",group-title="G",Real, Name'), 'Real, Name');
+    assert.equal(name('tvg-id="a", group-title="G", Real Name'), 'Real Name');
+    assert.equal(name('tvg-id="a" group-title="Best of "Drama, Comedy" TV",Channel One'), 'Channel One');
+    assert.equal(name('tvg-id="a" tvg-name="The "A, B" Show",The A Show, Again'), 'The A Show, Again');
+    assert.equal(name("tvg-id='a' group-title='Kid's News, Sport',Plain"), 'Plain');
+    assert.equal(name('tvg-id=a tvg-logo=http://x/w_200,h_100/a.png,Name, Too'), 'Name, Too');
+    assert.equal(name("tvg-id=\"a\",Rock'n'Roll, Baby"), "Rock'n'Roll, Baby");
     assert.equal(name('tvg-name="Unclosed, group-title=G,Last'), 'Last');
     assert.equal(name('tvg-id="a" tvg-name="No comma"'), 'No comma');
     assert.deepEqual([parseExtinf('#EXTINF:0 group-title="A, B",X, Y').groupTitle, parseExtinf('#EXTINF:0 group-title="A, B",X, Y').tvgId], ['A, B', 'x,_y']);
