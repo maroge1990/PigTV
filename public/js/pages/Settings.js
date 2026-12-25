@@ -221,6 +221,7 @@ class SettingsPage {
         this.fromMenu = false;
         if (back) window.history.back();
         else if (history !== 'none') this.app.setLocation?.('settings', undefined, history);
+        if (this.app.titleFor && typeof document !== 'undefined') document.title = this.app.titleFor('settings');
         [...this.tabs].find(t => t.classList.contains('active'))?.focus({ preventScroll: true });
     }
 

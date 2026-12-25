@@ -72,7 +72,9 @@ test('on a phone Settings opens on the menu, a row opens its page, and Back is t
     const before = went.length;
     let back = 0;
     c.history = { back: () => { back++; } };
+    c.document.title = 'Sport';
     page.openMenu();
+    assert.equal(c.document.title, 'PigTV', 'the tab\'s title follows');
     assert.deepEqual([back, went.length], [1, before], '#557: opened from the menu, Back is the browser\'s own, so it does not reopen the page');
     page.openPath('appearance'); // an address or a link, not from the menu
     page.openMenu();
