@@ -321,13 +321,13 @@ class ProvidersSettings {
                 </div>
             </div>
             <div class="provider-save">
-                <button type="button" class="btn ${saved ? 'btn-secondary' : 'btn-primary'} btn-sm" data-provider-action="save" data-id="${id}">${saved ? 'Save provider' : 'Add provider'}</button>
+                <button type="button" class="btn ${saved ? 'btn-secondary' : 'btn-primary'} btn-sm" data-provider-action="save" data-id="${id}"${!saved && this.creating ? ' disabled' : ''}>${saved ? 'Save provider' : 'Add provider'}</button>
                 ${saved ? '' : `<button type="button" class="btn btn-secondary btn-sm hidden" data-provider-action="save-anyway" data-id="new" id="provider-save-anyway">Save anyway</button>`}
                 <button type="button" class="btn btn-secondary btn-sm" data-provider-action="cancel" data-id="${id}">Cancel</button>
                 ${saved ? `<button type="button" class="btn btn-secondary btn-sm" data-provider-action="test" data-id="${id}">Test connection</button>
                 <button type="button" class="btn btn-secondary btn-sm" data-provider-action="toggle" data-id="${id}">${saved.enabled ? 'Disable' : 'Enable'}</button>
                 <button type="button" class="btn btn-danger btn-sm" data-provider-action="delete" data-id="${id}">Delete</button>` : ''}
-                <span class="lineup-status" id="provider-status-${id}"></span>
+                <span class="lineup-status" id="provider-status-${id}">${!saved && this.creating ? e(this.creating) : ''}</span>
             </div>`;
     }
 
@@ -500,12 +500,19 @@ class ProvidersSettings {
      */
     async create(button, { tested = false } = {}) {
         const card = button.closest('.provider-card');
+        if (this.creating) return;
         const built = ProviderFormat.buildSave(null, this.readForm(card));
         if (built.error) { this.cardStatus('new', built.error, true); return; }
+        // Another card's button draws the form again meanwhile: the new one is told too (#661), so it is added once.
+        const step = (text) => { this.creating = text; this.cardStatus('new', text); };
+        const stop = () => {
+            this.creating = null;
+            for (const b of [button, document.querySelector?.('[data-provider-action="save"][data-id="new"]')]) if (b) b.disabled = false;
+        };
         button.disabled = true;
         this.showSaveAnyway(false);
         if (!tested) {
-            this.cardStatus('new', 'Testing the connection…');
+            step('Testing the connection…');
             const { type, url, username, password } = built.body;
             let failure = null;
             try {
@@ -515,26 +522,27 @@ class ProvidersSettings {
                 failure = UI.errorText(err, 'the connection test could not be run');
             }
             if (failure) {
-                button.disabled = false;
+                stop();
                 this.cardStatus('new', `Connection failed: ${String(failure).replace(/[.\s]+$/, '')}. Check the details, or save anyway.`, true);
                 this.showSaveAnyway(true);
                 return;
             }
         }
-        this.cardStatus('new', 'Adding…');
+        step('Adding…');
         try {
             if (built.body.type === 'm3u' && !(await this.largePlaylistOk(built.body.url))) {
-                button.disabled = false;
+                stop();
                 this.cardStatus('new', '');
                 return;
             }
             const created = await API.sources.create(built.body);
+            this.creating = null;
             this.open.delete('new');
             await this.load();
             if (created?.id) { this.cardStatus(created.id, 'Added. Syncing…'); this.pollSync(created.id); }
             this.refreshChannels();
         } catch (err) {
-            button.disabled = false;
+            stop();
             this.cardStatus('new', UI.errorText(err, 'The provider was not added.'), true);
         }
     }

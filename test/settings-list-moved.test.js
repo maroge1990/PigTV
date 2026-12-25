@@ -24,7 +24,7 @@ const sync = load('services/syncService.mts').default;
 
 const NAMES = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo'];
 const BASE = NAMES.map((name, i) => [name, 'News', 101 + i]);
-const HEADING = ['##### NEWS #####', 'News', null]; // a line without an address has no identity
+const HEADING = ['##### NEWS #####', 'News', null]; // its address names no channel: every heading has the same one
 let source, server, base, token;
 
 async function syncWith(channels) {
@@ -105,7 +105,7 @@ test('Manage content hides the channel that was unticked, wherever the list has 
     assert.deepEqual(hidden(), []);
 });
 
-test('Manage content tells two copies of a channel in one group apart, and a line without an address by its name', async () => {
+test('Manage content tells two copies of a channel in one group apart, and a heading', async () => {
     const list = [HEADING, ['Alpha', 'News', 101], ['Alpha', 'News', 101], ['Bravo', 'News', 102]];
     await syncWith(list);
     const { manager, tick } = await manageContent();
@@ -115,6 +115,36 @@ test('Manage content tells two copies of a channel in one group apart, and a lin
     await manager.saveContentChanges();
     const rows = sqlite.getDb().prepare('SELECT name, is_hidden FROM playlist_items WHERE source_id = ? ORDER BY sort_order').all(source.id);
     assert.deepEqual(rows.map(r => `${r.name}:${r.is_hidden}`), ['New:0', '##### NEWS #####:1', 'Alpha:0', 'Alpha:1', 'Bravo:0']);
+});
+
+test('Manage content: of the headings that share an address, the one that was unticked is hidden, by its name', async () => {
+    const heading = (name) => [name, 'News', null];
+    const list = [heading('## ONE ##'), heading('## TWO ##'), ...BASE];
+    await syncWith(list);
+    const { context, manager, tick } = await manageContent();
+    await syncWith([heading('## NEW ##'), ...list]);
+    tick('## TWO ##', false);
+    await manager.saveContentChanges();
+    assert.deepEqual(hidden(), ['## TWO ##']);
+    await manager.undoLastSave();
+    assert.deepEqual(hidden(), []);
+    // One that is gone: nothing is hidden in its place, and the tick on another heading is still that heading's.
+    await syncWith([heading('## NEW ##'), heading('## THREE ##'), ...list.slice(1)]);
+    tick('## ONE ##', false);
+    tick('## TWO ##', false);
+    await manager.saveContentChanges();
+    assert.deepEqual(hidden(), []);
+    assert.match(context.toasts.at(-1)[0], /changed its channel list/);
+    await manager.saveContentChanges();
+    assert.deepEqual(hidden(), ['## TWO ##']);
+});
+
+test('Manage content hides a channel the provider has renamed since', async () => {
+    const { manager, tick } = await manageContent();
+    await syncWith([['New', 'News', 100], ...BASE.map(([name, ...rest]) => [name === 'Delta' ? 'Delta HD' : name, ...rest])]);
+    tick('Delta', false);
+    await manager.saveContentChanges();
+    assert.deepEqual(hidden(), ['Delta HD']);
 });
 
 test('a channel ticked in Manage content that the provider dropped: nothing is changed, the list is read again, the other ticks stay', async () => {
@@ -186,19 +216,57 @@ test('an admin script that names only the position still works', async () => {
 });
 
 // #661: shows go before hides, in separate requests, and showing a group shows every channel in it.
-test('a save in Manage content that fails half way says so, reads the list again and keeps what is left to save', async () => {
-    const { context, manager, tick } = await manageContent();
+async function halfSaved(fail) {
+    const p = await manageContent();
+    p.manager.setAllVisibility(false);
+    await p.manager.saveContentChanges();
+    assert.deepEqual(hidden(), NAMES);
+    p.tick('Bravo', true); // shows the group; the other four stay unticked
+    const api = p.context.API.channels, saved = { bulkShow: api.bulkShow, bulkHide: api.bulkHide };
+    fail(api, saved);
+    await p.manager.saveContentChanges();
+    assert.deepEqual(hidden(), [], 'the group was shown with every channel in it');
+    Object.assign(api, saved);
+    return p;
+}
+
+test('a save in Manage content that fails half way says so; Save again finishes it, but not during a sync', async () => {
+    const flags = (hide) => sqlite.getDb().prepare('UPDATE playlist_items SET is_hidden = ?').run(hide);
+    const isSyncing = sync.isSyncing;
+    const { context, manager } = await manageContent();
+    manager.setAllVisibility(false);
+    await manager.saveContentChanges();
+    manager.toggleVisibility({ dataset: { type: 'channel', id: manager.treeData.groups[0].items[1].id }, checked: true, closest: () => null });
+    const hide = context.API.channels.bulkHide;
+    context.API.channels.bulkHide = async (items) => { // a sync begins between the two requests, its rows not yet put right
+        flags(1);
+        sync.isSyncing = () => true;
+        return hide(items);
+    };
+    try {
+        await manager.saveContentChanges();
+        assert.match(context.toasts.at(-1)[0], /Only some of the changes were saved\. Channels are being updated/);
+        await manager.saveContentChanges();
+        assert.match(context.toasts.at(-1)[0], /being updated from the provider\. Press Save again when/);
+    } finally { sync.isSyncing = isSyncing; context.API.channels.bulkHide = hide; flags(0); }
+    await manager.saveContentChanges();
+    assert.deepEqual(hidden(), ['Alpha', 'Charlie', 'Delta', 'Echo']);
+});
+
+test('a save whose answer was lost is read again by the next Save, also when the tick was put back', async () => {
+    const { manager } = await halfSaved((api, { bulkShow }) => {
+        api.bulkShow = async (items) => { await bulkShow(items); throw new TypeError('Failed to fetch'); };
+    });
     manager.setAllVisibility(false);
     await manager.saveContentChanges();
     assert.deepEqual(hidden(), NAMES);
-    tick('Bravo', true); // shows the group; the other four stay unticked
-    const hide = context.API.channels.bulkHide;
-    context.API.channels.bulkHide = async () => { throw Object.assign(new Error('gone'), { status: 503 }); };
-    await manager.saveContentChanges();
-    assert.deepEqual(hidden(), [], 'the group was shown with every channel in it');
-    assert.match(context.toasts.at(-1)[0], /Only some of the changes were saved\. Press Save again/);
-    assert.equal(pending(manager), 4);
-    context.API.channels.bulkHide = hide;
-    await manager.saveContentChanges();
-    assert.deepEqual(hidden(), ['Alpha', 'Charlie', 'Delta', 'Echo']);
+});
+
+test('EPG matching and Channel numbers take a channel whose id is the provider’s own as it is, renamed or not', () => {
+    const { listedNow } = load('services/listedChannel.mts');
+    const row = { item_id: 'x-9', stable_id: null, name: 'New name' };
+    const db = { prepare: () => ({ get: () => row }) };
+    assert.equal(listedNow(db, { sourceId: 1, id: 'x-9', name: 'Old name' }), 'x-9');
+    row.item_id = 'pos_9';
+    assert.equal(listedNow(db, { sourceId: 1, id: 'pos_9', name: 'Old name' }), null);
 });

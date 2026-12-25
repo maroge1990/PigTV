@@ -123,7 +123,8 @@ router.use(requireAdmin);
  * Everything the Sources screen's category/channel picker needs, straight from
  * SQLite, hidden items included (the picker is where they are unhidden):
  *   { categories: [{id, name, hidden, channelCount, sport}],
- *     channels:   [{id, key, name, categoryId, hidden, number}] }
+ *     channels:   [{id, key, name, categoryId, hidden, number}],
+ *     syncing: a sync is rewriting them now, so the hidden flags are not all back in place (#661) }
  * both in the provider's order. `key` with the group names the channel wherever the list moves it (#656). `hidden` is the item's own flag; `channelCount`
  * counts every channel in the category, hidden or not; `number` is the channel
  * number (0117), null when it has none. Replaces the picker's use of the
@@ -173,7 +174,7 @@ router.get('/:id/catalogue', async (req, res) => {
             hidden: ch.is_hidden === 1,
             number: ch.number ?? null
         }));
-        res.json({ categories, channels });
+        res.json({ categories, channels, syncing: syncService.isSyncing(sourceId) });
     } catch (err) {
         console.error('Error getting source catalogue:', err);
         res.status(500).json({ error: 'Failed to get source catalogue' });

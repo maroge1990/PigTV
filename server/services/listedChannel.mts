@@ -3,7 +3,8 @@
  *
  * An M3U channel's id is its line in the provider's list (`pos_N`, stableIds.mts), so a page read before a sync can name
  * a position that holds another channel since. A page that sends the channel's `stableId` gets that channel wherever it
- * is; one that has none (a line without an address) is known by its position and `name` together.
+ * is; an M3U one that has none is known by its position and `name` together. Any other id is the provider's own and is
+ * taken as it is.
  */
 import type { Db } from '../db/types.mts';
 
@@ -25,6 +26,6 @@ export function listedNow(db: Db, { sourceId, id, stableId, name }: NamedChannel
             SELECT item_id FROM playlist_items WHERE source_id = ? AND type = 'live' AND stable_id = ? ORDER BY sort_order, id LIMIT 1`)
             .get(sourceId, stableId)?.item_id ?? null;
     }
-    if (typeof name === 'string' && at && (at.stable_id || at.name !== name)) return null;
+    if (typeof name === 'string' && at && /^pos_\d+$/.test(id) && (at.stable_id || at.name !== name)) return null;
     return at?.item_id ?? null;
 }

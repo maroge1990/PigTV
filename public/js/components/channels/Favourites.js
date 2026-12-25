@@ -32,7 +32,7 @@ Object.assign(ChannelList.prototype, {
      * Check if channel is favorite
      */
     isFavorite(sourceId, channelId, given = null) {
-        const channel = this.findChannel(sourceId, channelId) || given;
+        const channel = this.findChannel(sourceId, channelId, given?.stableId) || given; // #657: its place may be another's by now
         return this.isFavouriteKey(channel ? this.favKey(channel) : `${sourceId}:${channelId}`);
     },
 
@@ -71,7 +71,7 @@ Object.assign(ChannelList.prototype, {
      * Toggle favorite status
      */
     async toggleFavorite(sourceId, channelId, given = null) {
-        const channel = this.findChannel(sourceId, channelId) || given;
+        const channel = this.findChannel(sourceId, channelId, given?.stableId) || given; // #657: its place may be another's by now
         const store = this.favStore();
         if (!channel || !store) return false;
         try {
