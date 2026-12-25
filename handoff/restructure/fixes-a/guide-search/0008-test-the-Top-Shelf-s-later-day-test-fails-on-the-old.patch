@@ -1,0 +1,49 @@
+From da340998ebbdccd2179eb1037beeabb5d76a7ccc Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 09:15:59 +0000
+Subject: [PATCH 8/8] test: the Top Shelf's later-day test fails on the old
+ code, and the Guide's card test waits for the focus
+
+The Top Shelf test compared with the start of the loaded day, which a programme
+already on then passes: it now asks that nothing after today is offered. The
+Apple TV's card test read the focus once, straight after the swap: on a busy Mac
+it failed while the focus was arriving on Watch live, and now waits up to 5 s.
+
+Refs maroge1990/PigTV#643
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnUVrmxTTnLQB6A5vfL
+---
+ PigTVTests/GuideLoadReviewTests.swift   | 2 +-
+ PigTVUITests/GuideJourneysUITests.swift | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/PigTVTests/GuideLoadReviewTests.swift b/PigTVTests/GuideLoadReviewTests.swift
+index 8db24228..444f587c 100644
+--- a/PigTVTests/GuideLoadReviewTests.swift
++++ b/PigTVTests/GuideLoadReviewTests.swift
+@@ -741,7 +741,7 @@ final class GuideLoadReviewTests: XCTestCase {
+         m.favourites = [Channel(rawID: row.rawID, sourceId: row.sourceId, name: row.name, logo: nil, category: nil,
+                                 now: nil, next: nil, stableId: row.stableId)]
+         let shown = try XCTUnwrap(m.topShelfSnapshot()).channels.flatMap(\.programmes)
+-        XCTAssertTrue(shown.allSatisfy { $0.start < later }, "\(shown)")
++        XCTAssertTrue(shown.allSatisfy { $0.start < today.addingTimeInterval(24 * 3600) }, "\(shown)")
+         m.favourites = []
+     }
+ 
+diff --git a/PigTVUITests/GuideJourneysUITests.swift b/PigTVUITests/GuideJourneysUITests.swift
+index bd595e1b..9a5f98d0 100644
+--- a/PigTVUITests/GuideJourneysUITests.swift
++++ b/PigTVUITests/GuideJourneysUITests.swift
+@@ -220,7 +220,7 @@ final class GuideJourneysUITests: XCTestCase, TVJourney {
+         while Date() < until { seen.append(focusedID(app)); Thread.sleep(forTimeInterval: 0.1) }
+         XCTAssertTrue(seen.allSatisfy { $0.hasPrefix("card.") || $0.hasPrefix("details.") || $0 == "<none>" },
+                       "the grid took the focus during the swap: \(seen)")
+-        XCTAssertTrue(channelCard.exists && app.buttons["card.watch"].hasFocus, "the channel's card on Watch live: \(focusedID(app))")
++        XCTAssertTrue(waitUntil(5) { channelCard.exists && app.buttons["card.watch"].hasFocus }, "the channel's card on Watch live: \(focusedID(app))")
+         closes(channelCard, "the channel's card")
+ 
+         let record = app.buttons["menu.recordThis"]
+-- 
+2.43.0
+
