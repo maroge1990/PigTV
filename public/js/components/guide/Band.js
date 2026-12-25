@@ -25,15 +25,15 @@ Object.assign(EpgGuide.prototype, {
     settleGroup() {
         if (!this.rows.length) return;
         const group = this.selectedGroup;
-        if (group === 'Favorites' ? !this.favorites.size : group && !this.shownGroups().includes(group)) this.selectedGroup = '';
+        if (group === EpgGuide.FAVOURITES ? !this.favorites.size : group && !this.shownGroups().includes(group)) this.selectedGroup = '';
     },
 
     groupName(group) {
-        return group === 'Favorites' ? 'Favourites' : group || 'All channels';
+        return group === EpgGuide.FAVOURITES ? 'Favourites' : group || 'All channels';
     },
 
     categoryItems() {
-        const groups = ['', ...(this.favorites.size ? ['Favorites'] : []), ...this.shownGroups()];
+        const groups = ['', ...(this.favorites.size ? [EpgGuide.FAVOURITES] : []), ...this.shownGroups()];
         return [
             ...groups.map(group => ({
                 label: this.groupName(group), checked: group === this.selectedGroup,

@@ -30,7 +30,7 @@ class EpgGuide {
         this.jump = null;            // the start (ms) of the day button chosen; null is Now
         this.pixelsPerMinute = 6.67; // set from the window's width by each render (layout)
         this.favorites = new Set(); // Set<"sourceId:identity"> (see favKey)
-        this.selectedGroup = 'Favorites'; // Default to Favorites
+        this.selectedGroup = EpgGuide.FAVOURITES; // Default to Favorites
 
         // Virtual scrolling properties
         this.filteredChannels = [];
@@ -217,6 +217,8 @@ class EpgGuide {
                 console.error('Error loading EPG:', err);
                 if (this.jump === jump) { // back to the day on screen, which is not always the one pressed before
                     failed = true;
+                    // #564: the phone's list has no days, so the one chosen before must not be left on screen as Now
+                    if (this.isList()) { this.jump = null; this.drawBand(); this.showLoadError(err); return; }
                     this.jump = this._drawnJump ?? null;
                     this.drawBand();
                     UI.toast('That day could not be loaded. Try again.', { kind: 'error' });
@@ -267,6 +269,8 @@ class EpgGuide {
      */
     async refreshTick({ now = Date.now(), arriving = false } = {}) {
         if (!this.loaded || !this.guideOnScreen()) return false;
+        // #564: a favourite changed on another device shows when the Guide is opened, not only after a reload.
+        if (arriving) this.refreshFavourites();
         if (!arriving && this._lastCheck && now - this._lastCheck < EpgGuide.REFRESH_MS - 1000) return false;
         // #62: the record marks follow the recordings (only the Guide draws them, and asks for them itself when opened).
         if (!arriving && window.app?.currentPage === 'guide') this.loadSchedules().then((ok) => { if (ok) this.syncRecordingMarks(); });
@@ -528,7 +532,7 @@ class EpgGuide {
 
     /** The channels of the chosen category. Favourites are every favourite; the others leave out the categories this account hides (C-AB). */
     updateFilteredChannels() {
-        if (this.selectedGroup === 'Favorites') {
+        if (this.selectedGroup === EpgGuide.FAVOURITES) {
             // One row per channel, even when it is listed in more than one category.
             const seen = new Set();
             this.filteredChannels = this.rows.filter(ch => {
@@ -813,7 +817,7 @@ class EpgGuide {
             ok = false;
         }
         // Re-render if viewing Favorites group (so new favorites appear immediately)
-        if (this.selectedGroup === 'Favorites') this.render({ keepScroll: true });
+        if (this.selectedGroup === EpgGuide.FAVOURITES) this.render({ keepScroll: true });
         return ok;
     }
 
@@ -827,6 +831,16 @@ class EpgGuide {
             store.addDirectory(() => this.rows || []);
         }
         return store;
+    }
+
+    async refreshFavourites() {
+        const store = this.favStore();
+        if (!store) return;
+        const asked = store.beginFetch(), before = [...this.favorites].sort().join();
+        try {
+            if (!store.applySnapshot(await API.library.favourites() || [], asked)) return;
+        } catch { return; /* what is shown stays */ }
+        if (this.selectedGroup === EpgGuide.FAVOURITES && window.app?.currentPage === 'guide' && [...this.favorites].sort().join() !== before) this.render({ keepScroll: true });
     }
 
     /** A change in the shared favourites: the stars follow (the Favorites group is drawn from the set when shown). */
@@ -982,6 +996,7 @@ class EpgGuide {
 
     /** The minute clock: the cells on now, the rose line and time, and the grid itself while nobody has moved it. */
     updateNowIndicator() {
+        this.drawBand?.(); // #564: "Tomorrow" left open past midnight is today
         const now = Date.now();
         if (this._layout?.list) { this.refreshListRows(now); return; }
         this.syncCurrentCells(now);
@@ -1054,5 +1069,6 @@ class EpgGuide {
 EpgGuide.REFRESH_MS = 5 * 60 * 1000;
 EpgGuide.BEFORE_NOW_MS = 20 * 60 * 1000; // how much of what has gone shows before now
 EpgGuide.PHONE = '(max-width: 767px)';
+EpgGuide.FAVOURITES = '\u0000favourites'; // not a name a provider's category can have (#564)
 
 window.EpgGuide = EpgGuide;
