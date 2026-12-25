@@ -139,6 +139,7 @@ test('an M3U backup keeps the stream URL and the numeric stream id, with a hash 
     assert.equal(odd.tvg_id, 'odd.id');
     assert.equal(count('playlist_items', s.id), 0);
     assert.equal(count('categories', s.id), 0);
+    await db.sources.delete(s.id); // its login is in its addresses (#667): its raw list would be read with the next backup's
 });
 
 test('0183: an M3U backup also gets the provider\'s channels its playlist leaves out, playable from the login', async () => {

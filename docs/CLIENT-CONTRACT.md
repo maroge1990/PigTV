@@ -66,6 +66,7 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 | `guideCursor` | 0111 | Cursor paging, `limit` ≤ 500 on `library/guide` | Pages 500 by cursor |
 | `guideVersion` | 0111 | `GET /api/library/guide/version` (includes the build, so a deploy reloads once) | Skips a reload when unchanged |
 | `logoCache` | 0112 | `logo` fields are `/api/logo/<key>`; `?size=full` / `?size=640` | Top Shelf asks `size=full` |
+| `logoOnLight` | #673 | `/api/logo/<key>?on=light` (alone or with `size`): the logo drawn for a light page, ESPN's light-background version of a team logo; the same logo where there is only one. 502 when the light one cannot be fetched (never the dark one in its place) | Asks for a team badge on a light surface; on any failure draws the plain path |
 | `channelNumbers` | 0117 | Rows carry `number` (labels only, C-A) | Muted number after the name; iOS "Go to number" |
 | `channelHealth` | 0133 | Rows carry `health` `ok`/`flaky`/null (C-G) | Amber dot on flaky channels |
 | `sportCategories` | 0146 | `library/categories` rows carry `sport` (C-H) | Not read any more (decoded) |
@@ -2054,6 +2055,7 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 | `diskLow` | Recordings will soon have no room, or have none; when there is room again | | `SERVER` |
 | `subscriptionEnding` | 7 days before a provider's subscription ends, and 1 day | | `SERVER` |
 | `dataStale` | The guide runs out within 36 hours, or fixtures a recording rule needs are a day old, and once more, as critical, at three days; when they update again | | `SERVER` |
+| `updates` | #679: a provider's channel list, or the guide, has been held back or has failed for a day (the main provider's list, its guide, a backup's list or a separate guide); when it updates again. And at once: groups of channels on screen that are no longer in a provider's list, by name, with how many channels they had (not one renamed or put with another that is shown) | | `SERVER` |
 | `newDevice` | A device was paired, by anyone; not to that device itself, whose own changes to the switches and quiet hours do not count for it | | `NEW_DEVICE` |
 | `backupFailed` | Two nights without a database backup; when there is one | | `SERVER` |
 | `recorderOff` | The recorder could not start and has been off for 10 minutes, booked recordings or not; when it runs again | | `SERVER` |
@@ -2090,7 +2092,7 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
   `mutable-content: 1` so the app can draw them; absent when a side has none or may not be named. A time ESPN has not settled
   is never gone by, nor is a game ESPN has dropped. A change is told against what the account last heard of that game, so one taken back in between is not, and one held through the night
   says how it is in the morning. A game put off is told as on again whenever it gets a new day. `recordingReady` about a game takes the place of that game's own alert.
-- The server's own alerts never name a provider ("Your main TV provider"). Only an admin's `kinds` have them. A problem is said
+- The server's own alerts never name a provider ("Your main TV provider"); `updates` names a group of channels that is gone, as the provider's list calls it. Only an admin's `kinds` have them. A problem is said
   once, its end (once it has held for 10 minutes) once to who was told of it, the same one again once its end was told, else no sooner
   than two hours later, and again each day it lasts only while a recording is due within a day. `recorderOff` is remembered only while the
   server runs (its cause is a database that cannot be written to): once a run, also to a device that registers meanwhile.

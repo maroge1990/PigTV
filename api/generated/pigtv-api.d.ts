@@ -3086,6 +3086,7 @@ export interface components {
                 librarySearch?: boolean | null;
                 livePause?: boolean | null;
                 logoCache?: boolean | null;
+                logoOnLight?: boolean | null;
                 playbackResolve?: boolean | null;
                 playbackTerminalStatus?: boolean | null;
                 providerReminders?: boolean | null;
@@ -5147,6 +5148,8 @@ export interface operations {
         parameters: {
             query?: {
                 size?: "full" | "640" | "3840";
+                /** @description The page the logo is drawn on. Only with `features.logoOnLight`; without it, or for a dark page, leave it out. */
+                on?: "light";
             };
             header?: never;
             path: {

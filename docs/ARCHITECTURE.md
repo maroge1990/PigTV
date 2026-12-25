@@ -225,6 +225,8 @@ drops the stored files once (`meta.logo_cache_version`) - needed because the App
 `original_bytes`); `?size=full` serves it, `?size=640` a ≤640 px copy made once from it (`<key>.640`, same rgba conversion), no size
 the ≤320 px copy as before, any other size 400. Same allow-list, max-age and version drop; each size has its own ETag. A logo stored
 before 0154 is fetched again on its first `size=full`/`640` request.
+**On a light page (#673):** team logos are registered as ESPN's dark-background version (`500-dark`); `?on=light` serves its
+`500` twin (`logoCache.lightLogoUrl`), registered under its own key on the first such request.
 
 Logo downloads have one deadline to the last byte (0249).
 
