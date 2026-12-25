@@ -266,6 +266,18 @@ test('before an older server is put back, a moved booking still to come is put a
     assert.deepEqual([times(s.id), times(untouched.id), times(byHand.id)], [[0, H], [5 * H, 6 * H], [7 * H, 8 * H]]);
 });
 
+test('#609: one a viewer has put on another channel at its new time stays there when an older server is put back', async () => {
+    const d = sqlite.getDb();
+    d.prepare(`INSERT OR IGNORE INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, tvg_id, stream_url)
+               VALUES (?, ?, 'pos_3', 'live', 'Kayo 3', 'Sport', 0, 3, 's503', 'kayo.au', 'http://strong.invalid/live/u/p/503.ts')`).run(`${A.id}:pos_3`, A.id);
+    const s = await movedGame(2 * H); // its listing on the other channel has gone from the guide
+    assert.ok(engine.moveScheduled(s.id, { sourceId: A.id, channelItemId: 'pos_3', channelName: 'Kayo 3', programStart: T + 2 * H, programEnd: T + 3 * H }).row);
+    const { execFileSync } = require('node:child_process');
+    const said = execFileSync(process.execPath, [path.join(__dirname, '..', 'server', 'tools', 'unmoveBookings.mts'), d.name], { encoding: 'utf8' });
+    assert.match(said, /^0 booking\(s\)/);
+    assert.deepEqual(times(s.id), [2 * H, 3 * H]);
+});
+
 test('it is recorded at its new time', async () => {
     guide([airing(T), other(T + H)]);
     const s = await bookGame();

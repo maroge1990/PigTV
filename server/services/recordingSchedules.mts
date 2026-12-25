@@ -420,7 +420,7 @@ function moveScheduled(id: number, target: MoveTarget = {}): Edited {
     })();
     if (result.error) return result;
     if (result.same) return { row: listScheduled().find(r => r.id === id) || withImage(result.same) };
-    noteAiring(getDb(), result.to!);
+    noteAiring(getDb(), result.to!, true);
     forgetGone(id);
     coordinator.clearPrompt(id); // a viewer asked for the old channel's connection is asked no more
     choiceEpoch++; // a start under way re-checks (startStillWanted: the row no longer names its channel)
