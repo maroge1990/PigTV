@@ -18,6 +18,7 @@ before(async () => {
     server = http.createServer(async (req, res) => {
         asked.push(req.url);
         if (gate) await gate.open;
+        if (req.url.startsWith('/bad')) return res.writeHead(...(req.url.includes('text') ? [200] : [500, 'no s3cret/1 someone'])).end('no s3cret/1 someone, s3cr');
         if (req.url.startsWith('/none')) return res.end('#EXTM3U\n');
         res.end(req.url.startsWith('/a.m3u') ? list() : list().replace(header, ''));
     }).listen(0, '127.0.0.1');
@@ -87,6 +88,15 @@ for (const role of ['primary', 'backup']) test(`a new address that lists nothing
         await sync.syncSource(source.id).catch(() => {});
         assert.equal(accounts.deriveLogin(await db.sources.getById(source.id))?.username, username);
     } finally { header = ''; }
+});
+
+test('what a provider answers about a login not saved yet is told without it', async () => {
+    const { addUnlistedChannels } = load('services/channelWrite.mts');
+    for (const [kind, said] of [['bad', /\*\*\* \*\*\*/], ['badtext', /not a channel list/]]) {
+        const { failed } = await addUnlistedChannels(source, [], `#EXT-X-CREDENTIALS:[{"dns":"${address}/${kind}","username":"someone","password":"s3cret/1"}]`);
+        assert.match(failed, said);
+        assert.doesNotMatch(failed, /someone|s3cr/);
+    }
 });
 
 test('accepting a smaller list during a sync applies it', async () => {
