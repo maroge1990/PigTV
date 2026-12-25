@@ -63,7 +63,9 @@ const wordsOf = (...said: unknown[]): string[] => said.flatMap(t => normText(spo
 /** What a category, a subtitle or a race's title says of a repeat, a programme about the sport, or a race that is not the main one. */
 const OTHER_RE = /(?:^| )(?:r|delay(?:ed)?|as live|news|magazines?|previews?|reviews?|talk|documentar[a-z]*|tracker|companion|xfinity|trucks?|arca|nxt|indy lights|moto ?[23e]|f ?[234]|formula ?[234e]|archives?|vault|(?:pre ?)?recorded|greatest|originally|flashback|not live|catch ?up)(?= |$)/;
 /** What only a repeat's subtitle says. Not "classic", "encore" or "delayed", which a live game's may ("Winter Classic"), nor a repeat it only mentions. */
-const REPEAT_RE = /^(?:replay|repeat|re ?run|highlights)(?= |$)(?! (?:of|the)(?= |$))|(?:^| )(?:archives?|vault|pre ?recorded|originally (?:aired|broadcast|shown|televised)|flashback)(?= |$)|^(?:recorded|catch ?up|as live|not live)$/;
+const REPEAT_RE = /(?:^| )(?:archives?|vault|pre ?recorded|originally (?:aired|broadcast|shown|televised)|flashback)(?= |$)|^(?:recorded|catch ?up|as live|not live)$/;
+/** ... and what begins one, set off from the rest: "Replay: Round 5", never "Highlights include". */
+const REPEAT_FIRST_RE = /^\W*(?:replay|repeat|re[ -]?run|highlights)\s*(?:$|[^\w\s])/i;
 const isOther = (said: unknown): boolean => sportsClassify.replayOrHighlights(normText(said)) || OTHER_RE.test(normText(said));
 const json = (text: string | null): unknown => { try { return JSON.parse(text || 'null'); } catch (e) { return null; } };
 const subOf = (l: Listing): string => { const { sub } = (json(l.data) ?? {}) as { sub?: unknown }; return typeof sub === 'string' ? sub : ''; };
@@ -194,7 +196,7 @@ export function isNoLonger(s: ScheduledRow, id: string, noted: boolean): boolean
         const categories = json(l.categories);
         return Boolean((l.flags ?? 0) & PREVIOUSLY_SHOWN) || (Array.isArray(categories) && categories.some(isOther));
     };
-    return its.length > 0 && its.every(l => REPEAT_RE.test(normText(subOf(l))) || Boolean(g && isOldSeason(g, subOf(l))) || (noted && marked(l)));
+    return its.length > 0 && its.every(l => REPEAT_FIRST_RE.test(subOf(l)) || REPEAT_RE.test(normText(subOf(l))) || Boolean(g && isOldSeason(g, subOf(l))) || (noted && marked(l)));
 }
 
 const sidesOf = (g: OfficialGame): string => g.competitors.map(c => String(c.id ?? c.name)).sort().join('|');

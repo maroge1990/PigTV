@@ -47,7 +47,7 @@ import { tvgIdFor } from './recordingGuideStart.mts';
 import { sportCandidates, recordingLeagues, gameCandidates, sharedIds, teamMatcher, teamLeagues, teamCandidates, seriesCandidates, joinRefused, isOfAnother, isLate } from './ruleCandidates.mts';
 import type { Pass } from './ruleCandidates.mts';
 import { priorHits, pairGames, pairSport, providerOff, notListed, pairEvents, resolveEpisodes, pairAirings, noteFixture } from './rulePairing.mts';
-import { usualHours } from './sportCatalog.mts';
+import { playHours } from './homeBroadcast.mts';
 import { dashboard, sportPagePrefs, sportCatalog, KINDS, GAME_ID_RE, ESPN_ID_RE, GAME_AHEAD_MS, NEAR_MS, EVALUATE_EVERY_MS, MAX_MATCH, MAX_RULES, db, CLOSED, calledOff, notOfGame, gameIdOfAiring, gameClosed } from './ruleShared.mts';
 import type { Rule, NewRule, RuleView, RuleBody, ScheduleGame, AskOptions, AiringCandidate, Pairing, Episodes, Made } from './ruleShared.mts';
 
@@ -107,20 +107,19 @@ const MADE = `SELECT s.id, s.source_id, s.channel_item_id, s.channel_stable_id, 
     WHERE COALESCE(s.sport_game_id, f.game_id) IS NOT NULL`;
 const pendingMade = (): MadeBooking[] => db().prepare<[], MadeBooking>(`${MADE} AND s.status IN ('scheduled', 'waiting') AND COALESCE(s.cancelling, 0) = 0`).all();
 
-const LAST_LOOK_MS = 60 * 60 * 1000, FROM_START_MS = 15 * 60 * 1000;
+const LAST_LOOK_MS = 60 * 60 * 1000, FROM_START_MS = 2 * 60 * 1000;
 const startsSoon = (s: MadeBooking, now: number): boolean => s.program_start - s.pre_buffer_min * 60e3 - now <= LAST_LOOK_MS;
 /**
- * #502: is there a recording of all of the match, but for this booking's? One that is made, from about the start for as long as such a
- * match takes: not a join, one cut short (by the provider, a viewer's stream or lack of room), nor one still under way, whose end nobody
- * knows. One whose files a viewer has deleted was whole unless its booking says it stopped early.
+ * #502: is there a recording of all of the match, but for this booking's? Only one surely so: made, from its start, with nothing missing,
+ * for most of the time such a match takes. Not a join, one cut short (by the provider, a viewer's stream or lack of room), one still
+ * under way, whose end nobody knows, or one whose files are gone: what those held is not known.
  */
 function hasWhole(game: officialGames.OfficialGame, but: number): boolean {
-    const made = db().prepare<[string, number], { began: number | null; sec: number | null; files: number; error: string | null }>(`SELECT s.error, COUNT(r.id) AS files, MIN(r.started_at) AS began,
-        SUM(CASE WHEN r.status = 'completed' THEN r.duration_sec END) AS sec FROM scheduled_recordings s LEFT JOIN recordings r ON r.scheduled_id = s.id
-        WHERE s.sport_game_id = ? AND s.id <> ? AND s.status = 'completed' AND NOT ${JOINED} GROUP BY s.id`).all(game.id, but);
-    const takes = usualHours(game.league, game.format) * 3600e3 * 0.9;
-    return made.some(m => (m.files ? (m.began ?? Infinity) <= game.start + FROM_START_MS && Math.min(m.began!, game.start) + (m.sec ?? 0) * 1000 >= game.start + takes
-        : !m.error?.startsWith('Stopped early')));
+    const made = db().prepare<[string, number], { began: number | null; sec: number | null }>(`SELECT MIN(r.started_at) AS began, SUM(r.duration_sec) AS sec
+        FROM scheduled_recordings s JOIN recordings r ON r.scheduled_id = s.id
+        WHERE s.sport_game_id = ? AND s.id <> ? AND s.status = 'completed' AND COALESCE(s.error, '') NOT LIKE 'Stopped early%' AND NOT ${JOINED}
+        GROUP BY s.id HAVING MIN(r.status = 'completed' AND COALESCE(r.is_partial, 0) = 0 AND r.duration_sec IS NOT NULL) = 1`).all(game.id, but);
+    return made.some(m => m.began !== null && m.began <= game.start + FROM_START_MS && m.began + m.sec! * 1000 >= game.start + playHours(game) * 0.75 * 3600e3);
 }
 /**
  * #502: whether a booking is of a match already played: ESPN has said twice that it is over (seenOver), and the listing starts so long

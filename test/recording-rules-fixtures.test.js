@@ -158,12 +158,13 @@ test('#594: a booking an older build made on the women\'s listing gives way to t
 test('#502: a booking of a later showing goes in its last hour once ESPN has said twice that the match is over; not on one word, nor without ESPN, nor one a viewer chose', async () => {
     const at = NOW + 40 * H, say = state => fixture(AFL, at, 'Collingwood', 'Carlton', { state }), late = at + 3 * H;
     const other = () => sqlite.getDb().prepare("INSERT INTO scheduled_recordings (title, source_id, channel_item_id, channel_name, program_start, program_end, status, created_at, sport_game_id) VALUES ('Own', ?, 'pos_2', 'Two', ?, ?, 'completed', 1, ?)").run(source.id, at, at + 3 * H, AFL);
+    const run = sql => sqlite.getDb().exec(sql), OWN = "(SELECT id FROM scheduled_recordings WHERE title = 'Own')", began = (ms, hours = 3, status = 'completed') => run(`INSERT INTO recordings (scheduled_id, title, file_path, started_at, duration_sec, status) VALUES (${OWN}, 'Own', '/x', ${ms}, ${hours * 3600}, '${status}')`);
     const start = async (from = late) => {
-        for (const t of ['scheduled_recordings', 'recording_rule_hits', 'recording_rules', 'sport_games', 'sports_dashboard_catalog', 'sports_score_history']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
+        for (const t of ['scheduled_recordings', 'recordings', 'recording_rule_hits', 'recording_rules', 'sport_games', 'sports_dashboard_catalog', 'sports_score_history']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
         const r = every(); say('scheduled'); events = [listing('AFL: Collingwood v Carlton', from)];
         await rules.evaluate({ now: NOW, fresh: true });
         assert.equal(booked(r.id).length, 1);
-        other();
+        other(); began(at - H / 4);
         return r;
     };
     const over = () => { say('finished'); stamp += 700e3; say('finished'); };
@@ -185,14 +186,14 @@ test('#502: a booking of a later showing goes in its last hour once ESPN has sai
     assert.equal(booked(r.id).length, 1, 'chosen');
     r = await start(); over(); sqlite.getDb().exec("UPDATE scheduled_recordings SET status = 'failed' WHERE title = 'Own'"); rules.checkOffGames(late - 0.5 * H);
     assert.equal(booked(r.id).length, 1, 'a delayed broadcast, with no other recording of it');
-    const run = sql => sqlite.getDb().exec(sql), OWN = "(SELECT id FROM scheduled_recordings WHERE title = 'Own')", began = (ms, hours = 3, status = 'completed') => run(`INSERT INTO recordings (scheduled_id, title, file_path, started_at, duration_sec, status) VALUES (${OWN}, 'Own', '/x', ${ms}, ${hours * 3600}, '${status}')`);
+    const only = (...parts) => () => { run('DELETE FROM recordings'); parts.forEach(p => p()); }, own = set => run(`UPDATE scheduled_recordings SET ${set} WHERE title = 'Own'`);
     for (const [part, left, why] of [[() => run(`INSERT INTO schedule_joined (schedule_id) VALUES (${OWN})`), 1, 'joined under way'],
-        [() => run("UPDATE scheduled_recordings SET error = 'Stopped early: free space in appdata ran low' WHERE title = 'Own'"), 1, 'out of room'],
-        [() => began(at + H), 1, 'its second half'], [() => began(at, 0.4), 1, 'the provider gone after 24 minutes'], [() => began(at, 3, 'failed'), 1, 'its file lost'],
-        [() => run("UPDATE scheduled_recordings SET status = 'recording' WHERE title = 'Own'"), 1, 'still under way'], [() => { began(at - H / 4, 1.5); began(at + 1.3 * H, 1.6); }, 0, 'all of it, in two parts'], [() => began(at - H / 4), 0, 'all of it']]) {
+        [() => own("error = 'Stopped early: free space in appdata ran low'"), 1, 'out of room'], [() => own("error = 'Stopped early: the provider stream was needed for live viewing.'"), 1, 'a viewer took its stream'],
+        [() => own("status = 'recording'"), 1, 'still under way'], [() => run('UPDATE recordings SET is_partial = 1'), 1, 'a gap in it'], [only(), 1, 'its file deleted: what it held is not known'],
+        [only(() => began(at + H)), 1, 'its second half'], [only(() => began(at + H / 4)), 1, 'without its start'], [only(() => began(at, 0.4)), 1, 'its first 24 minutes'], [only(() => began(at, 3, 'failed')), 1, 'its file lost'],
+        [only(() => began(at - H / 4, 1.5), () => began(at + 1.3 * H, 1.6)), 0, 'all of it, in two parts'], [() => {}, 0, 'all of it']]) {
         r = await start(); part(); over(); rules.checkOffGames(late - 0.5 * H);
         assert.equal(booked(r.id).length, left, why);
-        run('DELETE FROM recordings');
     }
 });
 
