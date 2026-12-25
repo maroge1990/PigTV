@@ -178,8 +178,13 @@ function afterQuiet(quiet: QuietHours, now: number): number {
         d.setHours(h!, m!, 0, 0);
         return d.getTime();
     };
+    // #561: in the hour the clock shows twice, the end is the second time it shows it
+    const last = (t: number): number => {
+        const again = t + (new Date(t + 2 * 3600e3).getTimezoneOffset() - new Date(t).getTimezoneOffset()) * 60e3;
+        return again > t && new Date(again).getHours() === new Date(t).getHours() && new Date(again).getMinutes() === new Date(t).getMinutes() ? again : t;
+    };
     for (const day of [-1, 0]) {
-        const from = at(quiet.from, day), to = at(quiet.to, quiet.to > quiet.from ? day : day + 1);
+        const from = at(quiet.from, day), to = last(at(quiet.to, quiet.to > quiet.from ? day : day + 1));
         if (now >= from && now < to) return to;
     }
     return now;

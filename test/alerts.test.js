@@ -485,6 +485,15 @@ test('quiet hours hold an alert to their end, by the server clock, over a clock 
     assert.equal(t(2026, 9, 4, 7, 0) - t(2026, 9, 3, 23, 0), 7 * HOUR);
 });
 
+test('#561: quiet hours that end in the hour the clock shows twice hold until it shows that time again', () => {
+    const quiet = { on: true, from: '22:00', to: '02:30' };
+    // Melbourne, 4 April 2027: at 3:00 the clock goes back to 2:00
+    const first = Date.UTC(2027, 3, 3, 15, 30), second = first + HOUR; // 2:30, both times
+    assert.equal(alertDevices.afterQuiet(quiet, second - 15 * MIN), second, '2:15 the second time is inside them');
+    assert.equal(alertDevices.afterQuiet(quiet, first - 15 * MIN), second);
+    assert.equal(alertDevices.afterQuiet(quiet, second), second);
+});
+
 test('the night is told in one alert in the morning, without what was watched or deleted meanwhile', async () => {
     await listen();
     const night = NOW + 11 * HOUR, morning = NOW + 19 * HOUR; // 11 pm, 7 am
