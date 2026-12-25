@@ -36,15 +36,23 @@ class SourceManager {
         const state = new Map();
         for (const g of this.treeData.groups) {
             if (g.categoryId) state.set(`${this.groupItemType()}:${g.categoryId}`, set.has(`${this.groupItemType()}:${g.categoryId}`));
-            for (const i of g.items) for (const key of this.stateKeys(i)) state.set(key, set.has(`${i.type}:${i.id}`));
+            for (const i of g.items) {
+                const hidden = set.has(`${i.type}:${i.id}`), { keys, any } = this.stateKeys(i);
+                for (const key of keys) state.set(key, hidden);
+                if (any) state.set(any, state.has(any) && state.get(any) !== hidden ? null : hidden);
+            }
         }
         return state;
     }
 
-    /** A channel's keys in such a state. One of several copies only while there are as many: which one went is not known. */
+    /**
+     * A channel's keys in such a state. One of several copies has its own only while there are as many, since which one went
+     * is not known; `any` is for all of that name at its address, null in the state when they differ.
+     */
     stateKeys(i) {
         const copies = i.seen?.copies > 1 ? `\n(${i.seen.copies})` : '';
-        return [i.id, i.alias].filter(Boolean).map(id => `${i.type}:${id}${copies}`);
+        return { keys: [i.id, i.alias].filter(Boolean).map(id => `${i.type}:${id}${copies}`),
+            any: i.alias ? `${i.type}:${i.alias.replace(/\n\d+$/, '\n*')}` : null };
     }
 
     /** Every tick as it is on the screen, changed or not. */
@@ -65,8 +73,8 @@ class SourceManager {
         for (const g of this.treeData.groups) {
             if (g.categoryId) put(`${this.groupItemType()}:${g.categoryId}`, state.get(`${this.groupItemType()}:${g.categoryId}`));
             for (const i of g.items) {
-                const [own, alias] = this.stateKeys(i);
-                put(`${i.type}:${i.id}`, state.get(own) ?? state.get(alias));
+                const { keys: [own, alias], any } = this.stateKeys(i);
+                put(`${i.type}:${i.id}`, state.get(own) ?? state.get(alias) ?? state.get(any));
             }
         }
         return set;
