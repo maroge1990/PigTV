@@ -106,6 +106,12 @@ test('of several on air, the one with the most of the game left', async () => {
     assert.deepEqual(await booked(), ['two -25']);
 });
 
+test('#594: a match in two listings, its rule made during the first: the second is recorded', async () => {
+    rule('sport', 'Cricket'); espn(5, { id: 'espn:cricket/1:8', league: 'Cricket', sides: ['Australia', 'India'], format: 'odi', state: 'live' });
+    guide = [[-5, 210], [240, 450]].map(at => listing('one', ...at, 'ODI Cricket: Australia v India', 'Cricket'));
+    assert.deepEqual(await booked(), ['one 240']);
+});
+
 test('one the viewer stopped is not started again', async () => {
     rule('team', 'Arsenal', { sport: 'Football' }); espn(-30, { state: 'live' }); guide = [listing('one', -40, 90)];
     assert.deepEqual(await booked(), ['one -40']);

@@ -248,6 +248,12 @@ function detectLeague(text: unknown): string | null {
     return null;
 }
 
+/** #594: every competition a text names ("Arsenal TV: EPL / WSL" names two). */
+function leaguesNamed(text: unknown): string[] {
+    const t = normText(text);
+    return LEAGUES.filter(l => l.re.test(t) && !l.not?.test(t)).map(l => l.name);
+}
+
 // ---- word lists (normText spelling) ---------------------------------------------------
 
 const PLACEHOLDER_RE = words(['no events?', 'no games?', 'off air', 'event ends', 'events? ended', 'coming up', 'stay tuned',
@@ -1330,7 +1336,7 @@ function finishItem<A extends Airing>(item: MergedItem<A>): MergedItem<A> {
 }
 
 export {
-    ESPN_GRACE_MS, LEAGUES, normText, canonicalLeague, detectLeague, teamFollow, parseTitle, parseSession, parseMatchup, titleSquad,
+    ESPN_GRACE_MS, LEAGUES, normText, canonicalLeague, detectLeague, leaguesNamed, teamFollow, parseTitle, parseSession, parseMatchup, titleSquad,
     parseSide, parseDates, teamMatch, pairMatch, clubNameMatch, classifyKind, channelTokens, loopedProgrammes,
     mergeAirings, cleanTitle, WOMENS_LEAGUES, FLAGS, LIVE_HOURS, liveHoursFor, inLiveHours, localClock,
     resolveLive, sessionMatch, locationMatch, fixtureVerdict, espnWhen, fixtureAt, foldText, samePlace,

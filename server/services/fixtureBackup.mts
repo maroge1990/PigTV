@@ -212,32 +212,34 @@ function movedIn(db: Db, leagues: string[], now: number): Moved[] {
 }
 
 /** What a listing gives the recorder: each channel's own times, not only the event's (overlapping ones are one event). */
-const airings = (e: GuideEvent): { start: number; end: number }[] => (e.channels?.length ? e.channels : [e]).map(c => ({ start: c.start ?? e.start, end: c.end ?? e.end }));
+const airings = (e: GuideEvent): { start: number; end: number; name?: string }[] => (e.channels?.length ? e.channels : [e]).map(c => ({ start: c.start ?? e.start, end: c.end ?? e.end, ...('name' in c ? { name: c.name } : {}) }));
 
 /**
  * Those of `moved` the guide confirms, asked as the recorder asks (fixtureListings), twice:
  * - as things stand: nothing it takes for the game is nearer the old time than the new;
  * - as it would be with the games moved (a listing far from ESPN's start is a replay until then): the game has a listing
  *   that names both sides, near the new time.
+ * #594: a listing need not name the competition; one that is clearly another competition's game (the women's of the same
+ * clubs: fixtureListings.whoseOf) says nothing of this one, and one that may be is no proof that it moved.
  */
 async function confirmed(moved: Moved[], now: number, guide: Guide): Promise<Moved[]> {
-    const { listingsOf } = lazyRequire('./fixtureListings.mts') as typeof import('./fixtureListings.mts');
+    const { listingsOf, whoseOf } = lazyRequire('./fixtureListings.mts') as typeof import('./fixtureListings.mts');
     const join = lazyRequire('./gameJoin.mts') as typeof import('./gameJoin.mts');
-    const names = (game: officialGames.OfficialGame, e: GuideEvent): boolean => join.sameGame(join.prepareGame({ ...game, start: e.start }), join.prepareEvent(join.withoutDay(e)));
+    const names = (game: officialGames.OfficialGame, e: GuideEvent): boolean => join.sameGame(join.prepareGame({ ...game, start: e.start }), join.prepareEvent(join.withoutDay({ ...e, league: game.league })));
     const newer = ({ row, held: { game } }: Moved, a: { start: number }): boolean => Math.abs(a.start - row.start) < Math.abs(a.start - game.start);
     const inPlace = ({ row, held: { game } }: Moved): boolean => same(row.start, game.start);
 
     const leagues = [...new Set(moved.map(m => m.row.league))], ids = new Set(moved.map(m => m.held.game.id));
-    const others = officialGames.games(now, AHEAD_MS).filter(g => leagues.includes(g.league) && !ids.has(g.id));
+    const all = officialGames.games(now, AHEAD_MS), others = all.filter(g => leagues.includes(g.league) && !ids.has(g.id)), whose = whoseOf(all.filter(g => !ids.has(g.id)));
     const today = await guide(leagues, now), asIs = await listingsOf([...others, ...moved.map(m => m.held.game)], today);
-    const left = moved.filter(m => inPlace(m) || ![...asIs.joined.get(m.held.game.id)!, ...[...asIs.loose].filter(e => names(m.held.game, e))].some(e => airings(e).some(a => !newer(m, a))));
+    const left = moved.filter(m => inPlace(m) || ![...asIs.joined.get(m.held.game.id)!, ...[...asIs.loose].filter(e => names(m.held.game, e))].some(e => airings(e).some(a => !newer(m, a) && whose(m.held.game, e, a) !== 'other')));
     if (!left.length) return [];
 
     const after = left.map(({ row, held: { game } }) => ({ ...game, start: row.start, startKnown: true, was: game.startKnown ? [...game.was, game.start] : game.was }));
     const then = await guide(leagues, now, left.map(m => [m.held.game.id, m.row.start]));
     const moves = await listingsOf([...others, ...moved.filter(m => !left.includes(m)).map(m => m.held.game), ...after], then);
-    return left.filter(m => moves.joined.get(m.held.game.id)!.some(e => names(m.held.game, e)
-        && airings(e).some(a => Math.abs(a.start - m.row.start) <= LISTED_MS && a.end > m.row.start && (inPlace(m) || newer(m, a)))));
+    return left.filter((m, i) => moves.joined.get(m.held.game.id)!.some(e => names(m.held.game, e)
+        && airings(e).some(a => whose(after[i]!, e, a) === 'own' && Math.abs(a.start - m.row.start) <= LISTED_MS && a.end > m.row.start && (inPlace(m) || newer(m, a)))));
 }
 
 /**

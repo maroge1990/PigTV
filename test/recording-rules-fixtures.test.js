@@ -75,6 +75,64 @@ test('a listing no fixture has (a replay marked live, a show) is not recorded; t
     assert.deepEqual(await rules.evaluate({ now: NOW + H, fresh: true }), [], 'once');
 });
 
+// #594: a listing that names the clubs and no competition may be of their men's or their women's game
+const EPL = 'espn:soccer/eng.1:594', WSL = 'espn:soccer/eng.w.1:594', CLUBS = 'Arsenal v Chelsea';
+const clubs = (men, women) => { fixture(EPL, NOW + men * H, 'Arsenal', 'Chelsea', { league: 'EPL' }); fixture(WSL, NOW + women * H, 'Arsenal', 'Chelsea', { league: 'WSL' }); };
+const named = (at, { name, league = 'Sport', channel = 'one' } = {}) => { const e = listing(CLUBS, NOW + at * H, { league, channel, hours: 2 }); return { ...e, channels: e.channels.map(c => ({ ...c, name: name ?? c.name })) }; };
+const RULES = { game: id => ({ id: Number(sqlite.getDb().prepare("INSERT INTO recording_rules (kind, match, game_id, enabled, created_at) VALUES ('game', ?, ?, 1, 1)").run(CLUBS, id).lastInsertRowid) }), sport: id => every(id === EPL ? 'EPL' : 'WSL') };
+
+for (const kind of ['game', 'sport']) for (const league of ['Sport', 'EPL']) test(`#594: a men's ${kind} rule never books the women's game of the same clubs, nor misses its own (the guide says ${league})`, async () => {
+    const r = RULES[kind](EPL);
+    clubs(30, 31);
+    events = [named(31, { league }), named(30, { league, channel: 'two' })];
+    await rules.evaluate({ now: NOW, fresh: true });
+    assert.deepEqual(booked(r.id).map(s => [s.channel_stable_id, s.program_start]), [['two', NOW + 30 * H]], 'each starts with one of the games');
+    sqlite.getDb().exec('DELETE FROM scheduled_recordings; DELETE FROM recording_rule_hits');
+    events = [named(31, { league })];
+    await rules.evaluate({ now: NOW, fresh: true });
+    assert.deepEqual(starts(r.id), [], 'the women\'s alone');
+});
+
+test('#594: the times do not settle it: the channel\'s name does, never one that names both competitions', async () => {
+    const r = RULES.game(EPL);
+    clubs(30, 30);
+    for (const [name, want] of [['Sky WSL', []], ['Premier League 1', ['one']], ['EPL / WSL', ['one']], ['Sky 1', ['one']]]) {
+        sqlite.getDb().exec('DELETE FROM scheduled_recordings; DELETE FROM recording_rule_hits');
+        events = [named(29.75, { name })];
+        await rules.evaluate({ now: NOW, fresh: true });
+        assert.deepEqual(booked(r.id).map(s => s.channel_stable_id), want, name);
+    }
+    sqlite.getDb().exec('DELETE FROM scheduled_recordings; DELETE FROM recording_rule_hits');
+    events = [named(30, { name: 'Sky 1' }), named(29.5, { name: 'Premier League 1', channel: 'two' })];
+    await rules.evaluate({ now: NOW, fresh: true });
+    assert.deepEqual(booked(r.id).map(s => s.channel_stable_id), ['two'], 'one that is surely its own before a doubtful one');
+});
+
+test('#594: a booking an older build made on the women\'s listing gives way to the men\'s own, or is cancelled in its last hour', async () => {
+    for (const kind of ['game', 'sport']) {
+        for (const t of ['scheduled_recordings', 'recording_rule_hits', 'recording_rules', 'sport_games']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
+        const r = RULES[kind](EPL);
+        fixture(EPL, NOW + 30 * H, 'Arsenal', 'Chelsea', { league: 'EPL' }); // the women's fixture not known yet: as an older build read it
+        events = [named(31)];
+        await rules.evaluate({ now: NOW, fresh: true });
+        assert.deepEqual(starts(r.id), [NOW + 31 * H]);
+        clubs(30, 31);
+        await rules.evaluate({ now: NOW + H, fresh: true });
+        assert.deepEqual(starts(r.id), [NOW + 31 * H], 'kept while ESPN may correct itself');
+        const [was] = booked(r.id);
+        events = [named(31), named(30, { channel: 'two' })];
+        await rules.evaluate({ now: NOW + 2 * H, fresh: true });
+        assert.deepEqual(booked(r.id).map(s => [s.channel_stable_id, s.program_start]), [['two', NOW + 30 * H]], `${kind}: its own listing came`);
+        sqlite.getDb().prepare('DELETE FROM scheduled_recordings WHERE id <> ?').run(was.id);
+        sqlite.getDb().exec("UPDATE scheduled_recordings SET status = 'scheduled'");
+        sqlite.getDb().prepare('UPDATE scheduled_recordings SET rule_id = ?').run(r.id);
+        sqlite.getDb().prepare('INSERT OR REPLACE INTO schedule_rule_made (schedule_id, rule_id, changed) VALUES (?, ?, 0)').run(was.id, r.id);
+        events = [named(31)];
+        await rules.evaluate({ now: NOW + 30.5 * H, fresh: true });
+        assert.deepEqual(starts(r.id), [], `${kind}: none came`);
+    }
+});
+
 test('a repeat of the same game later is not a second recording', async () => {
     const r = every();
     fixture(AFL, NOW + 2 * H, 'Collingwood', 'Carlton');

@@ -29,6 +29,8 @@ const GAMES = [
     game(6, 'EPL', 'soccer/eng.1', NOW + 30 * H, 'Burnley', 'Leeds United'),
     game(7, 'EPL', 'soccer/eng.1', NOW - 130 * M, 'Brentford', 'Wolves', 'live'),
     game(8, 'EPL', 'soccer/eng.1', NOW + 40 * H, 'Aston Villa', 'Brighton'),
+    game(12, 'EPL', 'soccer/eng.1', NOW + 55 * H + 10 * M, 'Fulham', 'Everton'), // ten minutes later than it was
+    game(13, 'EPL', 'soccer/eng.1', NOW + 57 * H, 'Burnley', 'Wolves'), // two hours later than it was
     game(10, 'EPL', 'soccer/eng.1', NOW + 51 * H, 'Chelsea', 'Tottenham'),
     game(11, "Women's Super League", 'soccer/eng.w.1', NOW + 60 * H, 'Chelsea', 'Tottenham') // (moved: MOVED)
 ];
@@ -43,6 +45,8 @@ const LISTINGS = [
     ['b', NOW + 30 * H, 2.5, 'Burnley U21 vs Leeds United U21'],
     ['a', NOW + 39 * H, 2, 'Aston Villa vs Brighton'], // the women's
     ['b', NOW + 50 * H, 2, 'Chelsea vs Tottenham'], // the women's
+    ['a', NOW + 55 * H - 85 * M, 4, 'Premier League: Fulham v Everton'], // made for the old start
+    ['b', NOW + 55 * H - 85 * M, 4, 'Premier League: Burnley v Wolves'],
     ['c', NOW - 130 * M, 2, 'Brentford vs Wolves'] // over its slot by ten minutes, and still being played
 ];
 
@@ -57,8 +61,9 @@ before(async () => {
     for (const [c, start, hours, title] of LISTINGS) add.run(c, source.id, start, start + hours * H, title);
     user = await db.users.create({ username: 'mark', role: 'admin' });
     prefs.setFollows(user.id, { sports: [{ sport: 'Football', leagues: ['EPL', "Women's Super League"], teams: ['Arsenal'] }, { sport: 'Cricket', leagues: ['BBL'], teams: [] }] });
-    dashboard.store().ingest(GAMES, NOW - 100e3); // past the score delay
     const official = load('services/officialGames.mts'), d2 = official.getDb();
+    official.take(d2, GAMES.filter(g => /:1[23]$/.test(g.id)).map(g => official.factOf({ ...g, start: NOW + 55 * H }, official.nextRead(d2), true)), NOW - 200e3); // their old start
+    dashboard.store().ingest(GAMES, NOW - 100e3); // past the score delay
     official.take(d2, [STORED, MOVED].map(g => official.factOf(g, official.nextRead(d2), true)), NOW - 100e3);
     const answer = await front.front({ userId: user.id, now: NOW, events: () => events.eventsResponse({ reach: true, userId: user.id, now: NOW }),
         ended: leagues => events.endedEvents({ leagues, userId: user.id, now: NOW }) });
@@ -102,6 +107,10 @@ test('when the stored games cannot be read no card takes such a listing, said on
         assert.deepEqual([1, 2].map(() => channels(() => { throw new Error('locked'); })), [0, 0]);
     } finally { console.warn = () => {}; }
     assert.equal(said.filter(s => /stored games/.test(s)).length, 1);
+});
+
+test('#594: a game put back ten minutes keeps the channel whose listing was made for its old start; one put back two hours does not', () => {
+    assert.deepEqual([on(12), on(13)], [['a'], []]);
 });
 
 test('a listing two games fit, a youth side and a repeat hours later give a card no channel', () => {

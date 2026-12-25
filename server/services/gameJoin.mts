@@ -30,6 +30,8 @@ export interface JoinGame {
     id: string; league: string; start: number; end?: number | null | undefined; title?: string | undefined;
     session?: string | null | undefined; circuit?: GameMeta['circuit']; format?: string | null | undefined;
     competitors: { id?: string | number | null | undefined; name?: string | undefined; aliases: string[] }[];
+    /** #594: the starts it had before this one (officialGames). */
+    was?: number[] | undefined;
 }
 /** The same as a caller may hold it: a game of no known league joins nothing. */
 export type JoinCandidate = Omit<JoinGame, 'league'> & { league: string | null };
@@ -124,6 +126,10 @@ export function otherFormat({ game }: Prepared, { format }: ParsedEvent): boolea
 /** One-day cricket may go on the next day, its reserve day, and is over by this many hours after its start. */
 export const RESUMED_HOURS = 36;
 export const RESUMES = new Set(['t20', 'odi', 'list-a']);
+/** How far from its game's start a listing may begin. #594: a game put back a little keeps the listing made for the old start, as long as it is on past the new one. */
+const REACH_MS = 90 * 60000;
+const nearStart = (game: JoinGame, event: GuideEvent): boolean => Math.abs(event.start - game.start) <= REACH_MS
+    || (event.start < game.start && event.end > game.start && (game.was || []).some(w => game.start - w > 0 && game.start - w <= REACH_MS && Math.abs(event.start - w) <= REACH_MS));
 export function sameGame(prepared: Prepared, parsed: ParsedEvent): boolean {
     const { game } = prepared, { event } = parsed;
     if ((event.kind && event.kind !== 'event') || game.league !== event.league) return false;
@@ -150,7 +156,7 @@ export function sameGame(prepared: Prepared, parsed: ParsedEvent): boolean {
             if (game.session === 'Race' && p.session && p.session.id !== 'race') return false;
         }
         return words.some(w => said.includes(` ${w} `));
-    } else if (event.end < game.start || Math.abs(event.start - game.start) > 90 * 60000) return false;
+    } else if (event.end < game.start || !nearStart(game, event)) return false;
     if (SESSIONS.has(game.league)) {
         return Boolean(parsed.title!.session && prepared.session && parsed.title!.session.id === prepared.session.id &&
             titlesJoin(game.league, prepared.title!, parsed.title!));

@@ -43,7 +43,7 @@ import type { ScoreStore } from './recordingGuideEnd.mts';
 import { settleHomes, move, countryOf } from './recordingHome.mts';
 import type { HomeAsk } from './recordingHome.mts';
 import { NO_TITLE } from './programmeFields.mts';
-import { sportCandidates, recordingLeagues, gameCandidates, sharedIds, teamMatcher, teamLeagues, teamCandidates, seriesCandidates, joinRefused } from './ruleCandidates.mts';
+import { sportCandidates, recordingLeagues, gameCandidates, sharedIds, teamMatcher, teamLeagues, teamCandidates, seriesCandidates, joinRefused, isOfAnother } from './ruleCandidates.mts';
 import type { Pass } from './ruleCandidates.mts';
 import { priorHits, pairGames, pairSport, providerOff, notListed, pairEvents, resolveEpisodes, pairAirings, noteFixture } from './rulePairing.mts';
 import { dashboard, sportPagePrefs, sportCatalog, KINDS, GAME_ID_RE, ESPN_ID_RE, GAME_AHEAD_MS, NEAR_MS, EVALUATE_EVERY_MS, MAX_MATCH, MAX_RULES, db, CLOSED, calledOff, notOfGame, gameIdOfAiring, gameClosed } from './ruleShared.mts';
@@ -96,9 +96,9 @@ function checkOffGames(now = Date.now(), { tick = false }: { tick?: boolean } = 
 }
 
 /** A booking a rule made, with its official game and its programme's own guide slot. */
-interface MadeBooking { id: number; rule_id: number; game: string; program_start: number; program_end: number; slot_end: number; pre_buffer_min: number; post_buffer_min: number }
+interface MadeBooking { source_id: number; channel_item_id: string; channel_stable_id: string | null; id: number; rule_id: number; game: string; program_start: number; program_end: number; slot_end: number; pre_buffer_min: number; post_buffer_min: number }
 const SLOT_END = 'COALESCE(s.program_end_original, s.program_end)'; // not an end moved since (recordingGuideEnd)
-const MADE = `SELECT s.id, s.rule_id, COALESCE(s.sport_game_id, f.game_id) AS game, s.program_start, s.program_end, ${SLOT_END} AS slot_end, s.pre_buffer_min, s.post_buffer_min FROM scheduled_recordings s
+const MADE = `SELECT s.id, s.source_id, s.channel_item_id, s.channel_stable_id, s.rule_id, COALESCE(s.sport_game_id, f.game_id) AS game, s.program_start, s.program_end, ${SLOT_END} AS slot_end, s.pre_buffer_min, s.post_buffer_min FROM scheduled_recordings s
     JOIN schedule_rule_made m ON m.schedule_id = s.id AND m.rule_id = s.rule_id LEFT JOIN schedule_fixture f ON f.schedule_id = s.id
     WHERE COALESCE(s.sport_game_id, f.game_id) IS NOT NULL`;
 const pendingMade = (): MadeBooking[] => db().prepare<[], MadeBooking>(`${MADE} AND s.status IN ('scheduled', 'waiting') AND COALESCE(s.cancelling, 0) = 0`).all();
@@ -131,11 +131,16 @@ const LAST_LOOK_MS = 60 * 60 * 1000;
  * the settled one. Never one the pass `found` where it is, one a viewer chose or changed, nor one of a rule whose guide
  * could not be read (`failed`); nor one whose game is only late, and begins before the recording has stopped waiting for
  * it (its end, Finish late and sportOverrun's lead): it records on until the game ends.
+ * #594: so is one on a listing this pass knows to be another game's (the women's game of the same clubs).
  */
-function cancelMoved(now: number, guide: string | null, found: Set<number>, failed: Set<number>): void {
+function cancelMoved(now: number, guide: string | null, found: Set<number>, failed: Set<number>, pass: Pass = {}): void {
     if (!sportsFixtures.enabled() || guide === null || guide !== settledGuide()) return; // off: what is stored says nothing about today
     for (const s of pendingMade()) {
         if (found.has(s.id) || failed.has(s.rule_id) || s.program_start - s.pre_buffer_min * 60e3 - now > LAST_LOOK_MS) continue;
+        if (isOfAnother(pass, s.game, s)) {
+            if (!scheduledDb.isKept(s.id)) engine.cancelOffBooking(s.id, s.rule_id, 'listing is of another game');
+            continue;
+        }
         const start = officialGames.game(s.game)?.start ?? 0;
         if (start >= s.program_start && start <= s.program_end + s.post_buffer_min * 60e3 + ON_AIR_LEAD) continue;
         if (notOfGame(s.game, s.program_start, s.slot_end) && !scheduledDb.isKept(s.id)) engine.cancelOffBooking(s.id, s.rule_id, 'game is played at another time');
@@ -837,7 +842,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
         try { soon = await settleHomes(homes, refused, now, pause); } catch (err) { console.warn(`[Rules] home broadcasts not looked at: ${(err as Error).message}`); }
         // Codex on 4.4.0 (round 3, high): a rule whose guide could not be read (a game rule's is built apart from the shared
         // list, so that one being there says nothing) is tried again within a minute, a few times, not a quarter of an hour on
-        cancelMoved(now, guide, found, failed);
+        cancelMoved(now, guide, found, failed, pass);
         retries = failed.size ? retries + 1 : 0;
         lastRun = Date.now() - (soon || (failed.size && retries <= RETRIES) ? EVALUATE_EVERY_MS - RETRY_MS : 0);
         return made;

@@ -104,3 +104,19 @@ test('the listing at the new time is another game\'s of the same sides: not this
     await look(99, NOW);
     assert.equal(start(), 50);
 });
+
+// #594: the clubs' women play too, and the guide need not say which competition a listing is of
+const NAMED = 'Collingwood v Carlton', WOMEN = at => ({ ...game('espn:australian-football/aflw:9', T + at * H), league: 'AFLW' });
+const womens = at => official.take(sqlite.getDb(), [official.factOf(WOMEN(at), official.nextRead(sqlite.getDb()), true)], NOW);
+for (const [what, rows, women, want] of [
+    ['a listing at the new time that names both sides and no competition confirms a move', [['one', 48, 3, NAMED]], null, 48],
+    ['the women\'s listing near the old time does not hold back a move the guide has', [['one', 48, 3], ['two', 31, 3, NAMED]], 31, 48],
+    ['the women\'s listing near the new time confirms nothing', [['one', 48, 3, NAMED]], 48, 30],
+    ['one that may be either\'s confirms nothing', [['one', 48.5, 3, NAMED]], 49, 30]
+]) test(`#594: ${what}`, async () => {
+    espn(30); await look(30, SILENT, []);
+    if (women !== null) womens(women);
+    await guide(...rows);
+    await look(48, NOW);
+    assert.equal(start(), want);
+});

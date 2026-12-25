@@ -44,7 +44,7 @@ export async function sportCandidates(rule: Rule, now: number, pass: Pass): Prom
     // by the listing alone: as far as pairEvents looks. #207 (as gameAirings): the best channel whose own airing is still
     // to start, on that airing's times
     const byListing = (ev: SportEvent, game: officialGames.OfficialGame | null = null, join: Airing | null = null, all: Airing[] = []): void => {
-        const airings = (ev.channels || []).map(ch => airingOf(ev, ch)).filter(a => a.end > a.start && !(game && notOf(game, a.start, a.end)));
+        const on = (ev.channels || []).map(ch => airingOf(ev, ch)).filter(a => a.end > a.start && !(game && notOf(game, a.start, a.end))), airings = game ? listings.own(game, on) : on;
         const pick = join ?? airings.find(a => a.start > now);
         if (!pick || pick.start > now + SPORT_HOURS * 3600 * 1000) return;
         const { ch } = pick;
@@ -66,7 +66,7 @@ export async function sportCandidates(rule: Rule, now: number, pass: Pass): Prom
         noteOnAir(pass, rule, g);
         its.forEach(ev => byListing(ev, g));
         // by the time, as a Test or a tournament has many: not where one still to come overlaps it, nor of an event that has one (its identity is that one's)
-        const all = its.flatMap(ev => (ev.channels || []).map(ch => airingOf(ev, ch))).filter(a => a.end > a.start && !notOf(g, a.start, a.end)), later = all.filter(a => a.start > now);
+        const all = listings.own(g, its.flatMap(ev => (ev.channels || []).map(ch => airingOf(ev, ch))).filter(a => a.end > a.start && !notOf(g, a.start, a.end))), later = all.filter(a => a.start > now);
         const join = joinable(g, all.filter(a => !later.some(l => l.e === a.e || l.start < a.end)), now, all);
         if (join) byListing(join.e, g, join, all);
     }
@@ -80,22 +80,45 @@ export async function sportCandidates(rule: Rule, now: number, pass: Pass): Prom
     return out;
 }
 
+/** #594: whether the listing a booking of `game` was made on is, as this pass read the guide, a game of another competition (the women's of the same clubs). */
+export function isOfAnother(pass: Pass, game: string, s: Pick<ScheduledRow, 'source_id' | 'channel_item_id' | 'channel_stable_id' | 'program_start'>): boolean {
+    const its = (a: Airing): boolean => a.start === s.program_start && isOn(s, a), on = (events: SportEvent[]): boolean => events.some(e => (e.channels || []).some(ch => its(airingOf(e, ch))));
+    if (pass.others?.some(o => o.game === game && its(o.airing))) return true;
+    const league = officialGames.game(game)?.league;
+    return Boolean(pass.joins?.some(({ joined }) => joined.has(game) && !on(joined.get(game)!)
+        && [...joined].some(([id, events]) => id !== game && on(events) && officialGames.game(id)?.league !== league)));
+}
+
 /** What every keyword rule of a pass reads: the guide, the games, and which listings are whose. */
 interface Guide { events: SportEvent[]; catalogue: officialGames.OfficialGame[]; listings: Joined }
 /** One evaluate(): worked out once, for the first rule that asks (`ahead`: the games a rule may book; `games`: one-game rules' listings, by league). */
 export interface Pass { guide?: Promise<Guide>; ahead?: officialGames.OfficialGame[]; games?: Map<string, Promise<Joined>>;
     /** The games each rule (by id) follows and has no showing still to come of: a join of one is its booking too (recordingRules.shareJoins). */
-    onAir?: Map<number, string[]> }
+    onAir?: Map<number, string[]>;
+    /** #594: airings a game's name is on that are another game's: a booking made on one is not of its game (recordingRules.cancelMoved). */
+    others?: { game: string; airing: Airing }[];
+    /** Each join of games to listings it made. */
+    joins?: Joined[] }
 const noteOnAir = (pass: Pass, rule: Rule, g: officialGames.OfficialGame): void => { const on = (pass.onAir ??= new Map()); on.set(rule.id, [...(on.get(rule.id) ?? []), g.id]); };
-type Joined = fixtureListings.Listings<SportEvent> & { events: SportEvent[] };
+type Joined = fixtureListings.Listings<SportEvent> & { events: SportEvent[];
+    /** #594: those of a game's airings that are its own: one of another competition's game of the same sides is left out (and noted in the pass), as is a doubtful one beside one that is not. */
+    own: (g: officialGames.OfficialGame, airings: Airing[]) => Airing[] };
 async function guideOf(now: number, pass: Pass): Promise<Guide> {
     const { events } = await sportsEvents.eventsFor({ reach: true, now, unlisted: true, current: true });
     const catalogue = pass.ahead ??= gamesAhead(now);
-    return { events, catalogue, listings: await joinOf(catalogue, events) };
+    return { events, catalogue, listings: await joinOf(catalogue, events, pass) };
 }
 /** The listings of each game (fixtureListings), with all it was asked of. One starting long after a game already played is a repeat of it, whatever the channel says. */
-async function joinOf(catalogue: officialGames.OfficialGame[], events: SportEvent[]): Promise<Joined> {
-    const listings: Joined = { ...await fixtureListings.listingsOf(catalogue, events as (SportEvent & { league: string })[]) as fixtureListings.Listings<SportEvent>, events };
+async function joinOf(catalogue: officialGames.OfficialGame[], events: SportEvent[], pass: Pass, all = catalogue): Promise<Joined> {
+    const whose = fixtureListings.whoseOf(all), others = pass.others ??= [];
+    const own: Joined['own'] = (g, airings) => {
+        const of = airings.map(a => ({ a, whose: whose(g, a.e as Parameters<typeof whose>[1], { start: a.start, end: a.end, name: a.ch.name }) }));
+        for (const { a, whose: is } of of) if (is === 'other') others.push({ game: g.id, airing: a });
+        const sure = of.some(x => x.whose === 'own');
+        return of.filter(x => x.whose === 'own' || (x.whose === 'unsure' && !sure)).map(x => x.a);
+    };
+    const listings: Joined = { ...await fixtureListings.listingsOf(catalogue, events as (SportEvent & { league: string })[]) as fixtureListings.Listings<SportEvent>, events, own };
+    (pass.joins ??= []).push(listings);
     for (const g of catalogue) {
         const on = listings.joined.get(g.id)!, late = (ev: SportEvent): boolean => ev.start > g.start + 90 * 60e3;
         if (g.state === 'finished' && oneMatch(g) && on.some(late) && sportsFixtures.seenOver(g.id)) listings.joined.set(g.id, on.filter(ev => !late(ev)));
@@ -232,7 +255,7 @@ export async function gameCandidates(rule: Rule, now: number, { games = null, ev
     // 0467 (0465 Codex round 1, high): joined against its league's whole catalogue (the matcher rejects ambiguous joins
     // and gives a listing to the nearest game only when it sees the others), then only this game is kept.
     const own = all.filter(g => g.league === game.league);
-    const read = async (): Promise<Joined> => joinOf(own, events || (await sportsEvents.dvrEvents({ reach: true, now, leagues: [...gameRuleLeagues(), game.league] })).events);
+    const read = async (): Promise<Joined> => joinOf(own, events || (await sportsEvents.dvrEvents({ reach: true, now, leagues: [...gameRuleLeagues(), game.league] })).events, pass, all);
     const kept = pass.games ??= new Map();
     if (!kept.has(game.league)) kept.set(game.league, read());
     return gameAirings([game], await kept.get(game.league)!, now, g => noteOnAir(pass, rule, g));
@@ -288,7 +311,7 @@ export async function teamCandidates(rule: Rule, now: number, { games = null, ev
     const mine = catalogue.filter(g => leagues.includes(g.league) && stillOpen(g, now) && (g.competitors || []).some(c => isTeam(c, g)));
     if (!mine.length) return [];
     // Codex review of #296 (high): the join sees the whole catalogue's teams, not only this team's games
-    return gameAirings(mine, given?.listings || await joinOf(catalogue, events || []), now, g => noteOnAir(pass, rule, g));
+    return gameAirings(mine, given?.listings || await joinOf(catalogue, events || [], pass), now, g => noteOnAir(pass, rule, g));
 }
 
 /**
@@ -303,7 +326,7 @@ const goesOn = (g: officialGames.OfficialGame, now: number): boolean => now >= l
  * team's or one game's rule never takes a `loose` listing: several games fit it, so it may be another team's, or a
  * round-up of them all. `onAirOnly` is told of each with none still to come.
  */
-function gameAirings(games: officialGames.OfficialGame[], { joined, events }: Joined, now: number, onAirOnly: (g: officialGames.OfficialGame) => void): AiringCandidate[] {
+function gameAirings(games: officialGames.OfficialGame[], { joined, events, own }: Joined, now: number, onAirOnly: (g: officialGames.OfficialGame) => void): AiringCandidate[] {
     const out: AiringCandidate[] = [], joins = scheduledDb.joins(), booked = scheduledDb.listUpcoming().filter(b => b.rule_id !== null && b.status !== 'recording' && !joins.has(b.id)).map(row => ({ row, game: scheduledDb.gameOf(row) }));
     for (const g of games) {
         // 1.6.1 (A6, Codex fix check on 1045): a game the collector says is cancelled or postponed is never scheduled
@@ -312,7 +335,7 @@ function gameAirings(games: officialGames.OfficialGame[], { joined, events }: Jo
         if (calledOff(g.id)) continue;
         // 0417 (0416 Codex round 2, high): each channel by its own airing (C-I merges overlapping broadcasts into one
         // event, its bounds the widest): the best channel whose own airing is still to start, on that airing's times.
-        const airings = (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => !notOf(g, a.start, a.end) && (!a.e.resumed || goesOn(g, now)));
+        const airings = own(g, (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => !notOf(g, a.start, a.end) && (!a.e.resumed || goesOn(g, now))));
         const ahead = airings.filter(a => a.start > now).sort((a, b) => Math.abs(a.start - g.start) - Math.abs(b.start - g.start));
         const home = g.startKnown ? homeOfGame(g) : null, homes = ahead.filter(a => showsHome(g, home, a));
         // a booking on a home channel is still that one's, whatever its health, picture or clashes now: it keeps its place, and follows its listing
