@@ -18,7 +18,7 @@ after(() => {
     removeSandbox(sandbox);
 });
 
-test('tv_archive becomes archive days (1 when no duration, 0 when off) and is stored', () => {
+test('tv_archive becomes archive days (1 when no duration, 0 when off) and is stored', async () => {
     assert.deepEqual([
         raw.archiveDaysOf({ tv_archive: 1, tv_archive_duration: '7' }),
         raw.archiveDaysOf({ tv_archive: '1' }),
@@ -31,7 +31,7 @@ test('tv_archive becomes archive days (1 when no duration, 0 when off) and is st
         { stream_id: 502, name: 'Fox Footy', category_id: '1', tv_archive: 0 },
         { stream_id: 503, name: 'Kayo 1', category_id: '1', tv_archive: 1, tv_archive_duration: 7 }
     ]);
-    raw.replaceAll(9, rows);
+    await raw.replaceAll(9, rows);
     const [summary] = raw.archiveSummary();
     assert.deepEqual([summary.sourceId, summary.streams, summary.withArchive, summary.maxDays], [9, 3, 2, 7]);
 });
@@ -43,20 +43,20 @@ test('the Status route reports it by provider name', () => {
 
 // #129 (0369): measured on a copy of production (~150,000 raw rows), this scan was ~100 ms of a ~110 ms Status request,
 // on the event loop every 5 s while Status is open. It is kept until a sync rewrites the rows (or an hour passes).
-test('#129: the catch-up summary is read once and kept until a sync rewrites the raw rows', () => {
+test('#129: the catch-up summary is read once and kept until a sync rewrites the raw rows', async () => {
     const db = sqlite.getDb();
     const realPrepare = db.prepare.bind(db);
     let scans = 0;
     db.prepare = (sql) => { if (/FROM provider_raw_channels GROUP BY/.test(sql)) scans++; return realPrepare(sql); };
     try {
-        raw.replaceAll(9, raw.toRows([{ category_id: '1', category_name: 'Sport' }], [{ stream_id: 1, name: 'A', category_id: '1', tv_archive: 1 }]));
+        await raw.replaceAll(9, raw.toRows([{ category_id: '1', category_name: 'Sport' }], [{ stream_id: 1, name: 'A', category_id: '1', tv_archive: 1 }]));
         const first = raw.archiveSummary();
         first[0].streams = 999; // a caller changing its copy changes nothing kept
         const second = raw.archiveSummary();
         assert.equal(scans, 1, 'the second Status request does not scan again');
         assert.equal(second[0].streams, 1);
 
-        raw.replaceAll(9, raw.toRows([{ category_id: '1', category_name: 'Sport' }], [{ stream_id: 1, name: 'A', category_id: '1' }, { stream_id: 2, name: 'B', category_id: '1' }]));
+        await raw.replaceAll(9, raw.toRows([{ category_id: '1', category_name: 'Sport' }], [{ stream_id: 1, name: 'A', category_id: '1' }, { stream_id: 2, name: 'B', category_id: '1' }]));
         assert.equal(raw.archiveSummary()[0].streams, 2, 'a sync shows at once');
         assert.equal(scans, 2);
         assert.equal(raw.archiveSummary(Date.now() + 3601e3)[0].streams, 2);

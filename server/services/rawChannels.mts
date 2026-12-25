@@ -12,7 +12,7 @@
  *   - every other source is fetched once after a successful sync, when a backup exists
  *     (none: nothing is fetched, exactly as before) and when the first backup appears.
  * A failed fetch is logged (redacted, never a URL or login) and never fails a sync: the previous
- * rows stay. Rows are replaced in one transaction.
+ * rows stay. Only rows that differ are written, in slices (channelRows.mts).
  */
 import * as sqlite from '../db/sqlite.mts';
 
@@ -20,6 +20,7 @@ const SUMMARY_TTL_MS = 3600e3;
 const stats = { summaries: 0 }; // tests: how many times the summary was asked for
 let summaryCache: { at: number; rows: any[] } | null = null; // #129: { at, rows } of archiveSummary
 import { rawFeed } from './channelMatch.mts';
+import { bringTo, text } from './channelRows.mts';
 import * as redactApi from '../redact.mts';
 import { XtreamApi } from './xtreamApi.mts';
 import { createRequire } from 'node:module';
@@ -53,17 +54,16 @@ function toRows(cats: any, streams: any) {
     return rows;
 }
 
-/** Replace all of a source's raw rows in one transaction (a throw leaves the old rows). */
-function replaceAll(sourceId: number, rows: any[]) {
-    const db = getDb();
-    const now = Date.now();
-    const insert = db.prepare(`INSERT OR REPLACE INTO provider_raw_channels
-        (source_id, stream_id, name, epg_channel_id, category_name, updated_at, archive_days) VALUES (?, ?, ?, ?, ?, ?, ?)`);
-    db.transaction(() => {
-        db.prepare('DELETE FROM provider_raw_channels WHERE source_id = ?').run(sourceId);
-        for (const r of rows) insert.run(sourceId, r.streamId, r.name, r.epg, r.category, now, r.archiveDays || 0);
-    })();
-    summaryCache = null;
+/** Make a source's raw rows these (channelRows.mts); of two with the same stream id the last counts. Resolves how many changed. */
+async function replaceAll(sourceId: number, rows: any[]) {
+    const values = new Map(rows.map((r): [string, (string | number | null)[]] => [String(r.streamId), [text(r.name), text(r.epg), text(r.category), r.archiveDays || 0]]));
+    try {
+        const { written, removed } = await bringTo(sourceId, { table: 'provider_raw_channels', columns: ['name', 'epg_channel_id', 'category_name', 'archive_days'], values });
+        // When it was read (archiveSummary): on one row, whatever changed.
+        getDb().prepare(`UPDATE provider_raw_channels SET updated_at = ? WHERE source_id = ? AND stream_id = (SELECT MIN(stream_id) FROM provider_raw_channels WHERE source_id = ?)`)
+            .run(Date.now(), sourceId, sourceId);
+        return written + removed;
+    } finally { summaryCache = null; }
 }
 
 function removeFor(sourceId: number) {
@@ -104,8 +104,8 @@ async function fetchFor(source: any) {
         const streams = await api.getLiveStreams();
         if (!Array.isArray(streams) || !streams.length) throw new Error('no channel list');
         const rows = toRows(cats, streams);
-        replaceAll(source.id, rows);
-        console.log(`[Raw] ${source.name}: ${rows.length} raw rows`);
+        const changed = await replaceAll(source.id, rows);
+        console.log(`[Raw] ${source.name}: ${rows.length} raw rows, ${changed} changed`);
         return true;
     } catch (err) {
         console.warn(`[Raw] Raw list of ${source && source.name} could not be read, keeping the last one: ${String(redact(err && (err as Error).message)).slice(0, 160)}`);

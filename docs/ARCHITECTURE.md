@@ -144,6 +144,8 @@ The `channelNumbers` flag is always sent (its off switch went in 0204).
   active generations' programmes not yet ended, rebuilt whole in the background at each guide swap (written as
   `epg_search_next` in slices, then renamed in), and on the first search when meta `epg_search_sig` (each source's active
   generation and newest id) no longer matches. Hits are joined back to `epg_live`, so a stale row never shows.
+- **What the search index holds** (#634): the programmes of the guide channels that shown channels have (meta `epg_search_ids`),
+  folded by `textFold.mts`. A channel shown later has its programmes added by the next search, without a rebuild.
 - **An unchanged feed is not rewritten** (#237, `feedCheck.mts`): the playlist (M3U) and guide are downloaded to a temp file
   and fingerprinted first (the host's ETag / Last-Modified, asked back as a conditional request, and a SHA-256), stored in
   `meta` `feed:<id>:<kind>` after a good write. The scheduled and start-up syncs skip a feed that matches, with one log line;
@@ -153,6 +155,10 @@ The `channelNumbers` flag is always sent (its off switch went in 0204).
   `RESULT_FINGERPRINT_VERSION` when the way rows are derived changes. **A relink is a debt:** `meta` `relink_owed` is set
   around every channel write and cleared only by a relink that ran to the end, so a failed or interrupted one is retried by
   the next sync even when nothing changed. Its sequence never resets: do not delete the row.
+- **A provider's channel list is saved by what changed** (#635, `channelRows.mts`): `backup_channels` and `provider_raw_channels` are
+  compared and written 2,000 rows at a time, so between slices a reader can find old and new rows side by side.
+- **A sync asked for while the source is syncing** runs once more after it when that one misses something of it (#633, `missedBy`):
+  settings edited since it read them, a smaller list accepted, a full read during a scheduled one. Otherwise it adds nothing.
 - **A shrunken answer is held** (0348, #42): a playlist with fewer than 70% of the last good sync's lines (kept in `meta`
   `playlist_lines:<id>`; the whole M3U is parsed before any row is written), or a guide with under half the programmes or
   reaching under half as far ahead, is not applied. The sync row says `held` with the counts (Status, Providers); the next
@@ -177,6 +183,10 @@ The `channelNumbers` flag is always sent (its off switch went in 0204).
   failed, was held or was cut off, or its oldest success is older than the admin's interval.
 - **A new guide with much less to come is held** (#42, #629, `guideReach.muchLess`): under 70% of the hours still ahead on all
   channels together (three days each at most), or under half as many programmes; not once the one on screen has under 6 h left.
+- **What a guide gets wrong stays small** (#630, `guideEntries.mts`): an entry with no channel or a start that cannot be read is
+  left out and counted in the log; a programme without an end takes the channel's next start (within 12 h, else it is left out);
+  a file without its closing tag is held when the guide on screen had one and came from the same address (`meta` `guide_closed:<id>`),
+  unless it has as many channels listing as far ahead, until that guide runs out (`lessThan`). A guide in which no programme can be read is an error, not an empty guide.
 - **Ingest-time changes only show after a sync:** a redeploy skips any source synced in the last 24 h (`syncIfStale`), so use
   Settings → Sources → the source's refresh button (⟳, "Refresh Data"), which these docs call **Sync now**.
 - Favourites store the bare channel id (`channelIds.js`); `GET /api/favorites` re-presents the composite form (the web no
@@ -300,7 +310,9 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
 `streamCoordinator.mts`; the original design and its decisions D1–D9 are in `docs/archive/MULTI-PROVIDER-BRIEF-2026-09-30.md`)
 - A provider is a source with `role` `primary` (exactly one with streams) or `backup` (ordered by `priority`), shown as
   cards in Settings → Providers. Account info (`player_api.php`: expiry, connection limit) is read at startup, every 6 h,
-  after a sync and on "Check now"; **a failed read keeps the last good values** and never makes a provider look expired.
+  after a sync and on "Check now"; **a failed read keeps the last good values** and never makes a provider look expired;
+  an end date that passes while the account cannot be read is not held against it (#632). A changed address or login drops the old account's. A read or sync under way then
+  writes nothing of it: the account is read again.
   Effective limit = the card's override, else the account's `max_connections`, else 1. Providers that are the same account
   (same origin + login, `accountKey.js`) share one pool at the lowest limit (0181).
 - **Backups never write `playlist_items` or `categories`**, so the library, guide, numbers, sport and favourites can't see

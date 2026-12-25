@@ -176,12 +176,14 @@ const spelling = (name: string): string => plainName(name).replace(/(?<!\p{N}) |
 
 /**
  * #581: is a stream still the channel it was noted as? The same name and guide id; or the same guide id, and a name that differs
- * only in its region prefix, quality tags, spaces or punctuation ("AU: Fox Sports 505 HD", "Fox Sports 505 FHD").
+ * only in its region prefix, quality tags, spaces or punctuation ("AU: Fox Sports 505 HD", "Fox Sports 505 FHD"). #631: or the name
+ * a playlist's was read as before, only what follows its last comma ("Weather & Sport" for "News, Weather & Sport").
  */
 function sameStream(noted: string, now: string): boolean {
     if (noted === now) return true;
     const read = (text: string): { name: string; tvgId: string } => { const cut = text.lastIndexOf('\n'); return { name: text.slice(0, cut), tvgId: text.slice(cut + 1) }; };
     const was = read(noted), is = read(now), name = spelling(was.name);
+    if (was.tvgId === is.tvgId && !!was.name && is.name.includes(',') && was.name === is.name.slice(is.name.lastIndexOf(',') + 1).trim()) return true;
     return !!name && !!was.tvgId && was.tvgId === is.tvgId && name === spelling(is.name) && regionOf(was) === regionOf(is);
 }
 

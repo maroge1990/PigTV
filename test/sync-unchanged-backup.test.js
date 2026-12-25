@@ -67,7 +67,7 @@ after(async () => {
 
 const d = () => sqlite.getDb();
 // INSERT only: a primary's sync also runs a no-op DELETE of its (absent) backup rows.
-const BACKUP_WRITES = /INSERT OR IGNORE INTO backup_channels/;
+const BACKUP_WRITES = /INSERT INTO backup_channels/;
 // INSERT only: dropLibraryRows runs a no-op DELETE for each backup; the rowids below show no row was replaced.
 const MAIN_WRITES = /INSERT INTO (playlist_items|categories)/;
 const mainRowids = () => d().prepare(`SELECT group_concat(rowid) AS r FROM playlist_items WHERE source_id = ? AND type = 'live'`).get(main.id).r;
@@ -106,10 +106,12 @@ test('a scheduled sync where nothing changed writes nothing and relinks ZERO tim
     }
 });
 
-test('"Sync now" on an unchanged backup always writes', async () => {
+test('"Sync now" on an unchanged backup goes over the whole list, and writes only a row that is not as it should be', async () => {
+    d().prepare("UPDATE backup_channels SET name = 'Damaged' WHERE source_id = ? AND stream_id = (SELECT MIN(stream_id) FROM backup_channels WHERE source_id = ?)").run(backupXt.id, backupXt.id);
     lines = []; c.reset();
     await sync.syncSource(backupXt.id);
-    assert.ok(c.runs(BACKUP_WRITES) >= 100, `wrote ${c.runs(BACKUP_WRITES)}`);
+    assert.equal(c.runs(BACKUP_WRITES), 1); // #635
+    assert.equal(d().prepare("SELECT COUNT(*) AS n FROM backup_channels WHERE name = 'Damaged'").get().n, 0);
     assert.equal(relinks(), 1);
 });
 
@@ -118,7 +120,7 @@ test('a backup that changed by one channel is written and relinked; so is a chan
     state.own.main = streamsOf('Main', range(1, 101));
     await scheduled();
     assert.equal(backupRows(backupXt.id), 101);
-    assert.ok(c.runs(/INSERT OR IGNORE INTO backup_channels/) >= 101);
+    assert.equal(c.runs(/INSERT INTO backup_channels/), 1, 'the new one alone');
     assert.ok(c.runs(/INSERT INTO playlist_items/) >= 101, 'the Xtream primary wrote its channels');
     assert.equal(d().prepare(`SELECT COUNT(*) AS n FROM playlist_items WHERE source_id = ? AND type = 'live'`).get(main.id).n, 101);
     assert.equal(relinks(), 1, lines.join('\n'));
@@ -138,7 +140,7 @@ test('an unchanged M3U whose provider gains an unlisted channel is not skipped',
 test('a failed backup import is not remembered: the next scheduled sync writes', async () => {
     state.own.xb = streamsOf('Xb', range(1, 102));
     c.reset();
-    const restore = failOnce(/INSERT OR IGNORE INTO backup_channels/);
+    const restore = failOnce(/INSERT INTO backup_channels/);
     try { await scheduled(); } finally { restore(); }
     assert.equal(status(backupXt.id).status, 'error');
     assert.equal(backupRows(backupXt.id), 101, 'the previous rows stay');
@@ -163,6 +165,23 @@ test('a backup list that shrinks past the threshold is held; acceptSmaller write
     await scheduled(); // 60 is the usual size now
     assert.equal(status(backupXt.id).status, 'success');
     assert.equal(c.runs(BACKUP_WRITES), 0);
+});
+
+test('#636: a backup whose own list cannot be read is held for that, not for a list that shrank', async () => {
+    const all = state.own.bk;
+    state.m3uIds = range(1, 20);
+    state.own.bk = null; // it answers, with nothing that is a list
+    try {
+        await sync.syncSource(backupM3u.id);
+        assert.equal(status(backupM3u.id).status, 'held');
+        assert.match(status(backupM3u.id).error, /^Held: the provider's full list could not be read \(no channel list\); its playlist alone has 20 of the usual 101 channels/);
+        assert.doesNotMatch(status(backupM3u.id).error, /https?:|pw/);
+        state.own.bk = all.slice(0, 25); // read, and really that much shorter
+        await sync.syncSource(backupM3u.id);
+        assert.match(status(backupM3u.id).error, /^Held: the provider's list had 25 of the usual 101/);
+    } finally { state.m3uIds = range(1, 100); state.own.bk = all; }
+    await sync.syncSource(backupM3u.id);
+    assert.equal(status(backupM3u.id).status, 'success');
 });
 
 // I-7 review: the fingerprint is remembered before the relink, and a scheduled sync of unchanged lists relinks nothing.
@@ -250,7 +269,7 @@ test('I-7: a change in how rows are derived (the fingerprint version) rewrites a
     sync.resultFingerprintVersion = (was ?? 1) + 1;
     try {
         await scheduled();
-        assert.ok(c.runs(BACKUP_WRITES) >= 104, `backup wrote ${c.runs(BACKUP_WRITES)}`);
+        assert.ok(!lines.some(l => /Backup .* unchanged/.test(l)), 'gone over again');
         assert.ok(c.runs(/INSERT INTO playlist_items/) >= 104, 'the Xtream primary wrote its channels');
     } finally { sync.resultFingerprintVersion = was; }
     await scheduled(); // back to the build's version: written once more, then settled

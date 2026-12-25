@@ -265,6 +265,70 @@ test('#57: the index is built on the first search, and rebuilt when a guide swap
     assert.ok(ps.isCurrent());
 });
 
+test('#637: a search needs every word, in each of its lists', async () => {
+    for (const [one, both, list] of [['doctor', 'doctor gardening', 'recordings'], ['drama', 'drama espn', 'channels'], ['boston', 'boston lakers', 'teams'], ['zebra', 'zebra doctor', 'programmes']]) {
+        assert.ok((await search(one))[list].length, `${one} is there`);
+        assert.deepEqual((await search(both))[list], [], both);
+    }
+});
+
+test('#637: a programme that has ended since the index was built is not shown', async () => {
+    const d = sqlite.getDb(), ps = load('services/programmeSearch.mts');
+    const { lastInsertRowid } = d.prepare("INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, gen) VALUES ('ent', 94, ?, ?, 'Pangolin Hour', 0)").run(NOW - H, NOW + H);
+    const found = async () => (await search('pangolin')).programmes.length;
+    assert.equal(await found(), 1);
+    d.prepare('UPDATE epg_programs SET end_time = ? WHERE id = ?').run(Date.now() - 1000, lastInsertRowid); // as time goes by
+    assert.ok(ps.isCurrent(), 'the index still has it');
+    assert.equal(d.prepare("SELECT COUNT(*) AS n FROM epg_search WHERE epg_search MATCH 'pangolin'").get().n, 1);
+    assert.equal(await found(), 0);
+});
+
+test('#634: letters no accent folds are found with plain ones, in programmes as in channels', async () => {
+    const add = sqlite.getDb().prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, data, gen) VALUES ('ent', 95, ?, ?, ?, ?, 0)`);
+    add.run(NOW + H, NOW + 2 * H, 'Golf: Højgaard at Œuvre', JSON.stringify({ sub: 'Åre og Łódź' }));
+    for (const q of ['hojgaard', 'Højgaard', 'HØJG', 'oeuvre', 'are lodz', 'Łódź']) {
+        assert.deepEqual((await search(q)).programmes.map(p => p.title), ['Golf: Højgaard at Œuvre'], q);
+    }
+});
+
+test('#634: only shown channels are in the index; one shown later is added without building it again', async () => {
+    const ps = load('services/programmeSearch.mts'), { bumpLibraryRev } = load('services/libraryRev.mts'), d = sqlite.getDb();
+    const show = hidden => { d.prepare("UPDATE playlist_items SET is_hidden = ? WHERE name = 'Hidden HD'").run(hidden); bumpLibraryRev(); };
+    const add = d.prepare('INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, gen) VALUES (?, 96, ?, ?, ?, 0)');
+    add.run('hid', NOW + H, NOW + 2 * H, 'Axolotl Hour');
+    add.run('nobody', NOW + H, NOW + 2 * H, 'Axolotl Hour');
+    add.run('ent', NOW + 3 * H, NOW + 4 * H, 'Axolotl Hour');
+    const found = async () => (await search('axolotl')).programmes.map(p => p.channel.name), rows = () => d.prepare("SELECT COUNT(*) AS n FROM epg_search WHERE epg_search MATCH 'axolotl'").get().n;
+    assert.deepEqual(await found(), ['Entertainment One']);
+    assert.equal(rows(), 1);
+    const { builds } = ps.stats;
+    try {
+        show(0);
+        assert.equal(ps.isCurrent(), false);
+        assert.deepEqual(await found(), ['Hidden HD', 'Entertainment One']);
+        assert.equal(rows(), 2);
+        assert.ok(ps.isCurrent());
+        show(1);
+        assert.deepEqual(await found(), ['Entertainment One']);
+        assert.ok(ps.isCurrent(), 'what is there does not have to go');
+        show(0);
+        assert.deepEqual(await found(), ['Hidden HD', 'Entertainment One']);
+        assert.equal(ps.stats.builds, builds);
+    } finally { show(1); }
+});
+
+test('#634: a channel renamed by a playlist is found under its new name before the guide is in', async () => {
+    const { saveStreams } = load('services/channelWrite.mts'), d = sqlite.getDb();
+    const row = d.prepare("SELECT source_id, item_id, category_id, stream_url, tvg_id, sort_order FROM playlist_items WHERE name = 'ESPN'").get();
+    const name = async text => { await saveStreams(row.source_id, 'live', [{ stream_id: row.item_id, name: text, category_id: row.category_id, stream_url: row.stream_url, tvgId: row.tvg_id, sort_order: row.sort_order }], { skipPurge: true }); };
+    const found = async q => (await search(q)).channels.map(c => c.name);
+    assert.deepEqual(await found('espn'), ['ESPN']);
+    try {
+        await name('Sports Network');
+        assert.deepEqual([await found('espn'), await found('sports network')], [[], ['Sports Network']]);
+    } finally { await name('ESPN'); }
+});
+
 test('#57: programme search keeps looking past matches on hidden channels (more than one page of them)', async () => {
     const add = sqlite.getDb().prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, gen) VALUES (?, 98, ?, ?, ?, 0)`);
     sqlite.getDb().transaction(() => {

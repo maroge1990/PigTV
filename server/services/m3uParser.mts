@@ -31,6 +31,31 @@ function generateStableId(name: string | null, group: string | null) {
     return `m3u_${Math.abs(hash).toString(36)}`;
 }
 
+/** What cannot follow the comma before a name: another attribute, or the end of a quoted value that held quotes or that comma itself. */
+const STILL_ATTRIBUTES = (text: string): boolean => /(?:^|[\s,])(?:[\w-]+=["']|tvg-[\w-]+=|group-title=)|^\s*,/.test(text) || text.includes('",') || (text.match(/"/g) ?? []).length % 2 === 1;
+
+/**
+ * #631: the channel's name in an EXTINF line: what follows the first comma after the attributes, commas of its own included
+ * ("US: News, Weather & Sport"; it used to be cut at the last one). null without a comma.
+ */
+function nameIn(rest: string): string | null {
+    let quote = ''; // the open quote of a value
+    for (let i = 0; i < rest.length; i++) {
+        const c = rest[i]!;
+        if (quote) {
+            // An apostrophe inside a single-quoted value doesn't end it.
+            if (c === quote && (quote === '"' || /^(?:[\s,]|$)/.test(rest.slice(i + 1, i + 2)))) quote = '';
+        } else if ((c === '"' || c === "'") && rest[i - 1] === '=') quote = c;
+        else if (c === ',') {
+            const text = rest.slice(i + 1);
+            // An address without quotes can hold a comma: tvg-logo=http://x/w_200,h_100/a.png,Name
+            const inAddress = /=https?:\/\/\S*$/i.test(rest.slice(0, i)) && /^\S*\/\S*,/.test(text);
+            if (!inAddress && !STILL_ATTRIBUTES(text)) return text.trim();
+        }
+    }
+    return rest.includes(',') ? rest.slice(rest.lastIndexOf(',') + 1).trim() : null;
+}
+
 /**
  * Parse EXTINF line and extract attributes
  * @param {string} line - EXTINF line
@@ -68,10 +93,9 @@ function parseExtinf(line: string) {
         }
     }
 
-    // Extract channel name (after the comma)
-    const commaIndex = rest.lastIndexOf(',');
-    if (commaIndex !== -1) {
-        info.name = rest.substring(commaIndex + 1).trim();
+    const name = nameIn(rest);
+    if (name !== null) {
+        info.name = name;
     } else {
         // Fallback: use tvg-name or the whole rest
         info.name = info.tvgName || rest.trim();

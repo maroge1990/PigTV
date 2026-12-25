@@ -308,11 +308,11 @@ test('a primary sync refreshes its raw rows with one fetch; a failure keeps the 
     assert.equal(hits.filter(h => h === '/player_api.php?get_live_streams').length, 1, 'one extra call per sync');
 });
 
-test('an empty reply keeps the previous rows; replacement is one transaction', async () => {
+test('an empty reply, or a list that cannot be read, keeps the previous rows', async () => {
     const before = rawCount(trex.id);
     await quiet(async () => { assert.equal(await rawChannels.fetchFor({ ...trex, url: 'http://127.0.0.1:1' }), false); });
     assert.equal(rawCount(trex.id), before);
-    assert.throws(() => rawChannels.replaceAll(trex.id, [{ streamId: 'x', name: 'a', epg: null, category: null }, null]));
+    await assert.rejects(rawChannels.replaceAll(trex.id, [{ streamId: 'x', name: 'a', epg: null, category: null }, null]));
     assert.equal(rawCount(trex.id), before, 'a throw leaves the old rows');
 });
 

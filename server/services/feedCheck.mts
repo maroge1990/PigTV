@@ -7,8 +7,8 @@
  * an unchanged feed is a 304 and no download at all), and a SHA-256 of the bytes always. The caller parses the file,
  * and only after its write succeeded calls `commit()`, so a failed, held or empty sync never becomes "the last good".
  *
- * The fingerprint is stored in `meta` under `feed:<sourceId>:<kind>`, with a hash of the address: change it and the
- * next sync is a full one.
+ * The fingerprint is stored in `meta` under `feed:<sourceId>:<kind>`, with a hash of the address (and of READ_AS):
+ * change it and the next sync is a full one.
  */
 import crypto from 'crypto';
 import fs from 'fs';
@@ -24,6 +24,8 @@ const { pipeline } = streamPromises;
 const { getDb } = sqlite;
 
 const sha = (s: unknown) => crypto.createHash('sha256').update(String(s)).digest('hex');
+/** #631: raised when a feed is read another way than before, so one that has not changed is read once more. ('' as before there were any.) */
+const READ_AS = { playlist: '2', guide: '' };
 const metaKey = (sourceId: number | string, kind: string) => `feed:${sourceId}:${kind}`;
 
 function stored(sourceId: number | string, kind: string) {
@@ -46,6 +48,18 @@ function forget(sourceId: number | string, kind: string) {
  * a write that dies part-way is never taken for the last good one).
  */
 const fingerprint = (value: unknown) => sha(JSON.stringify(value));
+/** One of lists by name, 2,000 items at a time with a pause between them (#635). */
+async function fingerprintInSlices(lists: Record<string, unknown[] | null>) {
+    const hash = crypto.createHash('sha256');
+    for (const [name, list] of Object.entries(lists)) {
+        hash.update(`${JSON.stringify([name, list?.length ?? null])}\n`);
+        for (let i = 0; list && i < list.length; i += 2000) {
+            hash.update(`${JSON.stringify(list.slice(i, i + 2000))}\n`);
+            await new Promise(resolve => setImmediate(resolve));
+        }
+    }
+    return hash.digest('hex');
+}
 function matches(sourceId: number | string, kind: string, hash: string) {
     const last = stored(sourceId, kind);
     return !!last && last.sha256 === hash;
@@ -55,6 +69,18 @@ function remember(sourceId: number | string, kind: string, hash: string) {
         .run(metaKey(sourceId, kind), JSON.stringify({ sha256: hash }));
 }
 
+const LEFTOVER = 'pigtv-feed-';
+/** #636: the folders of downloads a crash cut off, up to a guide each. Hours old: another server on this machine may be downloading. */
+function dropLeftovers(now = Date.now()) {
+    try {
+        for (const name of fs.readdirSync(os.tmpdir())) {
+            if (!name.startsWith(LEFTOVER)) continue;
+            const dir = path.join(os.tmpdir(), name);
+            try { if (now - fs.statSync(dir).mtimeMs > 6 * 3600e3) fs.rmSync(dir, { recursive: true, force: true }); } catch { /* another took it, or it is not ours */ }
+        }
+    } catch { /* best-effort */ }
+}
+
 /**
  * Download `url` (`kind`: 'playlist' | 'guide') for source `sourceId`.
  * `compare`: true for a scheduled or start-up sync, which may skip; false for "Sync now", which never does.
@@ -62,7 +88,7 @@ function remember(sourceId: number | string, kind: string, hash: string) {
  * Resolves to { unchanged: true, how } or { unchanged: false, file, contentType, commit(), discard() }.
  */
 async function fetchFeed({ sourceId, kind, url, compare = false, hasRows = true }: { sourceId: number | string; kind: 'playlist' | 'guide'; url: string; compare?: boolean; hasRows?: boolean }) {
-    const scopeHash = sha(`${url}\n`);
+    const scopeHash = sha(`${url}\n${READ_AS[kind]}`);
     const last = compare && hasRows ? stored(sourceId, kind) : null;
     const usable = last && last.scope === scopeHash ? last : null;
     const headers: Record<string, string> = {};
@@ -78,7 +104,8 @@ async function fetchFeed({ sourceId, kind, url, compare = false, hasRows = true 
         throw new Error(`Failed to fetch ${kind === 'guide' ? 'EPG' : 'M3U'}: ${response.status} ${response.statusText}`);
     }
 
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-feed-'));
+    dropLeftovers();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), LEFTOVER));
     const file = path.join(dir, kind);
     const discard = () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best-effort */ } };
     const hash = crypto.createHash('sha256');
@@ -117,4 +144,4 @@ async function fetchFeed({ sourceId, kind, url, compare = false, hasRows = true 
     };
 }
 
-export { fetchFeed, forget, metaKey, fingerprint, matches, remember };
+export { fetchFeed, forget, metaKey, fingerprint, fingerprintInSlices, matches, remember };

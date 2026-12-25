@@ -130,7 +130,7 @@ test('#401: a channel the provider itself names another feed is no copy, whateve
     const of = (id) => links.copiesOf(A.id, id).map(c => c.identity);
     assert.deepEqual(of('s401'), ['s402', 's403', 's404'], 'the provider\'s names unknown: by the playlist, as before');
     const row = (streamId, name) => ({ streamId, name, epg: null, category: 'US', archiveDays: 0 });
-    raw.replaceAll(A.id, [row('401', 'US: CSN CHICAGO HD'), row('402', 'US: CSN CHICAGO PLUS HD'), row('403', 'US: NBC SPORTS CHICAGO (A)')]);
+    await raw.replaceAll(A.id, [row('401', 'US: CSN CHICAGO HD'), row('402', 'US: CSN CHICAGO PLUS HD'), row('403', 'US: NBC SPORTS CHICAGO (A)')]);
     assert.deepEqual(of('s401'), ['s403', 's404'], 'never the Plus feed; one with no raw name stays');
     assert.deepEqual(of('s402'), ['s404'], 'nor the main feed for the Plus one');
     const route = await engine._routeFor({ id: 3, source_id: A.id, channel_item_id: 'pos_89', channel_stable_id: 's401' });
@@ -147,11 +147,11 @@ test('#401: the words that tell two feeds apart, and the labels that do not', ()
     }
 });
 
-test('#401: an event slot\'s raw name is the game\'s, so it never tells two feeds apart', () => {
+test('#401: an event slot\'s raw name is the game\'s, so it never tells two feeds apart', async () => {
     const raw = load('services/rawChannels.mts'), item = sqlite.getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
         VALUES (?, ?, ?, 'live', 'Bally Bowl', 'US', 0, ?, ?, ?)`);
     [[95, 's405'], [96, 's406']].forEach(([n, stable]) => item.run(`${A.id}:pos_${n}`, A.id, `pos_${n}`, n, stable, `${URL_A}/${n}.ts`));
-    raw.replaceAll(A.id, [{ streamId: '405', name: 'BALLY BOWL', epg: null, category: 'US' }, { streamId: '406', name: 'BOWL 04 : West Florida v Troy', epg: null, category: 'US' }]);
+    await raw.replaceAll(A.id, [{ streamId: '405', name: 'BALLY BOWL', epg: null, category: 'US' }, { streamId: '406', name: 'BOWL 04 : West Florida v Troy', epg: null, category: 'US' }]);
     assert.deepEqual(links.copiesOf(A.id, 's405').map(c => c.identity), ['s406']);
     raw.removeFor(A.id);
 });
@@ -160,10 +160,10 @@ test('#401: a sibling already linked is left out once the provider names it anot
     const raw = load('services/rawChannels.mts'), d = sqlite.getDb();
     const row = (streamId, name) => ({ streamId, name, epg: null, category: 'UK' });
     const vias = async () => (await routing.plan(A.id, 'pos_1')).candidates.map(c => c.channelKey);
-    raw.replaceAll(A.id, [row('1', 'UK: SKY MAIN EVENT'), row('2', 'UK: SKY MAIN EVENT (BACKUP)')]);
+    await raw.replaceAll(A.id, [row('1', 'UK: SKY MAIN EVENT'), row('2', 'UK: SKY MAIN EVENT (BACKUP)')]);
     assert.deepEqual(await vias(), ['s1', 's2', 's4'], 'one feed: used');
     for (const prefix of ['UK: ', 'UK : ', 'UK | V+ : ']) {
-        raw.replaceAll(A.id, [row('1', `${prefix}SKY MAIN EVENT`), row('2', `${prefix}SKY MAIN EVENT OVERFLOW (BACKUP)`)]);
+        await raw.replaceAll(A.id, [row('1', `${prefix}SKY MAIN EVENT`), row('2', `${prefix}SKY MAIN EVENT OVERFLOW (BACKUP)`)]);
         assert.deepEqual(await vias(), ['s1', 's4'], `${prefix}: neither as a sibling nor as a copy`);
     }
     d.prepare(`UPDATE channel_links SET status = 'approved' WHERE method = 'sibling'`).run();

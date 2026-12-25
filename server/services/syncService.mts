@@ -48,11 +48,16 @@ const syncEnds = new Map<number, Promise<void>>(); // sourceId -> its running sy
 // primary's byte fingerprint (feedCheck.fetchFeed).
 const RESULT_FINGERPRINT_VERSION = 1;
 
-/** Whether a provider is on and has the settings it was read with; its name and place in the order do not matter. */
+/** A sync under way: how it was asked for, the settings it reads with, and whether it has begun to write the library's channels. */
+interface Running { options: SyncOptions; source: Source | null; wrote?: boolean }
+
+/** What a provider is read with; its name and place in the order do not matter. */
+const settingsOf = ({ name, role, priority, enabled, updated_at, created_at, ...rest }: Source): string => JSON.stringify(Object.entries(rest).sort(([a], [b]) => a.localeCompare(b)));
+
+/** Whether a provider is on and has the settings it was read with. */
 function asRead(source: Source): boolean {
     const now = sources.listParsed().find(s => s.id === source.id);
-    const settings = ({ name, role, priority, enabled, updated_at, created_at, ...rest }: Source) => JSON.stringify(Object.entries(rest).sort(([a], [b]) => a.localeCompare(b)));
-    return !!now?.enabled && settings(now) === settings(source);
+    return !!now?.enabled && settingsOf(now) === settingsOf(source);
 }
 
 // #11 (0350): the scheduled sync runs at fixed local times (04:30, then every `epgRefreshInterval` hours from it), not
@@ -87,6 +92,7 @@ class SyncService {
     declare _switching: { id: number; done: Promise<void> } | null;
     declare _waitingForTurn: Set<number>;
     declare _queued: Map<number, { options: SyncOptions; run: Promise<void> }>;
+    declare _running: Map<number, Running>;
     declare _relinkDeferred: { pending: boolean } | null | undefined;
     declare _batchDepth: number | undefined;
     declare _globalDepth: number | undefined;
@@ -101,13 +107,19 @@ class SyncService {
         this.resultFingerprintVersion = RESULT_FINGERPRINT_VERSION; // I-7: a test may change it
         this._switching = null; // turnToSwitch
         this._waitingForTurn = new Set();
-        this._queued = new Map(); // syncSource: held up by another's turn
+        this._queued = new Map(); // syncSource: held up by another's turn, or by its own sync under way
+        this._running = new Map(); // syncSource: how each sync under way was asked for, and the settings it reads with
         this._relinkRuns = 0; // I-7: relinks attempted, so a sync knows whether it already tried one
     }
 
     /** I-7: a result fingerprint (backup rows, Xtream answers), carrying the version of how rows are derived. */
     resultFingerprint(value: Record<string, unknown>) {
         return feedCheck.fingerprint({ v: this.resultFingerprintVersion, ...value });
+    }
+
+    /** #635: the same for whole lists of channels: 56,000 in one piece hold the server for 0.1 s and more. Another hash than resultFingerprint's. */
+    async resultFingerprintInSlices(lists: Record<string, unknown[] | null>) {
+        return feedCheck.fingerprintInSlices({ v: [this.resultFingerprintVersion], ...lists });
     }
 
     /**
@@ -399,7 +411,8 @@ class SyncService {
 
     /**
      * Start sync for a source. While another is being made the primary (turnToSwitch) it waits, as one sync however often
-     * it is asked for, doing the most that any of them asked; each of them ends when it has run.
+     * it is asked for, doing the most that any of them asked; each of them ends when it has run. #633: so does one asked for
+     * while the source is syncing, if that sync does not do what is asked (missedBy); one that does, does for both.
      */
     async syncSource(sourceId: number, options: SyncOptions = {}): Promise<void> {
         const waits = this._queued.get(sourceId);
@@ -407,7 +420,9 @@ class SyncService {
             waits.options = { ...waits.options, ...options, ifChanged: !!waits.options.ifChanged && !!options.ifChanged, acceptSmaller: !!waits.options.acceptSmaller || !!options.acceptSmaller };
             return waits.run;
         }
-        if (this._switching && this._switching.id !== sourceId) {
+        const running = activeSyncs.has(sourceId), missed = running && this.missedBy(sourceId, options);
+        if ((this._switching && this._switching.id !== sourceId) || missed) {
+            if (missed) console.log(`[Sync] Source ${sourceId} is syncing: once more after it`);
             const queued: { options: SyncOptions; run: Promise<void> } = { options, run: Promise.resolve() };
             this._queued.set(sourceId, queued);
             return queued.run = (async () => {
@@ -420,13 +435,35 @@ class SyncService {
                 await this.syncSource(sourceId, queued.options);
             })();
         }
-        if (activeSyncs.has(sourceId)) {
+        if (running) {
             console.log(`[Sync] Source ${sourceId} is already syncing`);
             return;
         }
         const run = this._syncSource(sourceId, options);
         syncEnds.set(sourceId, run);
         try { await run; } finally { if (syncEnds.get(sourceId) === run) syncEnds.delete(sourceId); }
+    }
+
+    /** The login a playlist names, kept for its account (providerAccounts.mts); #632: not that of an address changed since. */
+    noteLogin(source: Source, line: unknown) {
+        const now = sources.listParsed().find(s => s.id === source.id);
+        if (!now || settingsOf(now) !== settingsOf(source)) return;
+        try { lazyRequire('./providerAccounts.mts').noteM3uHeader(source.id, line); } catch (e) { /* the stream URLs are the fallback */ }
+    }
+
+    /** #636: a sync under way begins to write the library's channels. */
+    writing(sourceId: number) {
+        const run = this._running.get(sourceId);
+        if (run) run.wrote = true;
+    }
+
+    /** #633: does the sync under way leave out something of the one asked for: a list to be read in full, a smaller one accepted, or settings changed since it read them? */
+    missedBy(sourceId: number, options: SyncOptions): boolean {
+        const run = this._running.get(sourceId);
+        if (!run) return false;
+        const now = sources.listParsed().find(s => s.id === sourceId);
+        return (!!run.options.ifChanged && !options.ifChanged) || (!run.options.acceptSmaller && !!options.acceptSmaller)
+            || (!!now && !!run.source && settingsOf(now) !== settingsOf(run.source));
     }
 
     /** Sync a provider whose role has just changed: after a sync already running, which read the role before, and again later if it fails. */
@@ -443,7 +480,10 @@ class SyncService {
     async _syncSource(sourceId: number, options: SyncOptions) {
 
         activeSyncs.add(sourceId);
+        const running: Running = { options, source: null };
+        this._running.set(sourceId, running);
         const relinkRunsBefore = this._relinkRuns;
+        let told = false; // it ended as asked, and what it changed is in library_rev
         let outgoing: number | null = null; // the primary this one has taken over from
         let snapshot: Source | null = null; // the settings a coming primary is read with
         let endTurn = () => {};
@@ -458,6 +498,7 @@ class SyncService {
                 throw new Error(`Source ${sourceId} not found`);
             }
             known = [source.url, source.epgUrl, source.idOverlayUrl];
+            running.source = source;
 
             console.log(`[Sync] Starting sync for source ${source.name} (ID: ${sourceId})`);
 
@@ -478,6 +519,7 @@ class SyncService {
                 source = await sources.getById(sourceId); // it may have waited a while
                 if (!source) throw new Error(`Source ${sourceId} not found`);
                 known.push(source.url, source.epgUrl, source.idOverlayUrl);
+                running.source = source;
                 arriving = providerPromotion.arriving(db) === sourceId;
                 if (!arriving || !source.enabled) endTurn();
                 if (!source.enabled) {
@@ -539,6 +581,7 @@ class SyncService {
             // playlist/category side, which has nothing else recording a change.
             // 0170: a backup provider is not library-facing: nothing it does moves the library.
             if (!isBackup && !unchanged) bumpLibraryRev();
+            told = true;
             // 0117: number any channel that is new, refresh the reservations of
             // the ones still here, release numbers reserved for 30 days.
             if (source.type !== 'epg' && !isBackup) refreshChannelNumbers();
@@ -558,6 +601,10 @@ class SyncService {
             if (await sources.getById(sourceId)) this.updateSyncStatus(sourceId, 'all', 'error', stripUrls(err && (err as Error).message, known));
         } finally {
             endTurn();
+            // #636: held or failed after some of its channels were written: clients have those to read too.
+            if (!told && running.wrote) {
+                try { bumpLibraryRev(); } catch (e) { console.warn('[Sync] The guide version was not moved:', (e as Error).message); }
+            }
             // I-7: a relink owed from an earlier sync runs now if this one relinked nothing (held, failed or unchanged).
             if (ran) {
                 try { await this.settleRelinkDebt(relinkRunsBefore); } catch (e) { console.warn('[Sync] Owed relink failed:', stripUrls(e && (e as Error).message)); }
@@ -567,9 +614,10 @@ class SyncService {
                 if (ran && !await sources.getById(sourceId)) { dropRows(sourceId); bumpLibraryRev(); }
             } catch (e) { console.warn(`[Sync] The rows of deleted source ${sourceId} were not removed:`, (e as Error).message); }
             activeSyncs.delete(sourceId);
+            this._running.delete(sourceId);
             if (ran) this.mirrorGuideMatches();
-            // Edited while it was read as the coming primary: what was read is not used, and the edit's own sync found this one running.
-            if (snapshot && !asRead(snapshot) && providerPromotion.arriving() === sourceId) this.syncSwitched(sourceId).catch(console.error);
+            // Edited while it was read as the coming primary: what was read is not used. The edit's own sync waits for this one, if it asked for one.
+            if (snapshot && !this._queued.has(sourceId) && !asRead(snapshot) && providerPromotion.arriving() === sourceId) this.syncSwitched(sourceId).catch(console.error);
             // The old primary leaves the library last, once the new one and its guide are in.
             if (outgoing !== null) this.syncSwitched(outgoing).catch(console.error);
         }
@@ -628,6 +676,7 @@ class SyncService {
             } else {
                 feedCheck.forget(source.id, 'playlist'); // a write that dies part-way is never the last good one
                 oweRelink(null); // I-7: the channels may move; owed until a relinkAll runs to the end
+                this.writing(source.id);
                 try { await this.syncXtreamLive(source, liveCats, liveStreams); }
                 finally { oweRelink(null); } // again after the write, thrown or not: a relink that started during it does not pay for it
                 if ((liveStreams || []).length > 0) feedCheck.remember(source.id, 'playlist', hash);
@@ -713,7 +762,7 @@ class SyncService {
     /**
      * 0170 (multi-provider P2): sync a backup provider. List only: the live categories and
      * streams (Xtream) or the live entries (M3U), no VOD, series or guide. Writes
-     * backup_channels alone, replaced in one transaction after everything has been fetched,
+     * backup_channels alone, brought up to date after everything has been fetched,
      * so a failed fetch leaves the previous rows. Then the optional id overlay, then the linker.
      */
     async syncBackup(source: Source, options: SyncOptions = {}) {
@@ -727,7 +776,7 @@ class SyncService {
         };
 
         const rows = [];
-        let rawList = null;
+        let rawList = null, unread: string | undefined, credentialsLine: unknown = null;
         if (source.type === 'xtream') {
             const api = this._xtream(source);
             console.log(`[Sync] Fetching backup live channels for ${source.name}`);
@@ -750,7 +799,6 @@ class SyncService {
             }
         } else if (source.type === 'm3u') {
             console.log(`[Sync] Fetching backup playlist for ${source.name}`);
-            let credentialsLine = null;
             for await (const batch of m3uParser.fetchAndParseStreaming(source.url)) {
                 if (batch.credentials) credentialsLine = batch.credentials;
                 for (const ch of batch.channels) {
@@ -767,13 +815,10 @@ class SyncService {
                     });
                 }
             }
-            if (credentialsLine) {
-                try { lazyRequire('./providerAccounts.mts').noteM3uHeader(source.id, credentialsLine); } catch (e) { /* the stream URLs are the fallback */ }
-            }
             // 0183: the playlist (an EPGenius M3U is a curated cut) is not all the provider has.
             // With the login the playlist names, the provider's whole list is read too, and the
             // channels the playlist leaves out are added, so they can back the primary up as well.
-            rawList = await addUnlistedChannels(source, rows);
+            ({ raw: rawList, failed: unread } = await addUnlistedChannels(source, rows, credentialsLine));
         } else {
             throw new Error(`A ${source.type} source cannot be a backup`);
         }
@@ -786,16 +831,18 @@ class SyncService {
         // unchanged playlist must not hide channels the provider's own list newly adds. On a scheduled run, the same
         // result as the last good write is not written, refetched or relinked.
         const db: Db = getDb();
-        const hash = this.resultFingerprint({ rows, overlay: overlay ? [...overlay.entries()].sort() : null, rawList });
+        const hash = await this.resultFingerprintInSlices({ rows, overlay: overlay ? [...overlay.entries()].sort() : null, rawList });
         if (options.ifChanged && backupChannels.count(source.id) > 0 && feedCheck.matches(source.id, 'backup', hash)) {
+            this.noteLogin(source, credentialsLine);
             console.log(`[Sync] Backup ${source.name} unchanged (the same ${rows.length} channels as the last good sync): nothing rewritten`);
             leaveLibrary();
             return UNCHANGED;
         }
-        checkBackupSize(db, source.id, rows.length, options); // held: the last good rows stay, nothing is relinked
+        checkBackupSize(db, source.id, rows.length, options, unread); // held: the last good rows stay, nothing is relinked
+        this.noteLogin(source, credentialsLine); // #632: only now, with the channels it came with
         feedCheck.forget(source.id, 'backup'); // a write that dies part-way is never the last good one
         oweRelink(source.id); // I-7: owed until this backup's relink runs to the end (a restart before it included)
-        try { backupChannels.replaceAll(source.id, rows, overlay); }
+        try { await backupChannels.replaceAll(source.id, rows, overlay); }
         finally { oweRelink(source.id); } // again after the write, thrown or not: a relink that started during it does not pay for it
         leaveLibrary();
         rememberBackupSize(db, source.id, rows.length);
@@ -806,7 +853,7 @@ class SyncService {
         // providers get theirs now if this is the first backup (they were not fetched before).
         let rawOk = false;
         try {
-            if (rawList) rawChannels.replaceAll(source.id, rawList);
+            if (rawList) await rawChannels.replaceAll(source.id, rawList);
             else await rawChannels.fetchFor(source);
             await rawChannels.fetchMissing(await sources.getAll(), source.id);
             rawOk = true;
@@ -973,6 +1020,7 @@ class SyncService {
 
         checkPlaylistSize(getDb(), source.id, totalChannels, options);
         oweRelink(null); // I-7: the channels may move; owed until a relinkAll runs to the end
+        this.writing(source.id);
         try {
             for (const imported of pending) {
                 const batchIds = await saveStreams(source.id, 'live', imported, { skipPurge: true });
@@ -980,9 +1028,7 @@ class SyncService {
             }
             pending.length = 0;
 
-            if (credentialsLine) {
-                try { lazyRequire('./providerAccounts.mts').noteM3uHeader(source.id, credentialsLine); } catch (e) { /* the stream URLs are the fallback */ }
-            }
+            if (totalChannels > 0) this.noteLogin(source, credentialsLine);
 
             console.log(`[Sync] M3U Parsed: ${totalChannels} channels, ${allGroups.size} groups`);
             // Evidence that the identity derivation suits this provider, before anything

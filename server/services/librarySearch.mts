@@ -13,7 +13,7 @@ import * as sqlite from '../db/sqlite.mts';
 import { foldText, personKey } from './textFold.mts';
 import * as channelQuality from './channelQuality.mts';
 import * as channelNumbers from './channelNumbers.mts';
-import { currentGuideVersion } from './libraryRev.mts';
+import { currentGuideVersion, currentLineupRev } from './libraryRev.mts';
 import * as epgMapping from './epgMapping.mts';
 import type { TvgRow } from './epgMapping.mts';
 import * as programmeSearch from './programmeSearch.mts';
@@ -52,10 +52,11 @@ function matcher(q: string) {
 /** A visible channel, once per identity. */
 interface Entry { key: string; row: any; order: number; tvgId: string | null }
 
-// The visible channels (one per channel identity, guide order), kept while the guide version holds.
+// The visible channels (one per channel identity, guide order), kept while the guide version holds, and the lineup (#634: a
+// playlist's new names are there before its guide is, which can take minutes).
 let channelCache: { version: string; list: Entry[]; byTvg: Map<string, Entry[]> } | null = null;
 function visibleChannels() {
-    const version = currentGuideVersion();
+    const version = `${currentGuideVersion()}:${currentLineupRev()}`;
     if (channelCache && channelCache.version === version) return channelCache;
     const rows = getDb().prepare<unknown[], TvgRow & { source_id: number; channel_key: string }>(`
         SELECT p.item_id, p.source_id, p.name, p.stream_icon, p.category_id, p.sort_order, p.data, p.stable_id, p.tvg_id, p.id,
@@ -85,6 +86,9 @@ function visibleChannels() {
     channelCache = { version, list, byTvg };
     return channelCache;
 }
+
+/** The guide channels a visible channel has: those whose programmes a search can show (programmeSearch.mts). */
+const shownGuideIds = (): string[] => [...visibleChannels().byTvg.keys()];
 
 function teamsFor(q: string, userId: number, limit: number) {
     const match = matcher(q);
@@ -206,4 +210,4 @@ async function search({ q, limit, userId, now = Date.now(), channelRow, decorate
 }
 
 const _resetChannels = () => { channelCache = null; };
-export { search, checkQuery, matcher, MIN_Q, MAX_Q, _resetChannels };
+export { search, shownGuideIds, checkQuery, matcher, MIN_Q, MAX_Q, _resetChannels };
