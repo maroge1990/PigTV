@@ -30,8 +30,10 @@ export function describe(thrown: unknown, req?: Request): string {
 export function errorHandler(err: unknown, req: Request, res: Response, next: NextFunction): void {
     console.error(`Server error: ${describe(err, req)}`);
     if (res.headersSent) return next(err);
-    const { status, statusCode } = (err || {}) as Thrown, asked = Number(status || statusCode);
-    if (asked === 413) return void res.status(413).json({ error: 'That request is too large.' });
-    if (asked >= 400 && asked < 500) return void res.status(400).json({ error: 'That request could not be read.' });
+    // Only what reading the request itself gave: body-parser's errors carry a `type`, an address that does not decode is a
+    // URIError. A file that could not be sent has a 4xx status as well, and is no fault of the request.
+    const { type, status } = (err || {}) as Thrown;
+    if (type === 'entity.too.large') return void res.status(413).json({ error: 'That request is too large.' });
+    if (err instanceof URIError || (typeof type === 'string' && Number(status) >= 400 && Number(status) < 500)) return void res.status(400).json({ error: 'That request could not be read.' });
     res.status(500).json({ error: 'Internal server error' });
 }
