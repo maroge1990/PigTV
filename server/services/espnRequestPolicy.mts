@@ -62,7 +62,8 @@ function secondFailed(now = Date.now()): void {
 /** The second host answered what the first did not. -> true when that is news (for one line in the log). */
 function passOver(now = Date.now()): boolean {
     if (now < passed.until && !passed.trying) return false;
-    const failures = Math.min(passed.failures + 1, 5);
+    const quiet = !passed.until && now - passed.failedAt >= QUIET_MS; // answered since, and no failure for that long: a new one
+    const failures = quiet ? 1 : Math.min(passed.failures + 1, 5);
     passed = { until: now + waitFor(failures), failures, failedAt: now };
     return failures === 1;
 }

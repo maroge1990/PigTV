@@ -140,3 +140,10 @@ test('a first address that partly fails is left longer each time, and says so on
     assert.equal(pass(NOW + 41 * 60e3), true);
     assert.deepEqual(policy.hostsFor(FIRST, NOW + 43 * 60e3), [FIRST, SECOND], 'back to a minute');
 });
+
+test('a new outage after the first address has been quiet half an hour is logged again', () => {
+    assert.equal(policy.passOver(NOW), true);
+    assert.equal(policy.firstAnswered(NOW + 61e3), false); // it answers, too soon to call it well
+    assert.equal(policy.passOver(NOW + 40 * 60e3), true);
+    assert.deepEqual(policy.hostsFor(FIRST, NOW + 42 * 60e3), [FIRST, SECOND], 'and waited for a minute again');
+});
