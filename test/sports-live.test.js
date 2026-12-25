@@ -569,3 +569,15 @@ test('a club ESPN\'s fixture gives a name with no word of the guide\'s is that t
     assert.equal(read(null).absence, true, 'no id to go by');
     assert.equal(read('110', 'Nerazzurri v Marseille'), null, 'one side is not the game');
 });
+
+// #506: NZ v Bangladesh, the guide of 22 Dec 2026
+test('a short programme about a match makes the match no repeat, and is no game of its own the day after', () => {
+    const title = 'Rugby: Wallabies v All Blacks', match = MORNING + 24 * H;
+    for (const league of ['Rugby', "Women's Cricket"]) {
+        const got = resolve(airing(title, match - 14 * H, { hours: 1, league }), airing(title, match, { hours: 9, league }), airing(title, match + 23 * H, { hours: 1, league }));
+        assert.match(got[1], /^event/, league);
+        assert.match(got[2], /^replay: a short programme/, league);
+    }
+    assert.match(resolve(airing(title, match, { hours: 3 }), airing(title, match + 12 * H, { hours: 9 }))[1], /^replay/, 'a match listed for three hours is no programme about it');
+    assert.match(resolve(airing(title, match, { hours: 3 }), airing(title, match + 10 * M, { hours: 1 }))[1], /^event/, 'an event channel\'s short slot at the same time');
+});

@@ -45,7 +45,7 @@ after(() => {
 });
 
 /** The starts a rule for `league` books, from listings { title, at } of one game of `teams`. */
-async function booked(league, teams, category, listings, { format = null, days = 1, rule = league } = {}) {
+async function booked(league, teams, category, listings, { format = null, days = 1, rule = league, looks = 3 } = {}) {
     const d = db.getDb(), id = `espn:x/${++ids}:1`;
     const programme = (at, hours, title, of) => d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data)
         VALUES ('one', ?, ?, ?, ?, ?, 0, NULL)`).run(source, at, at + hours * H, title, JSON.stringify([of]));
@@ -57,7 +57,7 @@ async function booked(league, teams, category, listings, { format = null, days =
     dashboard.store().ingest([{ id, league, start: AT, end: days > 1 ? AT + (days - 1) * DAY + 8 * H : null, title: teams.join(' v '), session: null, circuit: null, format,
         competitors: teams.map(side), snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } }], NOW - 1000);
     const made = Number(d.prepare("INSERT INTO recording_rules (kind, match, enabled, created_at) VALUES ('sport', ?, 1, 1)").run(rule).lastInsertRowid);
-    for (const later of [0, DAY, 2 * DAY]) await rules.evaluate({ now: NOW + later, fresh: true }); // a day's listing is booked once it is within three days
+    for (const later of Array.from({ length: looks }, (_, i) => i * DAY)) await rules.evaluate({ now: NOW + later, fresh: true }); // a day's listing is booked once it is within three days
     assert.equal(events.stats.inlineBuilds, 0);
     return d.prepare("SELECT program_start AS at FROM scheduled_recordings WHERE rule_id = ? AND status = 'scheduled' ORDER BY at").all(made).map(s => s.at);
 }
@@ -115,7 +115,7 @@ test('a repeat of the last day early the next morning, under the same title, doe
     for (const [after, hours] of [[19, 3], [20, 3], [21, 2], [22, 1.5], [23, 0.75]]) { // 05:00 to 09:00, before play at 10:00
         clear();
         const listings = DAYS.flatMap(at => [{ title, at, hours: 7 }, { title, at: at + after * H, hours, alone: true }]); // alone: no news after it
-        assert.deepEqual(await booked('Other cricket', ['Surrey', 'Essex'], 'Cricket', listings, long), DAYS, `${after} hours after`);
+        assert.deepEqual(await booked('Other cricket', ['Surrey', 'Essex'], 'Cricket', listings, { ...long, looks: 4 }), DAYS, `${after} hours after`); // #560: the last look hours before it
     }
 });
 

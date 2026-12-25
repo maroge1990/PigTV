@@ -747,7 +747,8 @@ const decidable = (a: Airing) => a.kind === 'event' && (a.parsed.teams
  *   (b) the first airing wins: the earliest airing within 36 h is live, and later airings
  *       starting more than 30 min after it are replays - except one 20 h or more later that is
  *       inside its league's live hours (the next game of a series: MLB, NBA and NHL teams meet
- *       on consecutive days), which starts a new first airing;
+ *       on consecutive days), which starts a new first airing. A programme of 75 minutes or less beside
+ *       a listing twice as long is about the game (#506): never the first airing, nor the next game;
  *   (c) a title marked "Live" -> live (after (b): a rebroadcast often copies the live title);
  *   (d) the league's live hours (LIVE_HOURS): outside them -> replay.
  * An airing that is a replay, or outside its league's hours, is never the first airing others
@@ -832,19 +833,22 @@ function resolveLive<A extends Airing>(airings: A[], fixturesByLeague?: Fixtures
             // (b)
             if (first && a.start - first.start <= FIRST_AIRING_WINDOW_MS) {
                 const gap = a.start - first.start;
-                if (gap <= SAME_AIRING_MS) continue;
                 // #533: a match of several days is on again the next day, though no title says which; one whose title names a
                 // one-day format is not
                 const nextDay = sportCatalog.isLongCricket(a.league) && !ONE_DAY_RE.test(a.title);
-                if (gap >= NEXT_GAME_MS && (nextDay || (hours().hours && hours().inside))) {
+                // #560: nor is a day's play a repeat of a much shorter listing: that is the repeat of the day before, which the guide read no longer has
+                const before = aboutIt(first, a) || (nextDay && (first.end - first.start) * 2 < a.end - a.start);
+                if (gap <= SAME_AIRING_MS) { if (before) first = a; continue; }
+                // #506: a short programme on the match is not its next game, nor is the match a repeat of one shown before it
+                if (aboutIt(a, first)) { replay(a, `a short programme, ${minutesText(gap)} after the game`); continue; }
+                if (!before && gap >= NEXT_GAME_MS && (nextDay || (hours().hours && hours().inside))) {
                     // play starts at about the same time each day: a repeat of the last day shortly before it is not the next one
-                    if (nextDay && nearerADay(g.list, a, first.start)) { replay(a, `aired first ${minutesText(gap)} earlier, before the next day of play`); continue; }
+                    if (nextDay && (nearerADay(g.list, a, first.start) || partOfADay(g.list, a, first))) { replay(a, `aired first ${minutesText(gap)} earlier, before the next day of play`); continue; }
                     a.why = `${a.why}, a day after the last airing${nextDay ? ' (the next day of play)' : ` and within ${a.league} hours (the next game)`}`;
                     first = a;
                     continue;
                 }
-                replay(a, `aired first ${minutesText(gap)} earlier${first.channel?.name ? ` (${first.channel.name})` : ''}`);
-                continue;
+                if (!before) { replay(a, `aired first ${minutesText(gap)} earlier${first.channel?.name ? ` (${first.channel.name})` : ''}`); continue; }
             }
             // (c)
             if (a.parsed.live) { a.why = `${a.why}, "live" in the title`; first = a; continue; }
@@ -864,6 +868,17 @@ function nearerADay(list: { start: number; flags?: number | null | undefined }[]
     const off = (start: number): number => Math.abs(start - from - DAY_MS);
     return list.some(b => b.start >= a.end && b.start - a.start > SAME_AIRING_MS && off(b.start) <= SAME_AIRING_MS && !((b.flags! | 0) & FLAGS.PREVIOUSLY_SHOWN) && off(b.start) < off(a.start));
 }
+/**
+ * #560: the repeat of the last day has no play after it. One that starts before the day's hour, is less than half as long as the last
+ * day's airing, and that nothing of the match goes on from, is that: a day that starts early is as long, or shown in parts.
+ */
+function partOfADay<A extends { start: number; end: number }>(list: A[], a: A, first: A): boolean {
+    return a.start < first.start + DAY_MS - SAME_AIRING_MS && (a.end - a.start) * 2 < first.end - first.start
+        && !list.some(b => b.start > a.start && b.end > a.end && b.start - a.end <= SAME_AIRING_MS);
+}
+/** #506: no match is over in this long, so beside one listed for twice as long or more it is a programme about it. */
+const ABOUT_IT_MS = 75 * 60 * 1000;
+const aboutIt = (a: Airing, game: Airing): boolean => Boolean(a.parsed.teams) && a.end - a.start <= ABOUT_IT_MS && game.end - game.start >= 2 * (a.end - a.start);
 const ONE_DAY_RE = /\b(?:t20i?s?|twenty ?20|odis?|one[- ]day)\b/i;
 
 // ---- merging --------------------------------------------------------------------------------
