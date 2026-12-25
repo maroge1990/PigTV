@@ -550,7 +550,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
 - **Since 0440 (#217, additive): a sport recording ends with its event.** Every `recordings/scheduled` row (and the
   `POST /recordings/schedule` answer) carries `endsWith: "event" | "guide"` and `stopsAt` (ms: when it stops, as it
   stands now; it moves). `"event"`: the schedule is linked to a fixture game (a "Record every game" rule's game;
-  `POST /recordings/schedule` with the optional `gameId`; else a guide title naming both teams whose play starts within
+  `POST /recordings/schedule` with the optional `gameId`, or without one where the server knows it: next; else a guide title naming both teams whose play starts within
   90 min of it, of the league the title (or its guide category) names when it names one (0443), never a replay).
   **A client recording from a sport card (C-O/C-R/C-T) sends that card's `id` as `gameId`** (from a sport page's item
   with no card, its `card`, #347): the title join is only the fallback. It then
@@ -559,6 +559,12 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   last 15 min it stops at the guide end + `post_buffer_min` as before. While it records past that point because the game
   is still on, the row adds `overrun: true` (re-read the list: the stop rolls on 10 min at a time). `"guide"`: as
   before. Wording: "When it stops: when ESPN says it's over (or the guide end + Finish late)".
+- **A booking without `gameId` can be of a game too (#625, additive, no flag).** The server links it, as if the game had been named,
+  when the guide's listing in that exact channel and slot is of one official game (a match, an F1 or MotoGP session, an IndyCar or
+  NASCAR race) and shows it live. Not a replay, a slot two games begin in, a part of the coverage, a Test, race weekend, tournament or
+  fight night, nor a game that already has a booking at that time. It never changes the answer's status or what is booked: 201, never
+  `alreadyScheduled`, and `post_buffer_min` is Settings' usual, not 0. `gameId` and `endsWith` are in the answer, or in the list a
+  little later when the server had to read its event list first. From then on it is the game's booking (One game, one active schedule).
 - **Since #358: a game's usual Finish late is 0.** A schedule made for a game (`POST /recordings/schedule` with a valid
   `gameId`, or a `team`/`game` rule's schedule) with no `postBufferMin` (a rule's null) gets `post_buffer_min` 0: it
   stops when ESPN says the game is over (still never before the guide end). When the score feed can't say at the
@@ -569,7 +575,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   is withheld from non-admins). Clients read `defaultPreBufferMin` and `defaultPostBufferMin` to seed Record's Extra time
   steppers and hold the steppers until they are known; an untouched field is never sent, so the server applies its usual.
 - **Recordings name their game (#345, additive, no flag).** `GET /api/recordings` rows and `recordings/scheduled` rows carry
-  `gameId`: the sport game (a C-R card's `id`) it was made for, else `null`. A recording keeps its own copy (every part of it,
+  `gameId`: the sport game (a C-R card's `id`) it was made for or linked to (#625), else `null`. A recording keeps its own copy (every part of it,
   and recordings from before are filled from their schedule once), so it stays after its schedule is dismissed. Decode it as optional.
 - **Recordings name their game's sides (since 1031, Apple 1.3.1, additive, no flag).** The same rows also carry `teams`:
   `[{ name, logo }, { name, logo }]`, the game's two sides in its card's competitor order, `logo` a logo-cache path
@@ -619,7 +625,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   schedule (`scheduled`, `waiting` or `recording`; household-wide, whoever made it, by hand or by a rule) already has
   makes nothing and answers **200** with that schedule (as a 201 would list it, its own `channel_name`) plus
   `alreadyScheduled: true`; a new schedule is still 201 with no `alreadyScheduled`. A finished, failed, missed or
-  cancelled schedule of the game does not count. Without `gameId` nothing changes. Since #347 only an active schedule
+  cancelled schedule of the game does not count. Asked for without `gameId`, it is always made. Since #347 only an active schedule
   whose airing (the guide slot it was made for: `program_start` to its first `program_end`, never a guide or game
   overrun) overlaps the new one counts: another day of a multi-day match (a cricket
   Test, one `card` for all its days) is its own schedule, the same airing on another channel is still the same. Wording: "Already set to record on

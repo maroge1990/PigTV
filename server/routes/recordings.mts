@@ -6,6 +6,7 @@ import { requireAuth } from '../auth.mts';
 import { askForBreaks } from '../services/recordingPost.mts';
 import * as recordingEngine from '../services/recordingEngine.mts';
 import * as thumbs from '../services/recordingThumbs.mts'; // #378: scrubbing previews
+import { linkFromGuide } from '../services/recordingGameLink.mts';
 import { recordings as recordingsDb } from '../db/recordingsDb.mts';
 import * as segments from '../services/recordingSegments.mts';
 import { isUnresponsive, answerMoved, serveWithRangeSupport, serveDownload, httpDate, entityTags, sendChecked } from '../services/recordingFileServe.mts';
@@ -216,7 +217,7 @@ router.post('/schedule', async (req, res) => {
             return res.status(400).json({ error: 'guideId must be a guide id' });
         }
 
-        const schedule = await recordingEngine.scheduleFromProgram({
+        const made = await recordingEngine.scheduleFromProgram({
             sourceId: parseInt(sourceId),
             channelItemId,
             listedAs: stableId ? stableId.trim() : null,
@@ -233,6 +234,8 @@ router.post('/schedule', async (req, res) => {
             // #217 (C-M, additive): the fixture game (a C-O/C-R card's `id`) it records: it then stops when that game ends
             gameId: typeof gameId === 'string' ? gameId : null
         }) as ScheduledRow & { alreadyScheduled?: true }; // refused is a rule's answer only (guard)
+        // #625: booked from the guide, with no game named: linked to the one its listing is of
+        const schedule: typeof made = (made.sport_game_id || made.rule_id !== null ? null : await linkFromGuide(made.id)) ?? made;
 
         // #12 (D-28): a clash is said when scheduling (additive `conflictsWith`, as on the schedule list).
         const listed = schedule && recordingEngine.listScheduled().find(r => r.id === schedule.id);

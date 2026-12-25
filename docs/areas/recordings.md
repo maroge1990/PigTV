@@ -7,6 +7,7 @@ A schedule (made by hand or by a rule) is started by the engine, captured in pie
 | The addresses clients call | `routes/recordings.mts` |
 | The timer, a start, what an exit means | `services/recordingEngine.mts` |
 | Making, moving, cancelling a schedule | `services/recordingSchedules.mts`, `services/recordingRemoval.mts` |
+| A booking from the guide finds its game | `services/recordingGameLink.mts` |
 | File names | `services/recordingNames.mts` |
 | A rule's booking goes to the home broadcast (D-101) | `services/recordingHome.mts` |
 | Clashes, and which one wins | `services/recordingClash.mts` |
@@ -30,7 +31,7 @@ A schedule (made by hand or by a rule) is started by the engine, captured in pie
 - Schedules, clashes, names: `recording-schedule-edit*`, `recording-clashes*`, `recording-cancel*`, `recording-names*`, `recording-window*`
 - Rules: `home-broadcast*`, `recording-rule*`, `sport-stop-cancels*`, `sport-card-recording*`
 - Capture and joining: `recording-segments*`, `recording-failover*`, `recording-move*`, `segmented-always*`, `ingest-recordings*`, `recording-ffmpeg-stop*`, `recording-stop-timers*`, `recording-placeholder-file*`
-- Ends: `recording-guide-end*`, `recording-event-end*`, `recording-game-*`
+- Ends: `recording-guide-end*`, `recording-event-end*`, `recording-game-*` (`recording-game-link`: booked from the guide)
 - Files and share: `recording-parts*`, `recording-prepare*`, `recordings-async-io*`, `share-*`, `recording-download*`, `recording-thumbnails*`, `recording-mp4-audio-joins*`, `recording-codec-probe*`, `recording-artwork*`, `ad-detect*`, `ad-breaks*`
 - Lists and web: `recordings-*`, `web-recording*`
 
