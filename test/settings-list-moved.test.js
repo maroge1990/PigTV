@@ -382,3 +382,23 @@ test('Undo does nothing while the list could not be read, and works once it is',
     await manager.undoLastSave();
     assert.deepEqual(hidden(), ['Delta']);
 });
+
+test('copies that were all hidden, or all shown, stay so when their number changes', async () => {
+    const twice = [['Alpha', 'News', 101], ...BASE.slice(0, 3)]; // Alpha, Alpha, Bravo, Charlie
+    await syncWith(twice);
+    const { manager, tick } = await manageContent();
+    manager.setAllVisibility(false);
+    await manager.saveContentChanges();
+    await syncWith(twice.slice(1));
+    tick('Bravo', true); // the group is shown, then hiding the others is refused: a copy is gone
+    await manager.saveContentChanges();
+    assert.deepEqual(hidden(), []);
+    await manager.saveContentChanges();
+    assert.deepEqual(hidden(), ['Alpha', 'Charlie']);
+    tick('Alpha', true);
+    await manager.saveContentChanges();
+    await syncWith(twice);
+    await manager.loadContentTree(source.id);
+    await manager.undoLastSave();
+    assert.deepEqual(hidden(), ['Alpha', 'Alpha', 'Charlie']);
+});
