@@ -86,6 +86,12 @@ class SettingsPage {
         this.sportFollow = new SportFollowSettings(document.getElementById('sport-follow-settings'), { currentUser: () => this.app.currentUser,
             onState: (follows) => { this.menu.set('sport', SettingsMenu.sport(follows)); this.app.pages.search?.followsRead(follows); } });
         document.getElementById('links-back')?.addEventListener('click', () => this.switchTab('providers'));
+        window.matchMedia?.('(max-width: 767px)').addEventListener?.('change', (e) => this.widened(e));
+    }
+
+    /** #557: a phone turned wide while on the menu has a page beside it: the one left last is opened. */
+    widened(e) {
+        if (!e.matches && this.onMenu && this.app.currentPage === 'settings') this.openPath(this.path, 'none');
     }
 
     /** 0182: the backup links of one provider, opened from its card. */
@@ -192,6 +198,7 @@ class SettingsPage {
         const path = SettingsPage.pathFor(tab, panels[0]);
         const moved = path !== this.path;
         this.path = path;
+        this.fromMenu = history === 'push' && !!this.onMenu; // #557: the entry before this one is the menu
         const title = document.getElementById('settings-page-title');
         if (title) title.textContent = pages[tab].label;
         const body = document.getElementById('settings-body');
@@ -202,14 +209,19 @@ class SettingsPage {
     }
 
     /** On a phone the menu and the page take turns; wider, both show and this changes nothing to see. */
-    showMenu(on) { document.getElementById('page-settings')?.classList.toggle('on-menu', on); }
+    showMenu(on) { this.onMenu = on; document.getElementById('page-settings')?.classList.toggle('on-menu', on); }
 
     /** The phone's way back from a page to the menu: the row it came from keeps the focus. */
     openMenu(history = 'push') {
         this.app.status?.hide();
         this.showMenu(true);
         this.menu.load();
-        if (history !== 'none') this.app.setLocation?.('settings', undefined, history);
+        // #557: opened from the menu, the way back is the browser's own, so its Back does not reopen the page just left
+        const back = this.fromMenu && history !== 'none';
+        this.fromMenu = false;
+        if (back) window.history.back();
+        else if (history !== 'none') this.app.setLocation?.('settings', undefined, history);
+        if (this.app.titleFor && typeof document !== 'undefined') document.title = this.app.titleFor('settings');
         [...this.tabs].find(t => t.classList.contains('active'))?.focus({ preventScroll: true });
     }
 
@@ -222,6 +234,8 @@ class SettingsPage {
     openPath(path, history = 'none') {
         if (!path && this.isPhone()) { this.openMenu(history); return; }
         this.switchTab(SettingsPage.PATHS[path] || SettingsPage.PATHS[this.path] || 'sport', { history: 'none' });
+        // #557: an address Settings refuses (unknown, or an admin's) gives way to the one opened
+        if (path && this.path !== path) this.app?.setLocation?.('settings', this.path, 'replace');
     }
 
     /** What the title adds after "Settings": "Channels", "Channel numbers". */
@@ -271,6 +285,8 @@ class SettingsPage {
 
     hide() {
         this.app.status?.hide(); // Status asks the server every 5 s while it is on screen
+        // #557: a pop-up of Settings does not stay over another page
+        document.querySelectorAll?.('dialog[open]').forEach(d => d.close?.());
     }
 }
 

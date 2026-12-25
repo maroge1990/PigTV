@@ -132,3 +132,29 @@ test('#357: Sport cannot refresh and the schedule list cannot be read either: Ca
     assert.deepEqual([h.save().textContent, !!h.save().disabled], ['Cancelling…', true]);
     assert.match(h.body(), /class="popup-error" role="alert">A recording of this is being cancelled\./);
 });
+
+test('#512: a clash is said by how many, never by schedule numbers', async () => {
+    const h = await harness(CANCELLING);
+    h.b.context.API.recordings.schedule = async () => ({ conflictsWith: [12] });
+    await h.p.record('nxt');
+    await h.settle();
+    assert.equal(h.b.context.toasts.at(-1)[0], 'Set to record. It clashes with 1 other recording (see Recordings): one will wait or be missed.');
+    h.b.context.API.recordings.schedule = async () => ({ conflictsWith: [12, 13] });
+    h.p.openRecord('nxt', { pick: true });
+    await h.settle();
+    h.save().click();
+    await h.settle();
+    assert.match(h.b.context.toasts.at(-1)[0], /^Set to record on [^.]+\. It clashes with 2 other recordings \(see Recordings\)/);
+});
+
+test('#400: a cached card that still says Cancelling… is let go once the schedule list says the cancel has ended', async () => {
+    const h = await harness(CANCELLING);
+    h.p.openRecord('nxt', { pick: true });
+    h.save().click();
+    await h.settle();
+    const g = h.p.game('nxt'), ch = g.channels[0];
+    g.recordingCancelling = [{ scheduleId: 9, start: ch.start, end: ch.end }]; // a refresh read it while the POST was out
+    h.state.down = ['/sports/front']; h.state.rows = []; // later refreshes fail; the list says it ended
+    await h.p.refresh(); await h.settle();
+    assert.deepEqual([h.save().textContent, !!h.save().disabled], ['Record game', false]);
+});

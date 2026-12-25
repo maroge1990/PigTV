@@ -266,6 +266,12 @@ app.use('/api', (req, res) => {
     });
 });
 
+// #511: a script or stylesheet that isn't there is missing, not the web app: answered with index.html, the browser saw a
+// syntax error instead of a load error, and the start-up check never heard of it.
+app.use(['/js', '/css'], (req, res) => {
+    res.status(404).type('text').send('Not found');
+});
+
 // SPA fallback - serve index.html for all non-API routes
 // Express 5 path syntax (0137): a named wildcard, where Express 4 took '*'.
 app.get('/{*splat}', (req, res) => {

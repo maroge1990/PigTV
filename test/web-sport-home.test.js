@@ -356,3 +356,17 @@ test('#564 Record another day: a list that never answers asks for a choice befor
     h.p.recordAct('r-on', { getAttribute: () => '1' }, h.p.window.st);
     assert.ok(!record().disabled, 'chosen');
 });
+
+test('#573: an open sessions pop-up is redrawn with each refresh', async () => {
+    const f = answer();
+    f.games = f.games.filter(g => g.id !== 'f1');
+    f.games.push(session('m1', 'Practice 1', NOW + 3 * H), session('m2', 'Qualifying', NOW + DAY));
+    const h = await home({ front: f });
+    h.p.openSessions('m1');
+    const popup = h.popups.at(-1);
+    assert.equal(popup.spec.rows.length, 2);
+    f.games.push(session('m3', 'Race', NOW + 2 * DAY));
+    await h.p.refresh();
+    await settle();
+    assert.deepEqual(popup.labels(), ['Practice 1', 'Qualifying', 'Race']);
+});

@@ -1304,6 +1304,10 @@ paths:
   /api/library/channels:
     get:
       operationId: getLibraryChannels
+      description: >-
+        One page of the visible channels. `revision` changes when a provider update or an administrator's change alters
+        what is listed or its order (not an account's own hidden categories): a client reading every page starts again
+        when a page's differs from the first's.
       tags:
         - Library
       x-pigtv-clients:

@@ -204,3 +204,57 @@ test('a recording-due question replaced by another one is not a decline, and the
     h.player.abandonPrompt();
     await again;
 });
+
+const DUE = { status: 200, body: { scheduleId: 3, message: 'Football is about to record.', startsInSec: 300 } };
+
+test('#508: an answer that could not be sent lets the question come back', async () => {
+    const h = harness({ responses: [DUE, { status: 503, body: {} }, DUE] });
+    const done = h.player.checkConflict();
+    await tick();
+    h.banner().querySelector('.btn-secondary').click(); // Keep watching
+    await done;
+    const again = h.player.checkConflict();
+    await tick();
+    assert.ok(h.banner(), 'asked again');
+    h.player.abandonPrompt();
+    await again;
+});
+
+test('#508: a check answered after the channel changed does not replace the question on screen', async () => {
+    const h = harness({ responses: [DUE] });
+    const done = h.player.checkConflict();
+    h.player._playGeneration++; // another channel is chosen while the check is out
+    const other = h.player.askInPlayer({ message: 'Another device is watching.', confirmLabel: 'Watch here' });
+    await tick();
+    assert.equal(h.banner().querySelector('.player-prompt-message').textContent, 'Another device is watching.');
+    h.banner().querySelector('.btn-primary').click();
+    assert.equal(await other, true);
+    await done;
+});
+
+test('#508: after stopping, playing again is asked again', async () => {
+    const h = harness({ responses: [DUE, DUE] });
+    const done = h.player.checkConflict();
+    await tick();
+    h.banner().querySelector('.btn-primary').click(); // Stop watching
+    await done;
+    h.player.currentUrl = 'u'; h.player.video = { paused: false, pause() {}, load() {}, src: '' };
+    const again = h.player.checkConflict();
+    await tick();
+    assert.ok(h.banner(), 'asked again');
+    h.player.abandonPrompt();
+    await again;
+});
+
+test('#508: an answer the server did not record lets the question come back', async () => {
+    const h = harness({ responses: [DUE, { status: 200, body: { success: false } }, DUE] });
+    const done = h.player.checkConflict();
+    await tick();
+    h.banner().querySelector('.btn-secondary').click();
+    await done;
+    const again = h.player.checkConflict();
+    await tick();
+    assert.ok(h.banner(), 'asked again');
+    h.player.abandonPrompt();
+    await again;
+});

@@ -140,3 +140,8 @@ test('#573 #564 the second press of a double click, landing outside, leaves the 
     await tick();
     assert.equal(answer, false, 'a single press outside still leaves it');
 });
+
+test('#573 long team names leave the pop-up heading room for its date on a small phone (checked in Chromium at 320 x 568)', () => {
+    const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/css/cards.css'), 'utf8');
+    assert.match(css, /\.popup \.ui-dialog-header \{[^}]*max-height: 60dvh/);
+});

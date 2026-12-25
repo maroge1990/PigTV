@@ -264,12 +264,12 @@ test('C-AB: All and the list leave out the categories this account hides, in its
     guide.favorites = new Set(['1:s2']);
     guide.selectedGroup = ''; guide.updateFilteredChannels();
     assert.deepEqual(names(guide), ['1', '3'], 'a channel also listed in a shown category keeps that row');
-    guide.selectedGroup = 'Favorites'; guide.updateFilteredChannels();
+    guide.selectedGroup = '\u0000favourites'; guide.updateFilteredChannels();
     assert.deepEqual(names(guide), ['2']);
     assert.deepEqual(Array.from(guide.categoryItems(), (i) => i.label), ['All channels', 'Favourites', 'Sport', 'News', 'Edit categories…']);
     guide.selectedGroup = 'Shopping'; guide.settleGroup();
     assert.equal(guide.selectedGroup, '', 'a category hidden meanwhile gives way to All');
-    guide.selectedGroup = 'Favorites'; guide.favorites.clear(); guide.settleGroup();
+    guide.selectedGroup = '\u0000favourites'; guide.favorites.clear(); guide.settleGroup();
     assert.equal(guide.selectedGroup, '');
 });
 
@@ -302,4 +302,44 @@ test('the line moves the grid with it only while nobody has moved the grid throu
     assert.equal(guide.scrollContainer.scrollLeft, 150);
     guide.scrollContainer.scrollLeft = 900;
     assert.ok(!guide.followsNow());
+});
+
+test('#564: a phone turned upright whose load of now fails shows the error, never the day chosen before', async () => {
+    let fail = false;
+    const b = browser(), { guide, screen } = b;
+    shown(b, async () => { if (fail) throw new Error('offline'); return true; });
+    await guide.goTo(guide.days()[2].start);
+    const states = [];
+    guide.showLoadError = (err) => states.push(err.message);
+    fail = true; screen.phone = true;
+    guide.onResize();
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(states, ['offline']);
+    assert.equal(guide.jump, null);
+});
+
+test('#564: the day buttons follow the clock while the Guide is open', () => {
+    const b = browser(), { guide } = b;
+    let drawn = 0;
+    guide.drawBand = () => { drawn++; };
+    guide.updateNowIndicator(); // what the minute timer calls
+    assert.equal(drawn, 1);
+});
+
+test('#564: opening the Guide reads the favourites again; a provider category called Favorites is its own', async () => {
+    const b = browser(), { guide, context } = b;
+    vm.runInContext(webSource('js/favouriteStore.js'), context);
+    shown(b);
+    let asked = 0;
+    context.API.library = { ...context.API.library, favourites: async () => { asked++; return [{ sourceId: 1, stableId: 's3', id: '3' }]; }, guideVersion: async () => ({ version: 'v' }) };
+    guide.guideOnScreen = () => true;
+    guide.refreshIfChanged = async () => false;
+    await guide.refreshTick({ arriving: true });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(asked, 1);
+    assert.ok(guide.favorites.has('1:s3'));
+    guide.rows = [channel('1', { groupTitle: 'Favorites' }), channel('2', { groupTitle: 'News' })];
+    guide.categories = [{ sourceId: 1, id: 'f', name: 'Favorites' }];
+    guide.selectedGroup = 'Favorites'; guide.updateFilteredChannels();
+    assert.deepEqual(Array.from(guide.filteredChannels, (c) => c.id), ['1']);
 });

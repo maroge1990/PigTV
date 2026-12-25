@@ -331,6 +331,7 @@ class VideoPlayer {
         // Stop any running transcode session first
         this.stopTranscodeSession();
         this.stopConflictWatch();
+        this._promptedFor = null; // #508: playing again is asked again
 
         if (this.hls) {
             this.hls.destroy();

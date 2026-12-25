@@ -438,6 +438,8 @@ class App {
  * A new script gets its line here (test/web-parts.test.js). If it is app.js itself that is missing, its tag in index.html says so.
  */
 App.FILES = {
+    // #511: live TV needs hls.js, except where the browser plays HLS itself
+    'vendor/hls-1.5.7.min.js': () => window.Hls || document.createElement('video').canPlayType('application/vnd.apple.mpegurl'),
     'icons.js': () => Icons,
     'api.js': () => API,
     'ui.js': () => UI,

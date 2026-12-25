@@ -3,6 +3,8 @@
  */
 
 const API = {
+    keepaliveBytes: 0, // bodies of keepalive requests still on their way
+
     /**
      * Make API request. `{ keepalive: true }` sends it so that it outlives the page (the same sign-in header and JSON
      * body), for a change sent while the page is being left.
@@ -14,14 +16,20 @@ const API = {
                 'Content-Type': 'application/json'
             }
         };
-        // #276: a request sent while the page goes away (a change waiting for its Undo notice) outlives the page.
-        if (keepalive) options.keepalive = true;
-
         if (data) {
             options.body = JSON.stringify(data);
         }
 
-        const response = await API.authFetch(`/api${endpoint}`, options);
+        // #276: a request sent while the page goes away (a change waiting for its Undo notice) outlives the page.
+        // #557: the browser refuses keepalive past 64 KB, counted in bytes across every such request in flight.
+        const bytes = keepalive && options.body ? new TextEncoder().encode(options.body).length : 0;
+        if (keepalive && API.keepaliveBytes + bytes <= 60000) options.keepalive = true;
+        const held = options.keepalive ? bytes : 0;
+
+        API.keepaliveBytes += held;
+        let response;
+        try { response = await API.authFetch(`/api${endpoint}`, options); }
+        finally { API.keepaliveBytes -= held; }
 
         let result;
         const contentType = response.headers.get('content-type');
@@ -136,7 +144,7 @@ const API = {
         // C-AB (1027): every category, the ones this account hides from its Guide too, each with `hidden`: the Guide leaves
         // those out itself; Live TV and the admin pages name every group the full channel feed lists.
         categories: () => API.request('GET', '/library/categories?all=1'),
-        saveCategories: (lists) => API.request('PUT', '/me/guide-categories', lists), // C-AB: { order, hidden }, the whole list
+        saveCategories: (lists) => API.request('PUT', '/me/guide-categories', lists, { keepalive: true }), // C-AB: { order, hidden }, the whole list
         setCategorySport: (sourceId, categoryId, sport) => API.request('PUT', '/library/categories/sport', { sourceId, categoryId, sport }), // 0146 (C-H)
         channels: ({ limit = 200, offset = 0, category = null, search = null } = {}) => {
             const params = [`limit=${limit}`, `offset=${offset}`];
@@ -146,14 +154,20 @@ const API = {
         },
         // Every visible channel, page by page (the route returns at most 200 at a time).
         allChannels: async () => {
-            const first = await API.library.channels({ limit: 200, offset: 0 });
-            const pages = [first];
-            const rest = [];
-            for (let offset = first.channels.length; offset < first.total && first.channels.length > 0; offset += 200) {
-                rest.push(API.library.channels({ limit: 200, offset }));
+            // #490: a list that changed between pages (a provider sync) is read again from the start, a few times at most;
+            // one that never holds still is shown as it was read, each channel once.
+            for (let attempt = 1; ; attempt++) {
+                const first = await API.library.channels({ limit: 200, offset: 0 });
+                const rest = [];
+                for (let offset = first.channels.length; offset < first.total && first.channels.length > 0; offset += 200) {
+                    rest.push(API.library.channels({ limit: 200, offset }));
+                }
+                const pages = [first, ...await Promise.all(rest)];
+                const one = pages.every(p => p.revision === first.revision);
+                if (!one && attempt < 3) continue;
+                const all = pages.flatMap(p => p.channels || []);
+                return one ? all : [...new Map(all.map(c => [`${c.sourceId}:${c.id}`, c])).values()];
             }
-            pages.push(...await Promise.all(rest));
-            return pages.flatMap(p => p.channels || []);
         },
         // 0111: changes when the guide's data (or the build) does; F7 checks it before reloading.
         guideVersion: () => API.request('GET', '/library/guide/version'),
@@ -202,13 +216,13 @@ const API = {
         pagePreferences: () => API.request('GET', '/sports/pages/preferences'),
         catalog: () => API.request('GET', '/sports/catalog'),
         follows: () => API.request('GET', '/sports/follows'),
-        setFollows: (follows) => API.request('PUT', '/sports/follows', follows),
+        setFollows: (follows) => API.request('PUT', '/sports/follows', follows, { keepalive: true }),
         names: (league) => API.request('GET', `/sports/names?league=${encodeURIComponent(league)}`),
         searchNames: (q) => API.request('GET', `/sports/names/search?q=${encodeURIComponent(q)}`), // 1.16.0 (C-U)
         suggestions: () => API.request('GET', '/sports/suggestions'),
         declineSuggestion: (team, league) => API.request('POST', '/sports/suggestions/decline', { team, league }),
         preferences: () => API.request('GET', '/sports/preferences'),
-        savePreferences: (data) => API.request('PUT', '/sports/preferences', data),
+        savePreferences: (data) => API.request('PUT', '/sports/preferences', data, { keepalive: true }),
         categories: () => API.request('GET', '/sports/categories'), // 0147
         follow: () => API.request('GET', '/sports/follow'), // 0148
         preview: () => API.request('GET', '/sports/preview')
@@ -255,7 +269,7 @@ const API = {
     // Settings
     settings: {
         get: () => API.request('GET', '/settings'),
-        update: (data) => API.request('PUT', '/settings', data),
+        update: (data) => API.request('PUT', '/settings', data, { keepalive: true }), // #557: a slow save outlives the tab
         hardware: () => API.request('GET', '/settings/hw-info'),
         detectHardware: () => API.request('POST', '/settings/hw-info/refresh'), // #61: probe again
         testNotification: () => API.request('POST', '/settings/notify-test')
