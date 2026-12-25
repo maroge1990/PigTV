@@ -185,3 +185,45 @@ test('Resume when the channels cannot be loaded says that, not that the channel 
     assert.deepEqual(h.toasts.map(t => t[0]), ['The channels could not be loaded. Try again.']);
     assert.deepEqual(h.navigations, []);
 });
+
+// #659: what is on was said when the channel started and never again, so the bar and the media keys named an old programme.
+test('when a programme ends, the next one is named, with no request; after Stop nothing more is said', async () => {
+    const { context, player, navigator } = harness();
+    let now = 1_000_000, timer = null;
+    context.Date = class extends Date { static now() { return now; } };
+    context.setTimeout = (fn, ms) => { timer = { fn, at: now + ms }; return 1; };
+    context.clearTimeout = () => { timer = null; };
+    const programme = (title, from, to) => ({ title, startMs: from, stopMs: to });
+    context.app.epgGuide = { getProgrammesFor: () => [programme('News', 900_000, 1_060_000), programme('Weather', 1_060_000, 1_120_000), programme('Film', 1_300_000, 1_900_000)] };
+    context.fetch = () => assert.fail('no request');
+    const later = async () => { now = timer.at; const { fn } = timer; timer = null; await fn(); };
+    const said = () => [player._programmeTitle, navigator.mediaSession.metadata.title];
+    Object.assign(player, { _playing: true, currentChannel: SEVEN });
+    await player.fetchEpgData(SEVEN);
+    assert.deepEqual(said(), ['News', 'News']);
+    await later();
+    assert.deepEqual(said(), ['Weather', 'Weather']);
+    await later();
+    assert.deepEqual(said(), ['', 'Seven News'], 'nothing listed for a while: the channel');
+    await later();
+    assert.deepEqual(said(), ['Film', 'Film']);
+    player.stop();
+    await timer?.fn();
+    assert.equal(navigator.mediaSession.metadata, null);
+});
+
+test('before the guide is read, the channel’s own next programme takes over from its now', async () => {
+    const { context, player } = harness();
+    let now = 1000;
+    context.Date = class extends Date { static now() { return now; } };
+    let wait = null;
+    context.setTimeout = (fn, ms) => { wait = { fn, ms }; return 1; };
+    context.clearTimeout = () => {};
+    const channel = { ...SEVEN, now: { title: 'News', startTime: 0, endTime: 5000 }, next: { title: 'Weather', startTime: 5000, endTime: 9000 } };
+    Object.assign(player, { _playing: true, currentChannel: channel });
+    await player.fetchEpgData(channel);
+    assert.equal(player._programmeTitle, 'News');
+    now += wait.ms;
+    await wait.fn();
+    assert.equal(player._programmeTitle, 'Weather');
+});
