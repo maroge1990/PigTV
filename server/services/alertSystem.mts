@@ -1,11 +1,12 @@
 /**
  * App alerts about the server itself (C-AD, release 3), for admins: a provider is down, the disk is nearly full, a
- * subscription ends, the guide or the fixtures are not updating, a device was added, backups fail.
+ * subscription ends, the guide or the fixtures are not updating, a list of channels or a guide is held back or fails for a
+ * day, a group of channels is gone (#679), a device was added, backups fail.
  *
  * Read once a minute from what each part already keeps, so nothing here is called by them; the Settings webhook
  * (notify.mts) goes on beside it. A problem is an episode (`alert_episodes`): told once it has lasted, told as over to
  * whoever was told of it, and said again each day only while a recording is due. An alert goes through Apple, so it never
- * names a provider: "your main TV provider".
+ * names a provider: "your main TV provider". A group that is gone has its name in it.
  */
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -19,7 +20,8 @@ import * as providerRouting from './providerRouting.mts';
 import * as folderHealth from './recordingFolderHealth.mts';
 import { workRoot } from './recordingEpochs.mts';
 import { WARN_AFTER_MS, CRITICAL_AFTER_MS } from './fixtureWatch.mts';
-import { day, tidy } from './alertWords.mts';
+import * as goneGroups from './goneGroups.mts';
+import { day, several, tidy } from './alertWords.mts';
 import type { Fact, Kind, Listeners } from './alerts.mts';
 
 const lazyRequire = createRequire(import.meta.url);
@@ -54,6 +56,16 @@ interface Episode { key: string; kind: string; since: number; text: string; good
 const providers = (): TvSource[] => db.sources.listParsed().filter(s => s.enabled !== false && s.type !== 'epg');
 const which = (s: Pick<TvSource, 'role'> | undefined): string => (s?.role === 'backup' ? 'A backup TV provider' : 'Your main TV provider');
 
+/** What is updated, by its episode's key, with its row in `sync_status` (source:type). A backup's guide is not read. */
+function updating(): { key: string; status: string; what: string }[] {
+    return db.sources.listParsed().filter(s => s.enabled !== false).flatMap(s => {
+        const guide = { key: `updates:guide:${s.id}`, what: 'The TV guide has' };
+        if (s.type === 'epg') return [{ ...guide, status: `${s.id}:all` }];
+        const list = { key: `updates:list:${s.id}`, status: `${s.id}:all`, what: `${which(s)}’s channel list has` };
+        return s.role === 'backup' ? [list] : [list, { ...guide, status: `${s.id}:epg` }];
+    });
+}
+
 /** What each part says is wrong now; null: it cannot tell at the moment, so what was open stays open. By the start of the keys. */
 export const probes: Record<string, (now: number) => Problem[] | null> = {
     provider(now): Problem[] {
@@ -84,6 +96,16 @@ export const probes: Record<string, (now: number) => Problem[] | null> = {
         if (!reach) return null;
         return db.sources.listParsed().filter(s => s.enabled !== false && reach.has(Number(s.id)) && reach.get(Number(s.id))! - now < GUIDE_MS)
             .map(s => ({ key: `guide:${s.id}`, kind: 'dataStale', text: 'The TV guide is not updating and runs out soon. Recording rules see less until it does.' }));
+    },
+    // #679 (Mark, 25 Dec 2026: told after a day). Most of these mend themselves at the next try.
+    updates(): Problem[] {
+        const rows = new Map(sqlite.getDb().prepare<[], { source_id: number; type: string; status: string }>('SELECT source_id, type, status FROM sync_status').all().map(r => [`${r.source_id}:${r.type}`, r.status]));
+        return updating().flatMap(({ key, status, what }) => {
+            const now = rows.get(status);
+            if (now === undefined || now === 'success') return [];
+            return [{ key, kind: 'updates', after: DAY, once: true, unsure: now === 'syncing' ? 'lately' as const : undefined, // being tried
+                text: `${what} not updated for a day: ${now === 'held' ? 'new ones are held back' : 'every try has failed'}. See Settings, Providers.` }];
+        });
     },
     fixtures(now): Problem[] | null {
         if (uptime.ms() < TRIED_MS) return null;
@@ -136,7 +158,7 @@ function newestBackup(now: number): number | null {
 
 /** Said when it is over. None for a part of a problem that goes on. */
 const OVER: [start: string, text: string][] = [['provider:', 'The TV provider that was down works again.'], ['disk:low', 'The server’s disk has room again.'], ['disk:folder', 'The recordings folder has room again.'],
-    ['guide:', 'The TV guide is updating again.'], ['fixtures', 'Sport fixtures are updating again.'], ['backup', 'Backups are being made again.']];
+    ['guide:', 'The TV guide is updating again.'], ['updates:guide:', 'The TV guide is updating again.'], ['updates:list:', 'The channel list is updating again.'], ['fixtures', 'Sport fixtures are updating again.'], ['backup', 'Backups are being made again.']];
 const overText = (key: string): string | null => OVER.find(([start]) => key.startsWith(start))?.[1] ?? null;
 
 // ---- episodes
@@ -191,7 +213,7 @@ function episodes(now: number, admins: string[]): Fact<Item>[] {
         }
         for (const e of own.filter(x => !problems.some(p => p.key === x.key))) {
             const key = `${e.key}:${e.since}:over`, text = problems.some(p => e.key.startsWith(`${p.key}:`)) ? null : overText(e.key); // (the rest of it goes on)
-            const gone = part === 'provider' && !providers().some(s => `provider:${s.id}` === e.key);
+            const gone = (part === 'provider' && !providers().some(s => `provider:${s.id}` === e.key)) || (part === 'updates' && !updating().some(u => u.key === e.key));
             const users = e.over || !text || gone ? [] : toldOf(e).filter(u => admins.includes(u));
             // after a restart nobody knows: open a while for its next fault, then forgotten
             const unknown = part === 'provider' && !seenHere.has(e.key), stale = unknown && e.good !== null && now - e.good >= GAP_MS;
@@ -209,7 +231,7 @@ function episodes(now: number, admins: string[]): Fact<Item>[] {
 }
 
 // ---- the kinds
-const TITLES: Record<string, string> = { providerDown: 'TV provider', diskLow: 'Disk space', subscriptionEnding: 'Subscription ending', dataStale: 'Guide and fixtures', newDevice: 'New device', backupFailed: 'Backups' };
+const TITLES: Record<string, string> = { providerDown: 'TV provider', diskLow: 'Disk space', subscriptionEnding: 'Subscription ending', dataStale: 'Guide and fixtures', updates: 'Channels and guide', newDevice: 'New device', backupFailed: 'Backups' };
 /** All of one shape: fixed sentences, one or several. */
 function kindOf(id: string, still: (i: Item, now: number) => boolean): Kind<Item> {
     return { id, group: 'system', adminOnly: true, mergeMs: 1 /* those of one look */, category: id === 'newDevice' ? 'NEW_DEVICE' : 'SERVER',
@@ -233,6 +255,14 @@ function endings(now: number): Ending[] {
             return { key: `subscription:${r.id}:${r.expiresAt}:${days}`, text: `${which(all.find(s => s.id === r.id))}’s subscription ends on ${day(r.expiresAt)}.`, at: r.expiresAt - days * DAY };
         });
 }
+/** #679: the groups each enabled provider's list lost, those of one update together. */
+function groupsGone(now: number): { key: string; text: string; at: number }[] {
+    return providers().flatMap(s => [...Map.groupBy(goneGroups.lately(store(), Number(s.id), now), g => g.at)].map(([at, groups]) => {
+        const channels = groups.reduce((sum, g) => sum + g.channels, 0), many = groups.length > 1;
+        return { key: `groups:${s.id}:${at}`, at, text: `${many ? `${groups.length} groups` : 'A group'} you show ${many ? 'are' : 'is'} no longer in your TV provider’s list: `
+            + `${several(groups.map(g => `“${tidy(g.name) || 'No name'}”`))}, with ${channels} ${channels === 1 ? 'channel' : 'channels'}${many ? ' in all' : ''}.` };
+    }));
+}
 interface Paired { id: string; name: string | null; created_at: number }
 const newDevices = (now: number): Paired[] => store().prepare<[number], Paired>('SELECT id, name, created_at FROM devices WHERE created_at > ? AND revoked_at IS NULL').all(now - NEWS_MS);
 
@@ -240,6 +270,7 @@ const id = 'system', kinds: Kind[] = [
     kindOf('providerDown', lasting), kindOf('diskLow', lasting),
     kindOf('subscriptionEnding', (i, now) => endings(now).some(e => e.key === i.key)),
     kindOf('dataStale', lasting),
+    kindOf('updates', (i, now) => (i.key.startsWith('groups:') ? groupsGone(now).some(g => g.key === i.key) : lasting(i))),
     kindOf('newDevice', (i, now) => newDevices(now).some(d => `device:${d.id}` === i.key)),
     kindOf('backupFailed', lasting)
 ];
@@ -259,6 +290,7 @@ function facts(now: number, { admins, users }: Listeners): Fact<Item>[] {
     // looked at with nobody to tell too: an admin whose device joins later hears only what is new then
     const out = episodes(now, listening);
     for (const e of endings(now)) out.push({ key: e.key, kind: 'subscriptionEnding', item: { key: e.key, since: now, text: e.text }, users: listening, expiresAt: now + NEWS_MS, at: e.at });
+    for (const g of groupsGone(now)) out.push({ key: g.key, kind: 'updates', item: { key: g.key, since: now, text: g.text }, users: listening, expiresAt: now + NEWS_MS, at: g.at });
     return [...out, ...paired(now, { admins, users })];
 }
 
