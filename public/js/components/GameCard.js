@@ -92,6 +92,8 @@ const GameCard = (() => {
 
     /** A badge drawn in dark ink gets a light disc behind it, or it is lost on the card (its own pixels say which). */
     function checkInk(img) {
+        img.classList.remove('is-dark-ink');
+        if (img.getAttribute('src')?.endsWith('?on=light')) return; // on a light page dark ink reads
         try {
             const canvas = document.createElement('canvas'), size = canvas.width = canvas.height = 24;
             const ctx = canvas.getContext('2d', { willReadFrequently: true });
