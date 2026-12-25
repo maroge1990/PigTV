@@ -657,6 +657,17 @@ export function initSchema(): void {
         );
     `);
 
+    // #654: a browser's sign-in (services/webSignIn.mts). `digest`: of the word the browser holds, never the word.
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS web_sign_ins (
+            digest TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            epoch INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            used_at INTEGER NOT NULL
+        );
+    `);
+
     // Devices
     //
     // A TV cannot reasonably have a password typed into it with a remote, so

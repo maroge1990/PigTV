@@ -18,6 +18,7 @@ import type { Db } from '../db/types.mts';
 import * as alertDevices from './alertDevices.mts';
 import type { PushDevice } from './alertDevices.mts';
 import * as alertGames from './alertGames.mts';
+import * as alertRecorder from './alertRecorder.mts';
 import * as alertRecordings from './alertRecordings.mts';
 import * as alertSystem from './alertSystem.mts';
 import * as deviceAuth from './deviceAuth.mts';
@@ -62,7 +63,7 @@ const sinceOf = (s: Source): string => `since:${s.id}`;
 const REPLACES_MS = 2 * DAY;
 
 const sources: Source[] = [alertGames, alertRecordings, alertSystem];
-const KINDS: Kind[] = sources.flatMap(s => s.kinds);
+const KINDS: Kind[] = [...sources.flatMap(s => s.kinds), ...alertRecorder.kinds];
 const kindOf = new Map(KINDS.map(k => [k.id, k]));
 
 let timer: NodeJS.Timeout | null = null;
@@ -287,7 +288,8 @@ async function look(clock: () => number): Promise<void> {
 
 /** One look, and what it found sent. Never two at once, never throws. */
 function pass(clock: () => number = Date.now): Promise<void> {
-    running ??= look(clock).catch((err: Error) => console.warn('[Alerts] This look failed:', err.message)).finally(() => { running = null; });
+    // the recorder first, and by itself: with a database that cannot be written to the rest of a look fails
+    running ??= alertRecorder.look(clock).catch((err: Error) => console.warn('[Alerts] The recorder was not looked at:', err.message)).then(() => look(clock)).catch((err: Error) => console.warn('[Alerts] This look failed:', err.message)).finally(() => { running = null; });
     return running;
 }
 
@@ -311,6 +313,6 @@ function start(): void {
     timer.unref();
 }
 
-function _reset(): void { paused = null; usedMark = ''; said = ''; prunedAt = 0; }
+function _reset(): void { paused = null; usedMark = ''; said = ''; prunedAt = 0; alertRecorder._reset(); }
 
 export { start, pass, joined, paired, sendTest, available, kindsFor, _reset };

@@ -398,7 +398,7 @@ function userByIdStatement(db: Db): Statement<[number], DataRow> {
 }
 
 /** Tables of one person's own things, some made only when first used. */
-const PERSONAL = ['favorites', 'account_guide_categories', 'account_guide_category_revs', 'recording_positions', 'sports_user_preferences', 'sport_suggestion_no'];
+const PERSONAL = ['favorites', 'account_guide_categories', 'account_guide_category_revs', 'recording_positions', 'sports_user_preferences', 'sport_suggestion_no', 'web_sign_ins'];
 
 export const users = {
   async getAll(): Promise<User[]> {

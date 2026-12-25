@@ -1209,3 +1209,11 @@ reviews.
   in the UK; competitions with no one home, or one not broadcast in English, stay as they were.
 - **Consequence:** an unknown country is no preference, never a refusal. Every game is booked as before first; its booking then moves to the home
   broadcast if that shows the game live and costs no booking, and back if a later one needs the room. One a viewer chose stays. Such recordings are longer, with the build-up.
+
+### D-102. The web stays signed in until 7 days unused (25 Dec 2026; Mark)
+
+- **Context:** a web sign-in ended 24 hours after it was made, mid-programme too (#654), and signing out did not end it on the server.
+- **Choice:** Mark: 7 days unused (over 30, and over 24 hours as it was). Claude: the server keeps each sign-in (`webSignIn.mts`,
+  a digest only), so the browser's token never has to be renewed and signing out ends it at once
+  (with a database that cannot be written to, only until the server restarts).
+- **Consequence:** a step back to an older server signs the web out once. Paired devices keep their year.

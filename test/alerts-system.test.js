@@ -217,7 +217,7 @@ test('only admins are told, and only they have the switches', async () => {
     await pass(NOW + MIN);
     assert.equal(asked.length, 1);
     assert.ok(!alerts.kindsFor(anna).some(k => k.group === 'system'));
-    assert.deepEqual(alerts.kindsFor(mark).filter(k => k.group === 'system').map(k => k.id), ['providerDown', 'diskLow', 'subscriptionEnding', 'dataStale', 'newDevice', 'backupFailed']);
+    assert.deepEqual(alerts.kindsFor(mark).filter(k => k.group === 'system').map(k => k.id), ['providerDown', 'diskLow', 'subscriptionEnding', 'dataStale', 'newDevice', 'backupFailed', 'recorderOff']);
 });
 
 test('a problem that lasts is said again each day only while a recording is due', async () => {

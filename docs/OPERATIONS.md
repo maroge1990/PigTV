@@ -38,6 +38,8 @@ take it back if the game returns to its first time. Stop the container, then put
 `docker run --rm -v /mnt/disk1/appdata/pigtv/data:/app/data --entrypoint node <the 4.20.x image> server/tools/unmoveBookings.mts`
 (it prints each one). A game that is still at its new time must then be booked again by hand.
 
+Rolling back below 4.27.0 (web sign-ins kept on the server): everyone signs in again on the web, once. Paired devices are not affected.
+
 Rolling back to 4.25.3 or older while a device is being paired: a code approved but not yet collected gives that device a sign-in
 that does not work. Wait ten minutes after the last pairing, or pair it again afterwards.
 
@@ -276,6 +278,9 @@ the previous image first):
    If `OK to restore` does not appear, do nothing more: the live database was not touched; delete `restore.db` and try
    an older backup.
 5. Start the container and check the log and the Status page. Write down the folder name (`echo "$R"`).
+
+**Web sign-ins after a restore.** One that was signed out after the backup was made, and used in the seven days before the restore, is good
+again. To end them all: change the password, or before the start `docker run --rm -v /mnt/disk1/appdata/pigtv/data:/app/data --entrypoint node <image> -e "new (require('better-sqlite3'))('/app/data/content.db').exec('DELETE FROM web_sign_ins')"`.
 
 **Recordings after a restore.** The list is as old as the backup; the files on the share are as they were. So:
 - A recording made after the backup keeps its file on the share, but is not in the list, and PigTV cannot add it back. Play it from the share.

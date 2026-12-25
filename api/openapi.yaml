@@ -326,7 +326,7 @@ paths:
   /api/auth/logout:
     post:
       operationId: postAuthLogout
-      summary: Sign out (the client drops its token)
+      summary: Sign out (ends the password sign-in whose token is sent; a paired device's stays)
       tags:
         - Auth
       x-pigtv-clients:
@@ -10360,8 +10360,7 @@ components:
     bearer:
       type: http
       scheme: bearer
-      bearerFormat: JWT
-      description: The token from /api/auth/login or device pairing
+      description: The token from /api/auth/login or device pairing (opaque)
     tokenQuery:
       type: apiKey
       in: query

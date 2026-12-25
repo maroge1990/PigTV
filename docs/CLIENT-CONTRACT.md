@@ -221,6 +221,10 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
 - **What accounts and settings accept (#655).** A new or changed user name is kept without spaces around it and has 1 to 64
   characters (one from before keeps working); a taken name is **409**, an unknown user **404**. `PUT /api/settings` saves nothing
   and answers **400** `{error}`, a sentence for the person, when a value is not one the setting can have.
+- **How long a sign-in lasts (#654, D-102).** The `token` of `POST /api/auth/login` and `/setup` lasts while it is used, on any
+  request or stream, and gets **401** after 7 days unused, or once `POST /api/auth/logout` was sent with it (made or ended while the
+  server's database could not be written to, it lasts a day at most, or can be good again after a restart). Nothing renews it: keep
+  the one token. (It lasted 24 hours; one from an older server still does.) A paired device's token is as before, a year.
 - **A new password ends that user's sign-ins** (1137): every browser token and paired device of theirs gets **401** from the
   next request (its devices show as revoked), as for a revoked device. Tokens are opaque: the claim behind this is the server's.
 - **`X-PigTV-Client`** (0363, #19; Apple 84 sends it on every API request, pairing included):
@@ -2052,6 +2056,7 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 | `dataStale` | The guide runs out within 36 hours, or fixtures a recording rule needs are a day old, and once more, as critical, at three days; when they update again | | `SERVER` |
 | `newDevice` | A device was paired, by anyone; not to that device itself, whose own changes to the switches and quiet hours do not count for it | | `NEW_DEVICE` |
 | `backupFailed` | Two nights without a database backup; when there is one | | `SERVER` |
+| `recorderOff` | The recorder could not start and has been off for 10 minutes, booked recordings or not; when it runs again | | `SERVER` |
 
 - The payload: `aps.alert` `{ title, body }`, `thread-id` = the group, `category` (the app's buttons), `interruption-level`
   (`time-sensitive` only for Remind me and a clash within the hour), and `pigtv`: `{ kind, scheduleId, recordingId? }` or `{ kind, gameId, badges? }` for one (the server's own: `{ kind }`), `{ kind, count }`
@@ -2087,4 +2092,5 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
   says how it is in the morning. A game put off is told as on again whenever it gets a new day. `recordingReady` about a game takes the place of that game's own alert.
 - The server's own alerts never name a provider ("Your main TV provider"). Only an admin's `kinds` have them. A problem is said
   once, its end (once it has held for 10 minutes) once to who was told of it, the same one again once its end was told, else no sooner
-  than two hours later, and again each day it lasts only while a recording is due within a day.
+  than two hours later, and again each day it lasts only while a recording is due within a day. `recorderOff` is remembered only while the
+  server runs (its cause is a database that cannot be written to): once a run, also to a device that registers meanwhile.
