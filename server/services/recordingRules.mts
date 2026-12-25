@@ -633,7 +633,7 @@ function remove(id: number | string): { cancelled: number } | null {
 
 let running: Promise<Made[]> | null = null;
 let lastRun = 0, retries = 0;
-/** By rule: the games starting within about a day that the last pass that could read its guide found no airing for. */
+/** By rule: the games starting within a day or so that the last pass that could read its guide found no airing for. */
 let unlisted = new Map<number, string[]>();
 /** Those of them that are still not booked, nor were (a viewer may have said no), with who made the rule: for the app's alert (alertNoChannel). */
 function unlistedGames(): { gameId: string; createdBy: number | null }[] {

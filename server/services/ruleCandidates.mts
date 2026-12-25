@@ -85,7 +85,7 @@ export interface Pass { guide?: Promise<Guide>; ahead?: officialGames.OfficialGa
     /** The games each rule (by id) follows and has no showing still to come of: a join of one is its booking too (recordingRules.shareJoins). */
     onAir?: Map<number, string[]>;
     /** By rule: the games it wants that start soon, listed or not (recordingRules.unlistedGames). */ soon?: Map<number, string[]> }
-const SOON_MS = 26 * 3600e3;
+const SOON_MS = 32 * 3600e3; // past the earliest alertNoChannel tells one: 6 pm the day before a game late at night
 /** Of a team's and a one-game rule: a whole competition has games no channel shows every week. */
 const note = (pass: Pass, rule: Rule, games: officialGames.OfficialGame[], now: number): void => {
     (pass.soon ??= new Map()).set(rule.id, games.filter(g => g.start > now && g.start < now + SOON_MS && g.startKnown && !officialGames.isOff(g.state)).map(g => g.id));
