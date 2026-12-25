@@ -226,7 +226,7 @@ const API = {
         anyUnmatched: () => API.request('GET', '/epg/unmatched?limit=1'), // is there one at all
         searchChannels: (search) => API.request('GET', `/epg/channels?search=${encodeURIComponent(search)}`),
         mappings: () => API.request('GET', '/epg/mappings'),
-        setMapping: (sourceId, channelId, tvgId) => API.request('PUT', '/epg/mapping', { sourceId, channelId, tvgId }),
+        setMapping: ({ sourceId, id, stableId, name }, tvgId) => API.request('PUT', '/epg/mapping', { sourceId, channelId: id, stableId, name, tvgId }),
         // R10: map every clearly-matched channel at once (preview, apply as a batch, undo a batch).
         autoMapPreview: () => API.request('GET', '/epg/auto-map'),
         autoMapApply: () => API.request('POST', '/epg/auto-map', {}),

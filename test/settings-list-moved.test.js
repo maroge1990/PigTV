@@ -1,0 +1,186 @@
+const { test, before, beforeEach, after } = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const vm = require('node:vm');
+const { once } = require('node:events');
+const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
+const { loadUi } = require('./helpers/webUi');
+const { webSource } = require('./helpers/webSource');
+const { settingsSource, newSettingsPage } = require('./helpers/settingsPage');
+
+// #656: a Settings page left open while a provider update moves its list. The real panels (Manage content, Channel numbers,
+// EPG matching) against the real routes and a real M3U sync. An M3U channel's id is its line, so on the old code a save
+// from the page landed on the channel now at that line: hiding Delta hid Charlie.
+const sandbox = serverSandbox('list-moved');
+process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
+process.env.PIGTV_DB_BACKUPS = '0';
+process.chdir(sandbox);
+const load = p => require(path.join(sandbox, 'server', p));
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
+const sync = load('services/syncService.mts').default;
+
+const NAMES = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo'];
+const BASE = NAMES.map((name, i) => [name, 'News', 101 + i]);
+const HEADING = ['##### NEWS #####', 'News', null]; // a line without an address has no identity
+let source, server, base, token;
+
+async function syncWith(channels) {
+    const text = ['#EXTM3U', ...channels.flatMap(([name, group, id]) => [`#EXTINF:-1 tvg-id="" group-title="${group}",${name}`,
+        id === null ? 'http://p.invalid/' : `http://p.invalid/live/u/p/${id}.ts`])].join('\n');
+    const original = global.fetch;
+    global.fetch = async () => new Response(text);
+    try { await sync.syncSource(source.id); } finally { global.fetch = original; }
+}
+
+before(async () => {
+    token = auth.generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
+    source = await db.sources.create({ type: 'm3u', name: 'Household', url: 'http://p.invalid/list.m3u' });
+    const app = express();
+    app.use(express.json());
+    app.use('/api/auth', load('routes/auth.mts').default); // configures the jwt strategy
+    app.use('/api/sources', load('routes/sources.mts').default);
+    app.use('/api/channels', auth.requireAuth, load('routes/channels.mts').default);
+    app.use('/api/lineup', load('routes/lineup.mts').default);
+    app.use('/api/epg', load('routes/epg.mts').default);
+    server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    base = `http://127.0.0.1:${server.address().port}`;
+});
+beforeEach(async () => {
+    await syncWith(BASE);
+    const d = sqlite.getDb();
+    d.prepare('UPDATE playlist_items SET is_hidden = 0').run();
+    d.prepare('DELETE FROM hidden_channels').run();
+});
+after(() => {
+    server?.closeAllConnections?.();
+    server?.close();
+    try { sqlite.getDb().close(); } catch { /* already closed */ }
+    removeSandbox(sandbox);
+});
+
+/** The page's own scripts, talking to the test's server. */
+function page() {
+    const elements = {};
+    const el = (id) => (elements[id] ||= { id, innerHTML: '', textContent: '', value: '', disabled: false, hidden: false,
+        classList: { toggle() {}, add() {}, remove() {} }, addEventListener() {}, querySelectorAll: () => [], querySelector: () => null });
+    const context = vm.createContext({
+        console: { ...console, log() {}, warn() {}, error() {} }, setTimeout: () => 0, clearTimeout() {}, CSS: { escape: s => s }, Icons: { chevronDown: '' },
+        localStorage: { getItem: () => token, setItem() {}, removeItem() {} }, confirm: () => true,
+        document: { getElementById: (id) => (id === 'content-new-groups' ? null : el(id)), querySelectorAll: () => [], querySelector: () => null },
+        fetch: (url, options = {}) => fetch(base + url, { ...options, headers: { ...options.headers, Authorization: `Bearer ${token}` } })
+    });
+    context.window = context;
+    loadUi(context);
+    vm.runInContext(`${webSource('js/api.js')}\nwindow.API = API;`, context);
+    vm.runInContext(webSource('js/components/SourceManager.js'), context);
+    vm.runInContext(settingsSource(), context);
+    return { context, elements, settings: newSettingsPage(context) };
+}
+async function manageContent() {
+    const p = page();
+    const manager = new p.context.SourceManager();
+    await manager.loadContentTree(source.id);
+    /** Press the box of the nth channel called `name`. */
+    const tick = (name, visible, nth = 0) => {
+        const item = manager.treeData.groups.flatMap(g => g.items).filter(i => i.name === name)[nth];
+        manager.toggleVisibility({ dataset: { type: item.type, id: item.id }, checked: visible, closest: () => null });
+    };
+    return { ...p, manager, tick };
+}
+const hidden = () => sqlite.getDb().prepare(`SELECT name FROM playlist_items WHERE source_id = ? AND is_hidden = 1 ORDER BY sort_order`).all(source.id).map(r => r.name);
+const pending = (manager) => [...manager.unsavedTicks()].length;
+
+test('Manage content hides the channel that was unticked, wherever the list has it now, and Undo shows it again', async () => {
+    const { manager, tick } = await manageContent();
+    await syncWith([['New', 'News', 100], ...BASE]);
+    tick('Delta', false);
+    await manager.saveContentChanges();
+    assert.deepEqual(hidden(), ['Delta']);
+    await syncWith([...BASE].reverse());
+    await manager.undoLastSave();
+    assert.deepEqual(hidden(), []);
+});
+
+test('Manage content tells two copies of a channel in one group apart, and a line without an address by its name', async () => {
+    const list = [HEADING, ['Alpha', 'News', 101], ['Alpha', 'News', 101], ['Bravo', 'News', 102]];
+    await syncWith(list);
+    const { manager, tick } = await manageContent();
+    await syncWith([['New', 'News', 100], ...list]);
+    tick('Alpha', false, 1);
+    tick(HEADING[0], false);
+    await manager.saveContentChanges();
+    const rows = sqlite.getDb().prepare('SELECT name, is_hidden FROM playlist_items WHERE source_id = ? ORDER BY sort_order').all(source.id);
+    assert.deepEqual(rows.map(r => `${r.name}:${r.is_hidden}`), ['New:0', '##### NEWS #####:1', 'Alpha:0', 'Alpha:1', 'Bravo:0']);
+});
+
+test('a channel ticked in Manage content that the provider dropped: nothing is changed, the list is read again, the other ticks stay', async () => {
+    const { context, manager, tick } = await manageContent();
+    await syncWith([['New', 'News', 100], ...BASE.filter(([name]) => name !== 'Delta')]);
+    tick('Delta', false);
+    tick('Echo', false);
+    await manager.saveContentChanges();
+    assert.deepEqual(hidden(), [], 'all or nothing');
+    assert.match(context.toasts.at(-1)[0], /changed its channel list/);
+    assert.deepEqual(Array.from(manager.treeData.groups.flatMap(g => g.items), i => i.name), ['New', 'Alpha', 'Bravo', 'Charlie', 'Echo']);
+    assert.equal(pending(manager), 1);
+    await manager.saveContentChanges();
+    assert.deepEqual(hidden(), ['Echo']);
+});
+
+const numbers = () => Object.fromEntries(sqlite.getDb().prepare(`SELECT p.name, n.number FROM playlist_items p JOIN channel_numbers n
+    ON n.source_id = p.source_id AND n.channel_key = COALESCE(p.stable_id, p.item_id) WHERE p.source_id = ?`).all(source.id).map(r => [r.name, r.number]));
+
+test('Channel numbers gives the number to the channel it was typed for; one that is gone changes nothing and keeps the other', async () => {
+    const { settings, elements } = page();
+    const lineup = settings.lineup;
+    Object.assign(lineup, { lineupEdits: new Map(), lineupQuery: '' });
+    await lineup.loadLineup();
+    const type = (name, number) => lineup.editLineupNumber(lineup.lineupKey(lineup.lineup.find(r => r.name === name)), number);
+    await syncWith([['New', 'News', 100], ...BASE]);
+    type('Delta', '777');
+    await lineup.saveLineup();
+    assert.equal(numbers().Delta, 777);
+    assert.equal(numbers().Charlie === 777, false);
+
+    await syncWith(BASE.filter(([name]) => name !== 'Bravo'));
+    type('Bravo', '801');
+    type('Echo', '802');
+    await lineup.saveLineup();
+    assert.notEqual(numbers().Echo, 802, 'all or nothing');
+    assert.match(elements['lineup-status'].textContent, /changed its channel list/);
+    assert.deepEqual([...lineup.lineupEdits.values()], ['802']);
+    await lineup.saveLineup();
+    assert.equal(numbers().Echo, 802);
+});
+
+test('EPG matching maps, and unmaps, the channel that was pressed', async () => {
+    const { settings, elements } = page();
+    const epg = settings.epgMatching;
+    Object.assign(epg, { epgUnmatched: [], epgMappings: [], epgFilter: '', epgSelected: null, epgSearchResults: [] });
+    await epg.loadEpgMatching();
+    const mapped = () => sqlite.getDb().prepare(`SELECT p.name FROM epg_mappings m JOIN playlist_items p ON p.source_id = m.source_id AND p.stable_id = m.channel_key`).all().map(r => r.name);
+    const keyOf = (list, name) => epg.epgKey(list.find(r => r.name === name));
+    await syncWith([['New', 'News', 100], ...BASE]);
+    await epg.mapEpgChannel(keyOf(epg.epgUnmatched, 'Delta'), 'delta.au');
+    assert.deepEqual(mapped(), ['Delta']);
+    await syncWith(BASE);
+    await epg.mapEpgChannel(keyOf(epg.epgMappings, 'Delta'), null);
+    assert.deepEqual(mapped(), []);
+    await syncWith(BASE.slice(1));
+    await epg.mapEpgChannel(keyOf(epg.epgUnmatched, 'Alpha'), 'alpha.au');
+    assert.match(elements['epg-match-status'].textContent, /changed its channel list/);
+    assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM epg_mappings').get().n, 0);
+});
+
+test('an admin script that names only the position still works', async () => {
+    const post = (url, body, method = 'POST') => fetch(base + url, { method, body: JSON.stringify(body), headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` } });
+    const id = sqlite.getDb().prepare(`SELECT item_id FROM playlist_items WHERE name = 'Bravo'`).get().item_id;
+    assert.equal((await post('/api/channels/hide/bulk', { items: [{ sourceId: source.id, itemType: 'channel', itemId: id }] })).status, 200);
+    assert.deepEqual(hidden(), ['Bravo']);
+    assert.equal((await post('/api/lineup/numbers', { numbers: [{ sourceId: source.id, id, number: 900 }] }, 'PUT')).status, 200);
+    assert.equal(numbers().Bravo, 900);
+});
