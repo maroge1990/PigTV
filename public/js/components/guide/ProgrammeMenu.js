@@ -84,7 +84,7 @@ Object.assign(EpgGuide.prototype, {
         if (onAir) {
             actions['modal-watch'] = () => {
                 close();
-                return this.playChannel(data.channelName, data.channelId, data.sourceId);
+                return this.playChannel(data.channelName, data.channelId, data.sourceId, data.stableId);
             };
         }
         if (scheduled) {
