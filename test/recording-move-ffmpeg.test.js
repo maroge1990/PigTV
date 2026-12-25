@@ -43,6 +43,10 @@ before(async () => {
         assert.equal(r.status, 0, r.stderr);
         data[name] = fs.readFileSync(file);
     }
+    const radio = path.join(sandbox, 'radio.ts');
+    const made = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'anoisesrc=amplitude=0.2:sample_rate=48000', '-t', String(SEC), '-c:a', 'aac', '-ac', '2', '-muxrate', '300k', '-f', 'mpegts', radio], { encoding: 'utf8' });
+    assert.equal(made.status, 0, made.stderr);
+    data.radio = fs.readFileSync(radio);
     server = http.createServer((req, res) => {
         const p = req.url.slice(1), kind = sends[p];
         asked[p] = (asked[p] || 0) + 1;
@@ -157,6 +161,13 @@ test('a good stream is kept, and nobody else is asked', { skip }, async () => {
     const lookAt = () => engine._activeEntry(s.id).lookAt;
     await engine.tick();
     await until(() => lookAt() > Date.now() + 50000, 'looked at, and good for a minute');
+    assert.deepEqual([asked.copy0, parts(s), rowOf(s).error], [undefined, 1, null]);
+});
+
+test('radio, which never has a picture, is kept too: no copy is opened for it', { skip }, async () => {
+    const s = await onMain(['radio'], true, 'radio');
+    await engine.tick();
+    await until(() => engine._activeEntry(s.id).lookAt > Date.now() + 50000, 'looked at, and good for a minute');
     assert.deepEqual([asked.copy0, parts(s), rowOf(s).error], [undefined, 1, null]);
 });
 

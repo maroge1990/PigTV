@@ -110,16 +110,20 @@ async function formatOfRecording(workDir: string): Promise<string> {
 
 /** The format of what an epoch records; '' when that cannot be read. */
 async function formatIn(epochDir: string): Promise<string> {
+    return formatOf(await codecsIn(epochDir));
+}
+async function codecsIn(epochDir: string): Promise<media.Codecs> {
     const [piece] = newestPieces(epochDir);
-    return piece ? formatOf(await media.nativeTools.codecs(piece)) : '';
+    return piece ? media.nativeTools.codecs(piece) : {};
 }
 
 /** What is wrong with the newest seconds an epoch recorded; null when nothing, undefined when that cannot be said (now). */
 async function wrongWith(epochDir: string, format: string): Promise<string | null | undefined> {
-    const pieces = newestPieces(epochDir, tuning.seconds), has = pieces.length ? await formatIn(epochDir) : '';
+    const pieces = newestPieces(epochDir, tuning.seconds), codecs = pieces.length ? await codecsIn(epochDir) : {}, has = formatOf(codecs);
     if (!has) return undefined;
     if (has !== format) return `is in another format (${has}, not ${format})`;
-    const lacking = await checks.lacks(pieces, tuning.seconds, tuning.checkMs);
+    // In the recording's format and without a picture: it is a channel that never had one (radio).
+    const lacking = await checks.lacks(pieces, tuning.seconds, tuning.checkMs, { seen: Boolean(codecs.video) });
     return lacking ? `has ${lacking}` : lacking;
 }
 
