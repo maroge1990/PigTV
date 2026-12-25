@@ -1,0 +1,246 @@
+From cd9d475983f5837bc4c2f9d74c20741c8347107e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:23:02 +0000
+Subject: [PATCH 3/7] Sport: a Record that fails after the screen has changed
+ is told, not dropped
+
+From a game's hold menu or the Upcoming list. It still never closes or replaces a pop-up opened meanwhile.
+
+Refs maroge1990/PigTV#618
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnWCRqFJgFJQ6pvk24W
+---
+ .../SportUI/DetailComponents+SportUI.swift    | 12 +++---
+ PigKit/Sources/SportUI/SportGameCard.swift    | 28 ++++++++++--
+ PigKit/Sources/SportUI/SportHomePage.swift    |  3 +-
+ .../Sources/SportUI/SportScheduleViews.swift  | 12 +++---
+ PigTVTests/SportHoldMenuTests.swift           | 43 ++++++++++++++++++-
+ 5 files changed, 80 insertions(+), 18 deletions(-)
+
+diff --git a/PigKit/Sources/SportUI/DetailComponents+SportUI.swift b/PigKit/Sources/SportUI/DetailComponents+SportUI.swift
+index ebdf7b85..bbf4a8dd 100644
+--- a/PigKit/Sources/SportUI/DetailComponents+SportUI.swift
++++ b/PigKit/Sources/SportUI/DetailComponents+SportUI.swift
+@@ -237,10 +237,10 @@ extension View {
+     @ViewBuilder
+     package func detailCover<Item: Identifiable, Page: View>(item: Binding<Item?>, @ViewBuilder page: @escaping (Item) -> Page) -> some View {
+         #if os(tvOS)
+-        fullScreenCover(item: item, content: page)
++        fullScreenCover(item: item) { page($0).pigCountsAsUp() }
+             .onReceive(NotificationCenter.default.publisher(for: .pigCloseCovers)) { _ in item.wrappedValue = nil }
+         #else
+-        sheet(item: item) { page($0).pigPopUpOverPage() }
++        sheet(item: item) { page($0).pigPopUpOverPage().pigCountsAsUp() }
+             .onReceive(NotificationCenter.default.publisher(for: .pigCloseCovers)) { _ in item.wrappedValue = nil }
+         #endif
+     }
+@@ -251,10 +251,10 @@ extension View {
+     package func detailCover<Item: Identifiable, Page: View>(item: Binding<Item?>, onDismiss: @escaping () -> Void,
+                                                      @ViewBuilder page: @escaping (Item) -> Page) -> some View {
+         #if os(tvOS)
+-        fullScreenCover(item: item, onDismiss: onDismiss, content: page)
++        fullScreenCover(item: item, onDismiss: onDismiss) { page($0).pigCountsAsUp() }
+             .onReceive(NotificationCenter.default.publisher(for: .pigCloseCovers)) { _ in item.wrappedValue = nil }
+         #else
+-        sheet(item: item, onDismiss: onDismiss) { page($0).pigPopUpOverPage() }
++        sheet(item: item, onDismiss: onDismiss) { page($0).pigPopUpOverPage().pigCountsAsUp() }
+             .onReceive(NotificationCenter.default.publisher(for: .pigCloseCovers)) { _ in item.wrappedValue = nil }
+         #endif
+     }
+@@ -263,10 +263,10 @@ extension View {
+     package func detailCover<Page: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil,
+                                  @ViewBuilder page: @escaping () -> Page) -> some View {
+         #if os(tvOS)
+-        fullScreenCover(isPresented: isPresented, onDismiss: onDismiss, content: page)
++        fullScreenCover(isPresented: isPresented, onDismiss: onDismiss) { page().pigCountsAsUp() }
+             .onReceive(NotificationCenter.default.publisher(for: .pigCloseCovers)) { _ in isPresented.wrappedValue = false }
+         #else
+-        sheet(isPresented: isPresented, onDismiss: onDismiss) { page().pigPopUpOverPage() }
++        sheet(isPresented: isPresented, onDismiss: onDismiss) { page().pigPopUpOverPage().pigCountsAsUp() }
+             .onReceive(NotificationCenter.default.publisher(for: .pigCloseCovers)) { _ in isPresented.wrappedValue = false }
+         #endif
+     }
+diff --git a/PigKit/Sources/SportUI/SportGameCard.swift b/PigKit/Sources/SportUI/SportGameCard.swift
+index 00011842..42914034 100644
+--- a/PigKit/Sources/SportUI/SportGameCard.swift
++++ b/PigKit/Sources/SportUI/SportGameCard.swift
+@@ -80,7 +80,11 @@ final package class SportRecordFlow: ObservableObject {
+                     // Signed out or switched meanwhile (#357): no page for a session that has gone. #452 (Codex R2,
+                     // medium): nor over (or in place of) a pop-up opened or closed since the press.
+                     guard SportRecordFlow.lateFailureShows(pressed: pressed, presenter: app.presenter, browse: browse, current: app.browse,
+-                                                           pages: pages, pagesPressed: pagesPressed) else { return }
++                                                           pages: pages, pagesPressed: pagesPressed) else {
++                        await SportRecordFlow.tellLate(event.title, browse.actionError ?? "The recording could not be scheduled.",
++                                                       app: app, browse: browse, pages: pages)
++                        return
++                    }
+                     app.record(event, game: game, error: browse.actionError ?? "The recording could not be scheduled.", card: card)
+                     return
+                 }
+@@ -92,7 +96,11 @@ final package class SportRecordFlow: ObservableObject {
+                 guard await browse.addRule(rule) else {
+                     // #452 (Codex R2, medium): the same session, with nothing opened or closed since the press.
+                     guard SportRecordFlow.lateFailureShows(pressed: pressed, presenter: app.presenter, browse: browse, current: app.browse,
+-                                                           pages: pages, pagesPressed: pagesPressed) else { return }
++                                                           pages: pages, pagesPressed: pagesPressed) else {
++                        await SportRecordFlow.tellLate("Every \(team) game", browse.actionError ?? "The rule could not be added.",
++                                                       app: app, browse: browse, pages: pages)
++                        return
++                    }
+                     app.record(event, game: game, team: team, error: browse.actionError ?? "The rule could not be added.", card: card)
+                     return
+                 }
+@@ -105,8 +113,8 @@ final package class SportRecordFlow: ObservableObject {
+     /// #452 (Codex R2, medium): a hold menu's quick Record (or the iPhone's team rule) that failed opens the Record page
+     /// with its error only while the context it was pressed in still owns the screen: the same session (not signed out
+     /// or switched, #357), and nothing put up, closed or swapped by the app presenter since the press (`pressed`, its
+-    /// `generation` then). Else the failure is dropped: it never closes or queues behind a newer pop-up (another game's
+-    /// Record card opened meanwhile, whose choices would be lost).
++    /// `generation` then). Else it opens nothing: it never closes or queues behind a newer pop-up (another game's Record
++    /// card opened meanwhile, whose choices would be lost). #618: it is told in a line instead (`tellLate`).
+     /// #452 (Codex fix check): nor once the screen's sport presenter (`pages`) has opened, closed or replaced its channel
+     /// picker since the press (`pagesPressed`, its `generation` then): the iPhone's Watch another channel, up now or gone.
+     package static func lateFailureShows(pressed: Int, presenter: AppPresenter, browse: BrowseModel, current: BrowseModel?,
+@@ -115,6 +123,18 @@ final package class SportRecordFlow: ObservableObject {
+         guard pages?.generation == pagesPressed else { return false }
+         return presenter.generation == pressed
+     }
++
++    /// #618: a failure whose page may no longer open is still told: a line at the foot of the screen, naming the game,
++    /// once nothing is over it (`AppPresenter.tell`; the screen's sport presenter's page, `pages`, is waited for here). A
++    /// session that has ended says nothing (#357).
++    package static func tellLate(_ title: String, _ error: String, app: AppModel, browse: BrowseModel, pages: SportPresenter?,
++                                 every: Duration = .milliseconds(250)) async {
++        while let pages, pages.presented != nil, !browse.isRetired, app.browse === browse {
++            do { try await Task.sleep(for: every) } catch { return }
++        }
++        guard !browse.isRetired, app.browse === browse else { return }
++        app.presenter.tell("\(title): \(error)")
++    }
+ }
+ 
+ extension View {
+diff --git a/PigKit/Sources/SportUI/SportHomePage.swift b/PigKit/Sources/SportUI/SportHomePage.swift
+index cea7e5d6..4588930f 100644
+--- a/PigKit/Sources/SportUI/SportHomePage.swift
++++ b/PigKit/Sources/SportUI/SportHomePage.swift
+@@ -888,8 +888,9 @@ struct SportHomePage: View {
+                                              failureThen: { action in
+                                                  // #452 (Codex R1, high): only this opening, with nothing over it.
+                                                  guard SportUpcomingLateFailure.shows(opening: owner, current: list, presenter: app.presenter,
+-                                                                                      sportPageUp: presenter?.presented != nil) else { return }
++                                                                                      sportPageUp: presenter?.presented != nil) else { return false }
+                                                  action()
++                                                 return true
+                                              }) { action in
+                 guard list?.list == .comingUp, list?.generation == owner else { return }
+                 pendingMenu = action
+diff --git a/PigKit/Sources/SportUI/SportScheduleViews.swift b/PigKit/Sources/SportUI/SportScheduleViews.swift
+index 79e722b5..4cb95795 100644
+--- a/PigKit/Sources/SportUI/SportScheduleViews.swift
++++ b/PigKit/Sources/SportUI/SportScheduleViews.swift
+@@ -189,8 +189,8 @@ struct SportUpcomingCard: View {
+     var menuThen: (@MainActor (SportScheduleRules.Place, @escaping @MainActor () -> Void) -> Void)? = nil
+     /// #452 (Codex R1, high): a session's Record that failed after its answer came in: the Record pop-up with the error
+     /// runs only while this opening of the list is still up with nothing over it (`SportUpcomingLateFailure`), so a late
+-    /// answer never closes or replaces a newer pop-up. Nil: the error is dropped.
+-    var failureThen: (@MainActor (@escaping @MainActor () -> Void) -> Void)? = nil
++    /// answer never closes or replaces a newer pop-up. False (or nil here): not shown, so it is told in a line (#618).
++    var failureThen: (@MainActor (@escaping @MainActor () -> Void) -> Bool)? = nil
+     @Environment(\.sportPresenter) private var presenter
+     /// Lasts while the pop-up is open (a new opening starts on Following, every filter cleared; one coming back after a
+     /// hold-menu action where it was).
+@@ -218,7 +218,7 @@ struct SportUpcomingCard: View {
+     init(app: AppModel, browse: BrowseModel, front: SportFront, frontAt: Date?, labels: [String: String], flow: SportRecordFlow,
+          arriveAt: String? = nil, resume: SportScheduleRules.Place? = nil,
+          menuThen: (@MainActor (SportScheduleRules.Place, @escaping @MainActor () -> Void) -> Void)? = nil,
+-         failureThen: (@MainActor (@escaping @MainActor () -> Void) -> Void)? = nil,
++         failureThen: (@MainActor (@escaping @MainActor () -> Void) -> Bool)? = nil,
+          closeThen: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void) {
+         self.app = app
+         self.browse = browse
+@@ -817,7 +817,7 @@ struct SportUpcomingCard: View {
+             return
+         }
+         let request = found.request, event = found.event, game = found.game, id = session.id
+-        let failureThen = failureThen
++        let failureThen = failureThen, pages = presenter
+         busy.insert(id)
+         Task {
+             let made = await browse.record(request, airing: airing, before: nil, after: nil, keepsBooking: true)
+@@ -828,7 +828,9 @@ struct SportUpcomingCard: View {
+             // #452 (1.20.1): the Record pop-up with its error opens over the list, which stays.
+             // #452 (Codex R1, high): only through this opening of the list, and only with nothing over it: the answer can
+             // come after the viewer closed Upcoming and opened another Record card, which it must never close.
+-            failureThen? { app.record(event, game: game, error: error) }
++            // #618: else it is told in a line, over nothing.
++            let shown = failureThen? { app.record(event, game: game, error: error) } ?? false
++            if !shown { await SportRecordFlow.tellLate(event.title, error, app: app, browse: browse, pages: pages) }
+         }
+     }
+ }
+diff --git a/PigTVTests/SportHoldMenuTests.swift b/PigTVTests/SportHoldMenuTests.swift
+index 56b3ad36..da4a391c 100644
+--- a/PigTVTests/SportHoldMenuTests.swift
++++ b/PigTVTests/SportHoldMenuTests.swift
+@@ -230,7 +230,8 @@ final class SportHoldMenuTests: XCTestCase {
+                                                       presenter: AppPresenter(), sportPageUp: false))
+         // The card's failure goes through the gate, never straight to `app.record`.
+         let upcoming = try SourceFiles.text("SportScheduleViews.swift")
+-        XCTAssertTrue(upcoming.contains("failureThen? { app.record(event, game: game, error: error) }"))
++        XCTAssertTrue(upcoming.contains("let shown = failureThen? { app.record(event, game: game, error: error) } ?? false"))
++        XCTAssertTrue(upcoming.contains("if !shown { await SportRecordFlow.tellLate(event.title, error,"), "#618: else it is told")
+         let home = try SourceFiles.text("SportHomePage.swift")
+         XCTAssertTrue(home.contains("guard SportUpcomingLateFailure.shows(opening: owner, current: list, presenter: app.presenter,"))
+     }
+@@ -322,7 +323,45 @@ final class SportHoldMenuTests: XCTestCase {
+                                                        browse: browse, current: browse))
+         let flow = try SourceFiles.text("SportGameCard.swift")
+         XCTAssertTrue(flow.contains("let pagesPressed = pages?.generation"))
+-        XCTAssertEqual(flow.components(separatedBy: "pages: pages, pagesPressed: pagesPressed) else { return }").count - 1, 2)
++        XCTAssertEqual(flow.components(separatedBy: "pages: pages, pagesPressed: pagesPressed) else {\n                        await SportRecordFlow.tellLate(").count - 1, 2,
++                       "#618: both are told instead of dropped")
++    }
++
++    /// #618: a hold menu's Record that failed after another game's Record card opened: the card stays, and once it has gone
++    /// the failure is told, naming its game. Fails before: the failure was dropped, so the game looked booked.
++    func testALateFailureIsToldOnceTheNewerCardHasGone() async throws {
++        let app = AppModel()
++        app.injectHomeFixture()
++        let browse = try XCTUnwrap(app.browse)
++        let newer = recordCard("Lions v Hawks", channel: "fox-new")
++        app.presenter.present(.record(newer))
++        await SportRecordFlow.tellLate("Swans v Cats", "The recording could not be scheduled.", app: app, browse: browse, pages: nil)
++        XCTAssertEqual(app.presenter.presented?.id, AppPresentation.record(newer).id, "the newer card stays")
++        XCTAssertNil(app.presenter.queued)
++        XCTAssertNil(app.presenter.notice, "nothing over it")
++        app.presenter.hostSet(nil)
++        app.presenter.didDismiss()
++        XCTAssertEqual(app.presenter.notice?.text, "Swans v Cats: The recording could not be scheduled.")
++    }
++
++    /// #618: the screen's own sport page (Choose quality) is waited for too, and an ended session says nothing.
++    func testALateFailureWaitsForTheSportPageAndNeverOutlivesItsSession() async throws {
++        let app = AppModel()
++        app.injectHomeFixture()
++        let browse = try XCTUnwrap(app.browse)
++        let pages = SportPresenter(app: app)
++        pages.open(SportEvent(id: "e2", title: "Lions v Hawks", league: "AFL", startTime: 1, endTime: 2, channels: []), .channels)
++        let telling = Task { await SportRecordFlow.tellLate("Swans v Cats", "No.", app: app, browse: browse, pages: pages, every: .milliseconds(10)) }
++        try await Task.sleep(for: .milliseconds(100))
++        XCTAssertNil(app.presenter.notice, "the picker is up")
++        pages.presented = nil
++        await telling.value
++        XCTAssertEqual(app.presenter.notice?.text, "Swans v Cats: No.")
++        app.presenter.endSession()
++        XCTAssertNil(app.presenter.notice, "gone with its session")
++        browse.retirePrivateCaches()
++        await SportRecordFlow.tellLate("Swans v Cats", "No.", app: app, browse: browse, pages: nil)
++        XCTAssertNil(app.presenter.notice, "an ended session says nothing")
+     }
+ 
+     /// Fails before the 1.19.0 Codex R1 fix (medium): the held row reached only the Apple TV's focus code, so on the iPad
+-- 
+2.43.0
+

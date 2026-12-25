@@ -1,0 +1,576 @@
+From 4492e8edaf938690f7e862cd65f8d59acd2c9b16 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:31:12 +0000
+Subject: [PATCH 5/7] Recordings: a redraw no longer matches every recording
+ with the games again
+
+The page drew all of it at every move of the remote. Each recording's game, teams and card, and each booking's teams, are
+now worked out once, and again only when that recording, the Sport data or the leagues' names change. On a Linux computer,
+200 recordings and 150 games: 840 ms before, 42 ms for the first draw, under 0.1 ms for the next ones. Not measured on an
+Apple TV.
+
+Refs maroge1990/PigTV#619
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnWCRqFJgFJQ6pvk24W
+---
+ .../RecordingsUI/RecordedMatches.swift        | 118 +++++++++++++
+ .../Sources/RecordingsUI/RecordedPage.swift   |  84 ++++-----
+ .../RecordingsUI/ScheduledSection.swift       |  13 +-
+ PigTVTests/RecordedMatchesTests.swift         | 166 ++++++++++++++++++
+ PigTVTests/RecordedRulesTests.swift           |   2 +-
+ 5 files changed, 338 insertions(+), 45 deletions(-)
+ create mode 100644 PigKit/Sources/RecordingsUI/RecordedMatches.swift
+ create mode 100644 PigTVTests/RecordedMatchesTests.swift
+
+diff --git a/PigKit/Sources/RecordingsUI/RecordedMatches.swift b/PigKit/Sources/RecordingsUI/RecordedMatches.swift
+new file mode 100644
+index 00000000..1413e810
+--- /dev/null
++++ b/PigKit/Sources/RecordingsUI/RecordedMatches.swift
+@@ -0,0 +1,118 @@
++import PigBase
++import PlayerUI
++import SportCore
++
++/// #619: what the Recordings pages work out of a recording or a booking from the Sport data loaded (its game, its teams, its
++/// league), kept between draws. The Apple TV's page draws again at every move of the remote, and matching two hundred
++/// recordings with the games takes longer than a frame. Each row's answer is worked out once, and again only when that row,
++/// the Sport data or the leagues' names change. Not observed: the page that owns it is drawn again by what it reads.
++@MainActor
++final class RecordedMatches<Item: Identifiable & Equatable, Value> {
++    private var front: SportFront?
++    private var labels: [String: String] = [:]
++    private var entries: [Item.ID: (item: Item, value: Value)] = [:]
++    private var keptKnown: [RecordTeam]?
++    private var keptNames: [[RecordingTeams.Name]]?
++    /// How many answers were worked out (tests).
++    private(set) var worked = 0
++
++    /// The Sport data the answers are for: another one drops them all. Unchanged, the arrays share their storage, so the
++    /// comparison ends at once.
++    func use(front: SportFront?, labels: [String: String]) {
++        guard front != self.front || labels != self.labels else { return }
++        self.front = front
++        self.labels = labels
++        keptKnown = nil
++        keptNames = nil
++        entries = [:]
++    }
++
++    /// Every team the Sport data has a logo for (`RecordingTeams.known`).
++    var known: [RecordTeam] {
++        if let keptKnown { return keptKnown }
++        let all = RecordingTeams.known(games: front?.games ?? [], follows: front?.follows ?? [])
++        keptKnown = all
++        return all
++    }
++
++    /// Its games' names, ready to compare (`RecordingsTV.names`).
++    var names: [[RecordingTeams.Name]] {
++        if let keptNames { return keptNames }
++        let all = RecordingsTV.names(front?.games ?? [])
++        keptNames = all
++        return all
++    }
++
++    /// `item`'s answer: the one kept, or `make`'s.
++    func value(_ item: Item, _ make: (Item) -> Value) -> Value {
++        if let kept = entries[item.id], kept.item == item { return kept.value }
++        let value = make(item)
++        worked += 1
++        #if DEBUG
++        RecordedPageMatches.workedForTesting += 1
++        #endif
++        entries[item.id] = (item, value)
++        return value
++    }
++
++    /// These are listed now: once most of the answers kept are of others, those go.
++    func keep(_ items: [Item]) {
++        guard entries.count > 2 * items.count + 32 else { return }
++        let ids = Set(items.map(\.id))
++        entries = entries.filter { ids.contains($0.key) }
++    }
++}
++
++/// A recording as the Sport data loaded knows it: what the library filters and groups by, and its game.
++struct RecordedMatch {
++    let facts: RecordedRules.Facts
++    let game: SportsGame?
++
++    /// `names`: the front page's games' (`RecordingsTV.names`), made once for all the recordings.
++    static func make(_ item: Recording, front: SportFront?, labels: [String: String], names: [[RecordingTeams.Name]]) -> RecordedMatch {
++        let games = front?.games ?? []
++        let follows = front?.follows.map(\.name) ?? []
++        let game = RecordingsTV.game(for: item, in: games, names: names)
++        // Its teams' names only, so no logos are looked up; from its own game, as every other was tried for `game`. (A
++        // linked game without two sides says nothing of the title's, so there the others are tried.)
++        let candidates = game.map { $0.competitors.count == 2 ? [$0] : games } ?? []
++        let teams = RecordingTeams.match(item, games: candidates)?.map(\.name) ?? []
++        // #460: the recording's own league and sport (server 3.15.0) once the front page no longer has its game.
++        let own = RecordedRules.ownLeague(item)
++        let league = game?.league ?? own.league
++        var facts = RecordedRules.Facts()
++        facts.isSport = item.gameId != nil || game != nil || RecordingTeams.sides(item.title) != nil || own.league != nil || own.sport != nil
++        facts.league = league.map { SportLabels.label($0, in: labels) }
++        facts.sport = RecordedRules.sport(league: league, own: own.sport, front: front) // #460 Codex R1
++        facts.teams = teams
++        facts.followed = game?.followed == true
++            || teams.contains { team in follows.contains { RecordingTeams.same(team, $0) || RecordingTeams.same($0, team) } }
++        return RecordedMatch(facts: facts, game: game)
++    }
++}
++
++/// The Recordings page's: its recordings (the library's, and those that failed), what their pop-ups' headers show, their
++/// cards, and its missed bookings.
++@MainActor
++final class RecordedPageMatches {
++    let recordings = RecordedMatches<Recording, RecordedMatch>()
++    let looks = RecordedMatches<Recording, RecordedLook>()
++    let cards = RecordedMatches<RecordedRules.Tile, RecordedRules.HubCard>()
++    let bookings = RecordedMatches<ScheduledRecording, BookingLook>()
++
++    #if DEBUG
++    /// Every page's draws, and the answers they worked out (tests: a draw that changes nothing works nothing out).
++    static var drawsForTesting = 0
++    static var workedForTesting = 0
++    #endif
++
++    func use(front: SportFront?, labels: [String: String]) {
++        #if DEBUG
++        Self.drawsForTesting += 1
++        #endif
++        recordings.use(front: front, labels: labels)
++        looks.use(front: front, labels: labels)
++        cards.use(front: front, labels: labels)
++        bookings.use(front: front, labels: labels)
++    }
++}
+diff --git a/PigKit/Sources/RecordingsUI/RecordedPage.swift b/PigKit/Sources/RecordingsUI/RecordedPage.swift
+index 1b79af7c..ba4266da 100644
+--- a/PigKit/Sources/RecordingsUI/RecordedPage.swift
++++ b/PigKit/Sources/RecordingsUI/RecordedPage.swift
+@@ -199,6 +199,8 @@ struct RecordedPage<Other: View>: View {
+     @State private var askingReview = false
+     @State private var gate = RecordedRules.HoldGate()
+     @State private var watchPress: UUID?
++    /// #619: each recording's game, teams and card, kept between draws.
++    @State private var matches = RecordedPageMatches()
+     /// Mac gate (1.18.1): the last library card focused (a pop-up holds focus while its Delete runs), and the card to
+     /// focus once the Undo toast, which takes focus, has gone.
+     @State private var lastCard: String?
+@@ -234,34 +236,24 @@ struct RecordedPage<Other: View>: View {
+     // MARK: What the page reads
+ 
+     private var front: SportFront? { sport.front }
+-    private var games: [SportsGame] { front?.games ?? [] }
+-    private var known: [RecordTeam] { RecordingTeams.known(games: games, follows: front?.follows ?? []) }
+ 
++    /// What the Sport data says of each recording listed, from `matches` (#619: this runs at every draw).
+     private func factsTable() -> [Int: RecordedRules.Facts] {
+-        let follows = front?.follows.map(\.name) ?? []
+-        let labels = model.sportFront.labels
+-        let games = games, known = known
+-        var table: [Int: RecordedRules.Facts] = [:]
++        let front = front, labels = sport.labels
++        matches.use(front: front, labels: labels)
+         let failed = attention.compactMap { item -> Recording? in
+             if case .recording(let value) = item { return value }
+             return nil
+         }
+-        for item in shelf + failed {
+-            let game = RecordingsTV.game(for: item, in: games)
+-            let teams = RecordingTeams.match(item, games: games, known: known)?.map(\.name) ?? []
+-            // #460: the recording's own league and sport (server 3.15.0) once the front page no longer has its game.
+-            let own = RecordedRules.ownLeague(item)
+-            let league = game?.league ?? own.league
+-            var facts = RecordedRules.Facts()
+-            facts.isSport = RecordingsTV.isSport(item, games: games) || own.league != nil || own.sport != nil
+-            facts.league = league.map { SportLabels.label($0, in: labels) }
+-            facts.sport = RecordedRules.sport(league: league, own: own.sport, front: front) // #460 Codex R1
+-            facts.teams = teams
+-            facts.followed = game?.followed == true
+-                || teams.contains { team in follows.contains { RecordingTeams.same(team, $0) || RecordingTeams.same($0, team) } }
+-            table[item.id] = facts
+-        }
+-        return table
++        let listed = shelf + failed
++        matches.recordings.keep(listed)
++        matches.looks.keep(listed)
++        return Dictionary(listed.map { ($0.id, match($0).facts) }, uniquingKeysWith: { _, last in last })
++    }
++
++    private func match(_ item: Recording) -> RecordedMatch {
++        let front = front, labels = sport.labels, names = matches.recordings.names
++        return matches.recordings.value(item) { RecordedMatch.make($0, front: front, labels: labels, names: names) }
+     }
+ 
+     private func progress(_ item: Recording) -> RecordingProgress { model.progress(for: item) }
+@@ -292,12 +284,18 @@ struct RecordedPage<Other: View>: View {
+         navigation.section = next
+     }
+ 
+-    private func look(_ item: Recording, facts: RecordedRules.Facts) -> RecordedLook {
+-        let card = SportHomeRules.catchUpCard(item, front: front, labels: model.sportFront.labels)
+-        let game = RecordingsTV.game(for: item, in: games)
++    private func look(_ item: Recording) -> RecordedLook {
++        let match = match(item)
++        var look = matches.looks.value(item) { self.look($0, match: match) }
++        look.day = item.started.map { RecordingsTV.date(of: $0, now: Date()) } // Today becomes Yesterday: never kept
++        return look
++    }
++
++    private func look(_ item: Recording, match: RecordedMatch) -> RecordedLook {
++        let card = SportHomeRules.catchUpCard(item, front: front, labels: sport.labels)
++        let game = match.game, facts = match.facts
+         let follows = front?.follows.map(\.name) ?? []
+         var look = RecordedLook(title: item.title)
+-        look.day = item.started.map { RecordingsTV.date(of: $0, now: Date()) }
+         look.isSport = facts.isSport
+         look.followed = facts.followed
+         look.league = game?.league ?? card.league // #460: the recording's own league once the game has gone
+@@ -318,8 +316,8 @@ struct RecordedPage<Other: View>: View {
+         return look
+     }
+ 
+-    private func groupLook(_ tile: RecordedRules.Tile, facts: RecordedRules.Facts) -> RecordedLook {
+-        var look = look(tile.lead, facts: facts)
++    private func groupLook(_ tile: RecordedRules.Tile) -> RecordedLook {
++        var look = look(tile.lead)
+         if tile.kind == .event {
+             look.title = look.sides.count == 2 ? look.title : RecordedRules.title(tile)
+         }
+@@ -333,6 +331,7 @@ struct RecordedPage<Other: View>: View {
+         let table = factsTable()
+         let facts: (Recording) -> RecordedRules.Facts = { table[$0.id] ?? .none }
+         let tiles = RecordedRules.tiles(shelf, facts: facts)
++        let _ = matches.cards.keep(tiles)
+         let filter = RecordedRules.normalized(navigation.recordedFilter, tiles: tiles, facts: facts, progress: progress)
+         let library = RecordedRules.filtered(tiles, filter, facts: facts, progress: progress)
+         let entries = LibraryEntry.merged(library, attention: filter.isActive ? [] : attention, sort: filter.sort)
+@@ -585,7 +584,7 @@ struct RecordedPage<Other: View>: View {
+             RecordedPhoneHeading(title: "Continue watching", count: items.count)
+             ForEach(shown) { item in
+                 let tile = RecordedRules.Tile(id: RecordedRules.tileID(.single, key: String(item.id)), kind: .single, parts: [item])
+-                cardButton(tile, id: "c:" + tile.id, look: look(item, facts: facts(item)), metrics: layout.metrics, facts: facts,
++                cardButton(tile, id: "c:" + tile.id, look: look(item), metrics: layout.metrics, facts: facts,
+                            selectTile: RecordedRules.tile(containing: item.id, in: tiles))
+             }
+             if items.count > RecordedPhoneMetrics.continueShown {
+@@ -616,8 +615,7 @@ struct RecordedPage<Other: View>: View {
+                     ForEach(entries) { entry in
+                         switch entry {
+                         case .tile(let tile):
+-                            let lead = facts(tile.lead)
+-                            cardButton(tile, id: "l:" + tile.id, look: tile.isGroup ? groupLook(tile, facts: lead) : look(tile.lead, facts: lead),
++                            cardButton(tile, id: "l:" + tile.id, look: tile.isGroup ? groupLook(tile) : look(tile.lead),
+                                        metrics: layout.metrics, facts: facts)
+                         case .attention(let item):
+                             attentionButton(item, id: "l:" + entry.id, metrics: layout.metrics, facts: facts)
+@@ -732,7 +730,7 @@ struct RecordedPage<Other: View>: View {
+                 LazyHStack(alignment: .top, spacing: RecordedLayout.gap) {
+                     ForEach(items) { item in
+                         let tile = RecordedRules.Tile(id: RecordedRules.tileID(.single, key: String(item.id)), kind: .single, parts: [item])
+-                        cardButton(tile, id: "c:" + tile.id, look: look(item, facts: facts(item)),
++                        cardButton(tile, id: "c:" + tile.id, look: look(item),
+                                    metrics: layout.continueMetrics, facts: facts,
+                                    selectTile: RecordedRules.tile(containing: item.id, in: tiles))
+                     }
+@@ -769,8 +767,7 @@ struct RecordedPage<Other: View>: View {
+                     ForEach(entries) { entry in
+                         switch entry {
+                         case .tile(let tile):
+-                            let lead = facts(tile.lead)
+-                            cardButton(tile, id: "l:" + tile.id, look: tile.isGroup ? groupLook(tile, facts: lead) : look(tile.lead, facts: lead),
++                            cardButton(tile, id: "l:" + tile.id, look: tile.isGroup ? groupLook(tile) : look(tile.lead),
+                                        metrics: metrics, facts: facts)
+                         case .attention(let item):
+                             attentionButton(item, id: "l:" + entry.id, metrics: metrics, facts: facts)
+@@ -793,8 +790,11 @@ struct RecordedPage<Other: View>: View {
+         let selected: Bool? = selecting ? selection.contains(tile) : nil
+         let lead = facts(tile.lead)
+         // #460 (Board H, H1): the Sport hub's card, from the recording's own league and colours.
+-        let card = RecordedRules.hubCard(tile, state: state, isSport: lead.isSport, followed: lead.followed, front: front,
+-                                         labels: model.sportFront.labels, progress: progress)
++        let front = front, labels = sport.labels
++        let card = matches.cards.value(tile) { tile in
++            RecordedRules.hubCard(tile, state: state, isSport: lead.isSport, followed: lead.followed, front: front,
++                                  labels: labels, progress: progress)
++        }
+         return Button {
+             guard gate.pressed(at: Date()) else { return }
+             if selecting { selection.toggle(tile) } else { press(tile, look: look) }
+@@ -817,14 +817,16 @@ struct RecordedPage<Other: View>: View {
+ 
+     // MARK: Missed and failed (#416)
+ 
+-    private func attentionLook(_ item: AttentionItem, facts: (Recording) -> RecordedRules.Facts) -> RecordedLook {
++    private func attentionLook(_ item: AttentionItem) -> RecordedLook {
+         switch item {
+         case .recording(let value):
+-            var look = look(value, facts: facts(value))
++            var look = look(value)
+             if look.logo == nil, !look.isSport { look.logo = value.image ?? value.channel_logo }
+             return look
+         case .schedule(let value):
+-            var look = BookingLook.make(value, front: front, labels: model.sportFront.labels).header(title: value.title)
++            let front = front, labels = sport.labels, known = matches.bookings.known
++            var look = matches.bookings.value(value) { BookingLook.make($0, front: front, labels: labels, known: known) }
++                .header(title: value.title)
+             if look.competition == nil { look.competition = value.channel_name }
+             if look.logo == nil { look.logo = value.image }
+             return look
+@@ -833,7 +835,7 @@ struct RecordedPage<Other: View>: View {
+ 
+     private func attentionButton(_ item: AttentionItem, id: String, metrics: SportHomeCardMetrics,
+                                  facts: @escaping (Recording) -> RecordedRules.Facts) -> some View {
+-        let look = attentionLook(item, facts: facts)
++        let look = attentionLook(item)
+         let day = item.date.map { RecordingsTV.date(of: $0, now: Date()) }
+         return Button {
+             watchPress = nil
+@@ -1047,7 +1049,7 @@ struct RecordedPage<Other: View>: View {
+         switch panel {
+         case .group(let id):
+             if let tile = tiles.first(where: { $0.id == id }) {
+-                let look = groupLook(tile, facts: facts(tile.lead))
++                let look = groupLook(tile)
+                 RecordedGroupPanel(tile: tile, look: look, meta: groupMeta(tile, look: look),
+                                    names: RecordedRules.partNames(tile), progress: progress, client: model.client,
+                                    press: { index in
+diff --git a/PigKit/Sources/RecordingsUI/ScheduledSection.swift b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+index 1a3fe589..a5ca2ebc 100644
+--- a/PigKit/Sources/RecordingsUI/ScheduledSection.swift
++++ b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+@@ -58,10 +58,10 @@ struct BookingLook {
+     var showsBadges: Bool { sides.count == 2 && sides.contains { $0.logo != nil } }
+ 
+     /// A booking as the Sport data shows it (the Scheduled rows, and #416: a missed one's card).
+-    static func make(_ item: ScheduledRecording, front: SportFront?, labels: [String: String]) -> BookingLook {
++    /// `known`: every team with a logo (`RecordingTeams.known`), worked out once for all the rows.
++    static func make(_ item: ScheduledRecording, front: SportFront?, labels: [String: String], known: [RecordTeam]) -> BookingLook {
+         let games = front?.games ?? []
+         let follows = front?.follows.map(\.name) ?? []
+-        let known = RecordingTeams.known(games: games, follows: front?.follows ?? [])
+         let game = item.game.flatMap { id in games.first { $0.id == id } }
+         var look = BookingLook()
+         look.league = game?.league
+@@ -135,6 +135,9 @@ struct RecordingsScheduledSection: View {
+     @FocusState private var focus: String?
+     #endif
+ 
++    /// #619: each booking's teams, kept between draws.
++    @State private var matches = RecordedMatches<ScheduledRecording, BookingLook>()
++
+     private var store: RecordingsStore { model.recordingStore }
+     private var state: PageState {
+         model.recordingsState(isEmpty: bookings.isEmpty, failure: PageWords.scheduledFailed)
+@@ -142,6 +145,7 @@ struct RecordingsScheduledSection: View {
+ 
+     var body: some View {
+         let days = ScheduledRules.days(bookings, now: Date())
++        let _ = matches.keep(bookings)
+         Group {
+             switch state {
+             case .loading:
+@@ -214,7 +218,10 @@ struct RecordingsScheduledSection: View {
+     // MARK: A row
+ 
+     private func bookingLook(_ item: ScheduledRecording) -> BookingLook {
+-        BookingLook.make(item, front: sport.front, labels: sport.labels)
++        let front = sport.front, labels = sport.labels
++        matches.use(front: front, labels: labels)
++        let known = matches.known
++        return matches.value(item) { BookingLook.make($0, front: front, labels: labels, known: known) }
+     }
+ 
+     private func row(_ item: ScheduledRecording) -> some View {
+diff --git a/PigTVTests/RecordedMatchesTests.swift b/PigTVTests/RecordedMatchesTests.swift
+new file mode 100644
+index 00000000..0e09f806
+--- /dev/null
++++ b/PigTVTests/RecordedMatchesTests.swift
+@@ -0,0 +1,166 @@
++import SwiftUI
++import XCTest
++@testable import PigBase
++@testable import PigKit
++@testable import PigState
++@testable import PlayerUI
++@testable import RecordingsCore
++@testable import RecordingsUI
++@testable import SportCore
++@testable import SportUI
++
++/// #619: the Recordings page works out each recording's game and teams once, not at every draw (on the Apple TV every move
++/// of the remote is one): again only for a recording that changed, or when the Sport data did.
++@MainActor
++final class RecordedMatchesTests: XCTestCase {
++    private var screen: HostedScreen?
++
++    override func tearDown() async throws {
++        screen?.close()
++        screen = nil
++    }
++
++    private static let teams = ["Collingwood", "Carlton", "Arsenal", "Real Madrid", "Manchester City", "Liverpool", "Jets",
++                                "Arizona Cardinals", "Melbourne Storm", "São Paulo", "Celtics", "Lakers", "Brisbane Lions"]
++
++    /// The fixture's front page with `count` games between those teams, one in five followed.
++    private func front(games count: Int, title: String = "Packers v Bears") throws -> SportFront {
++        var page = try XCTUnwrap(JSONSerialization.jsonObject(with: Fixture.data("sport-front-0381.json")) as? [String: Any])
++        let base = try XCTUnwrap((page["games"] as? [[String: Any]])?.first)
++        let teams = Self.teams
++        page["games"] = (0..<count).map { index -> [String: Any] in
++            var game = base
++            game["id"] = "g\(index)"
++            game["title"] = title
++            game["league"] = ["NFL", "EPL", "AFL"][index % 3]
++            game["followed"] = index % 5 == 0
++            let sides = [teams[index % teams.count], teams[(index * 7 + 3) % teams.count]]
++            game["competitors"] = sides.enumerated().map { ["id": "\($0.offset)", "name": $0.element, "logo": "/api/logo/\(index)-\($0.offset)"] }
++            if index % 11 == 10 { game["competitors"] = [[String: Any]]() } // an event with no two sides
++            return game
++        }
++        return try JSONDecoder().decode(SportFront.self, from: JSONSerialization.data(withJSONObject: page))
++    }
++
++    /// Every kind: a linked game, a title naming two sides, one whose game has gone, the server's teams, a programme.
++    private func recordings(_ count: Int) throws -> [Recording] {
++        let teams = Self.teams
++        let rows = (0..<count).map { index -> [String: Any] in
++            let a = teams[index % teams.count], b = teams[(index * 5 + 1) % teams.count]
++            var row: [String: Any] = ["id": index, "title": "EPL: \(a) v \(b) · Round 3", "status": "completed",
++                                      "started_at": 1_797_076_800_000.0 - Double(index) * 2.1e7, "duration_sec": 7200]
++            switch index % 6 {
++            case 0: row["title"] = "Programme \(index)"
++            case 1: row["gameId"] = "g\(index % 40)"
++            case 2: row["gameId"] = "gone\(index)"; row["league"] = "EPL"; row["sport"] = "Football"
++            case 3: row["teams"] = ["home": ["name": a, "logo": "/api/logo/x"], "away": ["name": b, "logo": "/api/logo/y"]]
++            case 4: row["title"] = "Saturday Footy"; row["gameId"] = "g\(index % 40)"
++            default: break
++            }
++            return row
++        }
++        return try JSONDecoder().decode([Recording].self, from: JSONSerialization.data(withJSONObject: rows))
++    }
++
++    /// What the page worked out at every draw before.
++    private func before(_ item: Recording, front: SportFront, labels: [String: String]) -> RecordedRules.Facts {
++        let games = front.games, follows = front.follows.map(\.name)
++        let game = RecordingsTV.game(for: item, in: games)
++        let teams = RecordingTeams.match(item, games: games, known: RecordingTeams.known(games: games, follows: front.follows))?.map(\.name) ?? []
++        let own = RecordedRules.ownLeague(item)
++        let league = game?.league ?? own.league
++        var facts = RecordedRules.Facts()
++        facts.isSport = RecordingsTV.isSport(item, games: games) || own.league != nil || own.sport != nil
++        facts.league = league.map { SportLabels.label($0, in: labels) }
++        facts.sport = RecordedRules.sport(league: league, own: own.sport, front: front)
++        facts.teams = teams
++        facts.followed = game?.followed == true
++            || teams.contains { team in follows.contains { RecordingTeams.same(team, $0) || RecordingTeams.same($0, team) } }
++        return facts
++    }
++
++    private func draw(_ matches: RecordedMatches<Recording, RecordedMatch>, _ items: [Recording], _ front: SportFront?,
++                      labels: [String: String] = [:]) -> [RecordedMatch] {
++        matches.use(front: front, labels: labels)
++        matches.keep(items)
++        let names = matches.names
++        return items.map { matches.value($0) { RecordedMatch.make($0, front: front, labels: labels, names: names) } }
++    }
++
++    func testTheAnswersAreTheSameAsBefore() throws {
++        let front = try front(games: 45), items = try recordings(90), labels = ["EPL": "Premier League"]
++        let matches = RecordedMatches<Recording, RecordedMatch>()
++        for (item, match) in zip(items, draw(matches, items, front, labels: labels)) {
++            XCTAssertEqual(match.facts, before(item, front: front, labels: labels), "\(item.id) \(item.title)")
++            XCTAssertEqual(match.game, RecordingsTV.game(for: item, in: front.games), "\(item.id) \(item.title)")
++        }
++        XCTAssertTrue(matches.names.count == 45 && draw(matches, items, nil).allSatisfy { $0.game == nil }, "no Sport data yet")
++    }
++
++    func testOnlyWhatChangedIsWorkedOutAgain() throws {
++        let page = try front(games: 20)
++        var items = try recordings(30)
++        let matches = RecordedMatches<Recording, RecordedMatch>()
++        _ = draw(matches, items, page)
++        XCTAssertEqual(matches.worked, 30)
++        _ = draw(matches, items, page)
++        _ = draw(matches, items, try front(games: 20))
++        XCTAssertEqual(matches.worked, 30, "the same recordings and the same games, read again: nothing")
++        items[4] = RecordingActions.toggled(items[4], to: RecordingWatchedBody(position_sec: 0, watched: true))
++        _ = draw(matches, items, page)
++        XCTAssertEqual(matches.worked, 31, "the recording that changed")
++        _ = draw(matches, items, try front(games: 21))
++        XCTAssertEqual(matches.worked, 61, "a new game: all of them")
++        _ = draw(matches, items, try front(games: 21), labels: ["EPL": "Premier League"])
++        XCTAssertEqual(matches.worked, 91, "the leagues' names")
++    }
++
++    /// The budget is wide (a loaded simulator); before, 200 recordings and 150 games took far longer than it at every draw.
++    func testADrawOfTwoHundredRecordingsIsWithinItsBudget() throws {
++        let front = try front(games: 150), items = try recordings(200)
++        let matches = RecordedMatches<Recording, RecordedMatch>()
++        let clock = ContinuousClock()
++        _ = draw(matches, items, front)
++        let again = (0..<5).map { _ in clock.measure { _ = draw(matches, items, front) } }.min() ?? .seconds(1)
++        XCTAssertLessThan(again, .milliseconds(8), "half a frame at 60 Hz")
++        XCTAssertEqual(matches.worked, 200)
++    }
++
++    func testABookingsTeamsAreKeptToo() throws {
++        let front = try front(games: 20)
++        let item = try JSONDecoder().decode(ScheduledRecording.self, from: Data(
++            #"{"id":1,"title":"Collingwood v Real Madrid","channel_name":"7","program_start":1,"program_end":2,"status":"scheduled","gameId":"g0"}"#.utf8))
++        let matches = RecordedMatches<ScheduledRecording, BookingLook>()
++        for _ in 0..<3 {
++            matches.use(front: front, labels: [:])
++            let known = matches.known
++            let look = matches.value(item) { BookingLook.make($0, front: front, labels: [:], known: known) }
++            XCTAssertEqual(look.sides.map(\.name), ["Collingwood", "Real Madrid"])
++            XCTAssertTrue(look.gameFollowed)
++        }
++        XCTAssertEqual(matches.worked, 1)
++    }
++
++    /// The page itself: drawn again (something hidden that is not on it, as a move of the remote draws it), it works nothing out.
++    func testThePageDrawnAgainWorksNothingOut() async throws {
++        let app = AppModel()
++        app.injectHomeFixture(sportFront: true)
++        let browse = try XCTUnwrap(app.browse)
++        browse.recordings += try recordings(40).map { item in
++            try JSONDecoder().decode(Recording.self, from: Data(#"{"id":\#(9000 + item.id),"title":"\#(item.title)","status":"completed","started_at":\#(item.started_at ?? 0)}"#.utf8))
++        }
++        let screen = try HostedScreen(RecordingsView(model: browse, presenter: app.presenter).buttonStyle(PigSecondaryButtonStyle()))
++        self.screen = screen
++        try await screen.find("recorded.library", "the library")
++        try await Task.sleep(for: .seconds(1)) // the first draws and the page's own loads settle
++        let worked = RecordedPageMatches.workedForTesting
++        XCTAssertGreaterThan(worked, 0)
++        for turn in 0..<3 {
++            let draws = RecordedPageMatches.drawsForTesting
++            browse.recordingStore.pendingRemovals.insert("rule:\(9000 + turn)")
++            try await screen.until("the page is drawn again") { RecordedPageMatches.drawsForTesting > draws }
++            try await Task.sleep(for: .milliseconds(200))
++        }
++        XCTAssertEqual(RecordedPageMatches.workedForTesting, worked, "nothing on it changed")
++    }
++}
+diff --git a/PigTVTests/RecordedRulesTests.swift b/PigTVTests/RecordedRulesTests.swift
+index b613a22b..40238c68 100644
+--- a/PigTVTests/RecordedRulesTests.swift
++++ b/PigTVTests/RecordedRulesTests.swift
+@@ -551,7 +551,7 @@ final class RecordedRulesTests: XCTestCase {
+         filter.sport = "Football"
+         XCTAssertEqual(Set(RecordedRules.filtered(tiles, filter, facts: sportFacts(facts), progress: progress).flatMap(\.ids)),
+                        [1, 2], "Sport › Football keeps both")
+-        let page = try SourceFiles.text("RecordedPage.swift")
++        let page = try SourceFiles.text("RecordedMatches.swift")
+         XCTAssertTrue(page.contains("RecordedRules.sport(league: league, own: own.sport, front: front)"), "the page uses the rule")
+     }
+ 
+-- 
+2.43.0
+

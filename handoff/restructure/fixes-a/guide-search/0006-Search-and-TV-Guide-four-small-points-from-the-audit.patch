@@ -1,0 +1,485 @@
+From 6e8b74d1a0b890df33b25ab79644e1972c9c5c2b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:36:43 +0000
+Subject: [PATCH 6/7] Search and TV Guide: four small points from the audit
+
+Search on the Apple TV sent a recording still being made to the finished one's
+player, which the server refuses: it now plays from its start, or offers nothing
+while it cannot be watched yet, as on the iPad and iPhone. Coming back to Search
+over a minute later asks again behind the rows, as does a press on a game or a
+programme that has ended meanwhile. A count at the server's limit of 20 reads
+"20+": it was never the total. The refresh of an old guide keeps a later day
+chosen with its button; it went to today under the viewer (a place reached by
+scrolling on from today still does). The Top Shelf offers today's programmes
+whatever day the Guide shows, never the later day's as next.
+
+Left in the issue: recording marks go by the channel's name, and the Apple TV's
+Search still has its own copy of the touch rules.
+
+Refs maroge1990/PigTV#643
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnUVrmxTTnLQB6A5vfL
+---
+ PigKit/Sources/GuideCore/GuideData.swift      | 10 ++--
+ PigKit/Sources/GuideUI/GuideSheets.swift      |  7 ++-
+ PigKit/Sources/PigState/TopShelfExport.swift  | 16 +++++--
+ PigKit/Sources/SearchCore/LibrarySearch.swift | 14 ++++--
+ PigKit/Sources/SearchUI/SearchPhone.swift     |  9 ++--
+ PigKit/Sources/SearchUI/SearchTab.swift       | 24 ++++++++--
+ PigKit/Sources/SearchUI/SearchTabPad.swift    |  2 +-
+ .../Sources/SearchUI/SearchTouchModel.swift   | 16 ++-----
+ PigTVTests/GuideLoadReviewTests.swift         | 47 +++++++++++++++++++
+ PigTVTests/LibrarySearchTests.swift           | 32 +++++++++++++
+ PigTVTests/SearchTabListTests.swift           | 11 +++++
+ 11 files changed, 152 insertions(+), 36 deletions(-)
+
+diff --git a/PigKit/Sources/GuideCore/GuideData.swift b/PigKit/Sources/GuideCore/GuideData.swift
+index fb1e2b04..27ac68e3 100644
+--- a/PigKit/Sources/GuideCore/GuideData.swift
++++ b/PigKit/Sources/GuideCore/GuideData.swift
+@@ -593,10 +593,13 @@ final package class GuideData {
+         let generation = guideGeneration
+         if !cut, await tryMarkFreshByVersion() { return }
+         guard generation == guideGeneration, !guideBusy, !guidePaging else { return }
+-        await loadGuide(reset: true, keepVisible: true, swap: true,
+-                        day: GuideNavigation.rounded(Date()).addingTimeInterval(-GuideNavigation.leadIn))
++        await loadGuide(reset: true, keepVisible: true, swap: true, day: shownDay)
+     }
+ 
++    /// The day a guide loaded again in place is for: the later day on screen (#643: it went to today under the viewer), else
++    /// today's as it is now.
++    private var shownDay: Date { window > Date() ? window : GuideNavigation.rounded(Date()).addingTimeInterval(-GuideNavigation.leadIn) }
++
+     /// #640: a load that stopped part-way carries on from the page that failed. Its cursor is a place in one answer, so rows
+     /// from a guide that has changed since, or from hours ago, are loaded again whole, behind the ones on screen.
+     private func resumeStoppedGuide() async {
+@@ -607,8 +610,7 @@ final package class GuideData {
+         if version == nil ? age < 3600 : version == loadingVersion && age < Self.staleAfter {
+             await loadGuide(reset: false)
+         } else {
+-            await loadGuide(reset: true, keepVisible: true, swap: true,
+-                              day: window > Date() ? window : GuideNavigation.rounded(Date()).addingTimeInterval(-GuideNavigation.leadIn))
++            await loadGuide(reset: true, keepVisible: true, swap: true, day: shownDay)
+         }
+     }
+ 
+diff --git a/PigKit/Sources/GuideUI/GuideSheets.swift b/PigKit/Sources/GuideUI/GuideSheets.swift
+index 7d3253be..4f219149 100644
+--- a/PigKit/Sources/GuideUI/GuideSheets.swift
++++ b/PigKit/Sources/GuideUI/GuideSheets.swift
+@@ -39,7 +39,12 @@ package struct SearchActions {
+             recordProgramme: { channel, programme in
+                 app.presenter.present(.record(browse.recordRequest(channel: channel, programme: programme)))
+             },
+-            playRecording: { recording in app.presenter.present(.playRecording(recording)) })
++            // One still being made plays from its start in the in-progress player, when it can be watched yet (#643: the Apple
++            // TV sent it to the finished one's, which the server refuses).
++            playRecording: { recording in
++                if recording.status != "recording" { app.presenter.present(.playRecording(recording)) }
++                else if recording.canWatchFromStart { app.presenter.present(.recordingPlayer(recording)) }
++            })
+     }
+ 
+     package init(
+diff --git a/PigKit/Sources/PigState/TopShelfExport.swift b/PigKit/Sources/PigState/TopShelfExport.swift
+index 0dc1622b..c217dc59 100644
+--- a/PigKit/Sources/PigState/TopShelfExport.swift
++++ b/PigKit/Sources/PigState/TopShelfExport.swift
+@@ -138,8 +138,11 @@ extension BrowseModel {
+         let favourites = headings.isEmpty ? self.favourites : self.favourites.filter { !headings.contains($0.id) }
+         if !favourites.isEmpty {
+             let entries = favourites.prefix(TopShelfSnapshot.limit).map { favourite -> TopShelfSnapshot.Entry in
+-                if !guideIsPreview, let row = guideChannel(id: favourite.id) { return topShelfEntry(row, now: now) }
+-                // Guide not loaded (or the channel is outside it): the
++                if !guideIsPreview, let row = guideChannel(id: favourite.id) {
++                    let entry = topShelfEntry(row, now: now)
++                    if window <= now || !entry.programmes.isEmpty { return entry }
++                }
++                // Guide not loaded (or the channel is outside it, or it shows a later day and today's is not known): the
+                 // favourites list's own now/next.
+                 let slots = [favourite.now, favourite.next].compactMap { $0 }
+                     .filter { $0.endTime > $0.startTime }
+@@ -160,8 +163,13 @@ extension BrowseModel {
+     }
+ 
+     private func topShelfEntry(_ row: GuideChannel, now: Date) -> TopShelfSnapshot.Entry {
+-        let current = GuideNavigation.programme(in: row.programmes, at: now)
+-        let next = row.programmes.filter { $0.start >= (current?.end ?? now) && $0.end > $0.start }
++        // Today's, whatever day the Guide shows (#643: it offered a later day's as next).
++        var programmes = programmesNow(on: row, of: asChannel(row))
++        if window > Date(), programmes == row.programmes { // today's not known (or the same): a later day's is never next
++            programmes = programmes.filter { $0.isLive(at: now) }
++        }
++        let current = GuideNavigation.programme(in: programmes, at: now)
++        let next = programmes.filter { $0.start >= (current?.end ?? now) && $0.end > $0.start }
+             .min { $0.start < $1.start }
+         let slots = [current, next].compactMap { $0 }
+             .map { TopShelfSnapshot.Slot(title: $0.title, start: $0.start, end: $0.end) }
+diff --git a/PigKit/Sources/SearchCore/LibrarySearch.swift b/PigKit/Sources/SearchCore/LibrarySearch.swift
+index 9925f145..f733eab4 100644
+--- a/PigKit/Sources/SearchCore/LibrarySearch.swift
++++ b/PigKit/Sources/SearchCore/LibrarySearch.swift
+@@ -159,7 +159,7 @@ extension APIClient {
+ @MainActor
+ final package class LibrarySearchRunner: ObservableObject {
+     package static let minimumLength = 2
+-    package static let serverLimit = 20
++    nonisolated package static let serverLimit = 20
+ 
+     package typealias Fetch = @MainActor (String) async throws -> LibrarySearchResponse
+     package typealias Fallback = @MainActor (String, _ serverFailed: Bool) async -> LibrarySearchResults
+@@ -180,6 +180,8 @@ final package class LibrarySearchRunner: ObservableObject {
+     private let debounce: Duration
+     private var task: Task<Void, Never>?
+     private var generation = 0
++    private var answeredAt = Date.distantPast
++    package static let staleAfter: TimeInterval = 60
+ 
+     /// `fetch` nil: no server search at all (the offline fixtures).
+     package init(fetch: Fetch?, fallback: @escaping Fallback, debounce: Duration = .milliseconds(300)) {
+@@ -217,6 +219,7 @@ final package class LibrarySearchRunner: ObservableObject {
+             self.busy = false
+             if keeping, found.serverFailed { return }
+             self.results = found
++            self.answeredAt = Date()
+             self.searched = text
+         }
+     }
+@@ -239,11 +242,12 @@ final package class LibrarySearchRunner: ObservableObject {
+     }
+ 
+     /// The page is back on screen (a result's page was popped): a query whose search was interrupted (`cancel` on
+-    /// leaving) and has no results of its own is searched again.
+-    package func resume(_ query: String) {
++    /// leaving) and has no results of its own is searched again; so is one answered over a minute ago (#643), behind its rows.
++    package func resume(_ query: String, now: Date = Date()) {
+         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+-        guard text.count >= Self.minimumLength, results(for: text) == nil, !busy else { return }
+-        update(query)
++        guard text.count >= Self.minimumLength, !busy else { return }
++        if results(for: text) == nil { update(query) }
++        else if now.timeIntervalSince(answeredAt) > Self.staleAfter { recheck(query) }
+     }
+ 
+     package func cancel() {
+diff --git a/PigKit/Sources/SearchUI/SearchPhone.swift b/PigKit/Sources/SearchUI/SearchPhone.swift
+index 339d0799..d07a0a3f 100644
+--- a/PigKit/Sources/SearchUI/SearchPhone.swift
++++ b/PigKit/Sources/SearchUI/SearchPhone.swift
+@@ -46,6 +46,8 @@ nonisolated enum SearchPhoneRules {
+         let section: LibrarySearchSection
+         let title: String
+         let count: Int
++        /// The heading's count: "20+" where the server's answer stops at its limit.
++        let shown: String
+         /// The first few, or every one once expanded.
+         let items: [SearchTabItem]
+         let offersAll: Bool
+@@ -59,6 +61,7 @@ nonisolated enum SearchPhoneRules {
+             guard !all.isEmpty else { return nil }
+             let open = expanded.contains(section)
+             return Group(section: section, title: title(section), count: all.count,
++                         shown: "\(all.count)\(SearchTabList.more(section, in: results) ? "+" : "")",
+                          items: Array(all.prefix(LibrarySearchLayout.visible(all.count, expanded: open))),
+                          offersAll: LibrarySearchLayout.offersShowAll(all.count, expanded: open))
+         }
+@@ -286,11 +289,11 @@ package struct SearchPhonePage: View {
+ 
+     // MARK: Results
+ 
+-    private func heading(_ title: String, count: Int? = nil) -> some View {
++    private func heading(_ title: String, count: String? = nil) -> some View {
+         HStack(alignment: .firstTextBaseline, spacing: PigSpacing.s) {
+             Text(title).font(.system(size: M.heading, weight: .bold))
+             if let count {
+-                Text("\(count)").font(.system(size: M.count)).foregroundStyle(Color.pigSecondary).pigFigures()
++                Text(count).font(.system(size: M.count)).foregroundStyle(Color.pigSecondary).pigFigures()
+             }
+         }
+         .lineLimit(1)
+@@ -312,7 +315,7 @@ package struct SearchPhonePage: View {
+             }
+             ForEach(SearchPhoneRules.groups(results, expanded: expanded)) { group in
+                 VStack(alignment: .leading, spacing: M.gap) {
+-                    heading(group.title, count: group.count)
++                    heading(group.title, count: group.shown)
+                         .accessibilityIdentifier("search.group.\(group.id)")
+                     ForEach(group.items) { row($0, now: now) }
+                     if group.offersAll {
+diff --git a/PigKit/Sources/SearchUI/SearchTab.swift b/PigKit/Sources/SearchUI/SearchTab.swift
+index fdd5cf32..77a15806 100644
+--- a/PigKit/Sources/SearchUI/SearchTab.swift
++++ b/PigKit/Sources/SearchUI/SearchTab.swift
+@@ -119,6 +119,17 @@ nonisolated enum SearchTabList {
+     /// "Teams · 3", "Channels · 0".
+     static func pillTitle(_ filter: SearchTabFilter, count: Int) -> String { "\(filter.title) · \(count)" }
+ 
++    /// The same, "20+" where the server's answer stops at its limit for a kind (#643): the count is not the total.
++    static func pillTitle(_ filter: SearchTabFilter, in results: LibrarySearchResults) -> String {
++        pillTitle(filter, count: count(filter, in: results)) + (more(filter.section, in: results) ? "+" : "")
++    }
++
++    /// The server may have more of the kind (nil: of any) than it sent.
++    static func more(_ section: LibrarySearchSection?, in results: LibrarySearchResults) -> Bool {
++        guard results.source == .server else { return false }
++        return (section.map { [$0] } ?? LibrarySearchSection.allCases).contains { results.count($0) >= LibrarySearchRunner.serverLimit }
++    }
++
+     /// A kind with no results stays as a pill but cannot be focused; All always can.
+     static func isFocusable(_ filter: SearchTabFilter, count: Int) -> Bool { filter == .all || count > 0 }
+ 
+@@ -331,7 +342,7 @@ package struct SearchTabPage: View {
+             ForEach(SearchTabFilter.allCases) { kind in
+                 let count = SearchTabList.count(kind, in: results)
+                 let enabled = SearchTabList.isFocusable(kind, count: count)
+-                Button(SearchTabList.pillTitle(kind, count: count)) { filter = kind }
++                Button(SearchTabList.pillTitle(kind, in: results)) { filter = kind }
+                     .buttonStyle(GuideFilterStyle(selected: shown == kind))
+                     .pigFigures()
+                     .disabled(!enabled)
+@@ -426,7 +437,7 @@ package struct SearchTabPage: View {
+     }
+ 
+     private func rowAction(_ item: SearchTabItem, now: Date) -> SearchTabAction? {
+-        SearchTabList.action(for: item, now: now, followed: isFollowed(item), canFollow: canToggle(item),
++        SearchPadList.action(for: item, now: now, followed: isFollowed(item), canFollow: canToggle(item),
+                              scheduled: isScheduled(item))
+     }
+ 
+@@ -550,7 +561,9 @@ package struct SearchTabPage: View {
+             Button("Watch") { remember(); actions.watchChannel(channel) }
+             Button("Channel schedule") { remember(); open(channel) }
+         case .recording(let recording):
+-            Button("Play") { remember(); actions.playRecording(recording) }
++            if SearchPadList.play(recording) != nil {
++                Button("Play") { remember(); actions.playRecording(recording) }
++            }
+         }
+     }
+ 
+@@ -563,7 +576,7 @@ package struct SearchTabPage: View {
+             break
+         case (.game(let event), .watch?):
+             // Codex on build 2: checked again at the press: a row drawn while the game was on never tunes after it ends.
+-            guard let onAir = SportCardRules.playable(event, now: Date()) else { return }
++            guard let onAir = SportCardRules.playable(event, now: Date()) else { return runner.recheck(query) }
+             remember()
+             actions.watchGame(onAir)
+         case (.game(let event), .record?):
+@@ -572,7 +585,7 @@ package struct SearchTabPage: View {
+         case (.game, _):
+             break
+         case (.programme(let hit), .watch?):
+-            guard hit.programme.isLive(at: Date()) else { return }
++            guard hit.programme.isLive(at: Date()) else { return runner.recheck(query) }
+             remember()
+             actions.watchChannel(hit.channel)
+         case (.programme(let hit), .record?):
+@@ -585,6 +598,7 @@ package struct SearchTabPage: View {
+             remember()
+             actions.watchChannel(channel)
+         case (.recording(let recording), _):
++            guard SearchPadList.play(recording) != nil else { return runner.recheck(query) }
+             remember()
+             actions.playRecording(recording)
+         }
+diff --git a/PigKit/Sources/SearchUI/SearchTabPad.swift b/PigKit/Sources/SearchUI/SearchTabPad.swift
+index 0060fae4..36f9266a 100644
+--- a/PigKit/Sources/SearchUI/SearchTabPad.swift
++++ b/PigKit/Sources/SearchUI/SearchTabPad.swift
+@@ -277,7 +277,7 @@ package struct SearchTabPad: View {
+                 let count = SearchTabList.count(kind, in: results)
+                 let enabled = SearchTabList.isFocusable(kind, count: count)
+                 Button { filter = kind } label: {
+-                    Text(SearchTabList.pillTitle(kind, count: count)).pigFigures().lineLimit(1)
++                    Text(SearchTabList.pillTitle(kind, in: results)).pigFigures().lineLimit(1)
+                         // A6: a 36 pt pill (the style's 8 pt above and below).
+                         .frame(height: CGFloat(SearchPadLayout.pillHeight) - 2 * 8)
+                 }
+diff --git a/PigKit/Sources/SearchUI/SearchTouchModel.swift b/PigKit/Sources/SearchUI/SearchTouchModel.swift
+index da029368..622a4660 100644
+--- a/PigKit/Sources/SearchUI/SearchTouchModel.swift
++++ b/PigKit/Sources/SearchUI/SearchTouchModel.swift
+@@ -139,30 +139,20 @@ final class SearchTouchModel {
+         }
+     }
+ 
+-    /// A finished recording in its player; one being made from its start in the in-progress player (as Recordings' and
+-    /// the details page's Watch from start); nothing while it cannot be watched yet.
+-    private func play(_ recording: Recording) {
+-        switch SearchPadList.play(recording) {
+-        case .play: actions.playRecording(recording)
+-        case .playFromStart: app.presenter.present(.recordingPlayer(recording))
+-        default: break
+-        }
+-    }
+-
+     /// The action, as the TV tab's Select (checked again at the press).
+     func perform(_ item: SearchTabItem, _ action: SearchTabAction) {
+         switch (item, action) {
+         case (.team(let team), .follow), (.team(let team), .following):
+             toggleFollow(team)
+         case (.game(let event), .watch):
+-            guard let onAir = SportCardRules.playable(event, now: Date()) else { return }
++            guard let onAir = SportCardRules.playable(event, now: Date()) else { return runner.recheck(query) }
+             remember()
+             actions.watchGame(onAir)
+         case (.game(let event), .record):
+             remember()
+             actions.recordGame(event)
+         case (.programme(let hit), .watch):
+-            guard hit.programme.isLive(at: Date()) else { return }
++            guard hit.programme.isLive(at: Date()) else { return runner.recheck(query) }
+             remember()
+             actions.watchChannel(hit.channel)
+         case (.programme(let hit), .record):
+@@ -174,7 +164,7 @@ final class SearchTouchModel {
+         case (.recording(let recording), _):
+             guard SearchPadList.play(recording) != nil else { return }
+             remember()
+-            play(recording)
++            actions.playRecording(recording)
+         default:
+             break
+         }
+diff --git a/PigTVTests/GuideLoadReviewTests.swift b/PigTVTests/GuideLoadReviewTests.swift
+index 9b074d21..8db24228 100644
+--- a/PigTVTests/GuideLoadReviewTests.swift
++++ b/PigTVTests/GuideLoadReviewTests.swift
+@@ -558,6 +558,21 @@ final class GuideLoadReviewTests: XCTestCase {
+         XCTAssertEqual(next.window, today)
+     }
+ 
++    /// #643: the refresh of an old guide went to today under a viewer who was looking at a later day.
++    func testARefreshOfAnOldGuideKeepsTheLaterDay() async throws {
++        let later = today.addingTimeInterval(27 * 3600)
++        let m = try model()
++        m.window = today
++        await m.loadGuide()
++        try await eventually { !m.guidePagingActive && !m.guideHasMore }
++        try await jump(m, to: later)
++        ReviewServer.version = "review-2"
++        await m.refreshGuideIfStale(maxAge: 0)
++        try await eventually { !m.guidePagingActive && !m.guideHasMore }
++        XCTAssertEqual(m.guideCacheVersion, "review-2")
++        XCTAssertEqual(m.window, later)
++    }
++
+     // MARK: #640: a page that fails part-way
+ 
+     /// The channels after it stayed missing until Try again, or for four hours.
+@@ -698,6 +713,38 @@ final class GuideLoadReviewTests: XCTestCase {
+         XCTAssertEqual(m.guideCacheVersion, "review-2")
+     }
+ 
++    /// #643: with a later day in the Guide the Top Shelf offered its programmes as what is next.
++    func testTheTopShelfHasTodaysProgrammesWhateverDayTheGuideShows() async throws {
++        let m = try model()
++        m.window = today
++        await m.loadGuide()
++        try await eventually { !m.guidePagingActive && !m.guideHasMore }
++        let now = Date()
++        let before = try XCTUnwrap(m.topShelfSnapshot(now: now)).channels.map { $0.programmes.map(\.start) }
++        try await jump(m, to: today.addingTimeInterval(51 * 3600))
++        XCTAssertEqual(try XCTUnwrap(m.topShelfSnapshot(now: now)).channels.map { $0.programmes.map(\.start) }, before)
++    }
++
++    /// A favourite whose page had not come before the jump: today's are not known, so the later day's are not offered.
++    func testTheTopShelfNeverOffersALaterDaysProgrammesAsNext() async throws {
++        BrowseModel.guidePageRetryDelaysOverride = []
++        let m = try model()
++        m.window = today
++        ReviewServer.failCursor = "500"
++        await m.loadGuide()
++        try await eventually { !m.guidePagingActive }
++        ReviewServer.failCursor = nil
++        let later = today.addingTimeInterval(51 * 3600)
++        try await jump(m, to: later)
++        let row = m.guide[1249]
++        XCTAssertFalse(row.programmes.isEmpty)
++        m.favourites = [Channel(rawID: row.rawID, sourceId: row.sourceId, name: row.name, logo: nil, category: nil,
++                                now: nil, next: nil, stableId: row.stableId)]
++        let shown = try XCTUnwrap(m.topShelfSnapshot()).channels.flatMap(\.programmes)
++        XCTAssertTrue(shown.allSatisfy { $0.start < later }, "\(shown)")
++        m.favourites = []
++    }
++
+     /// The Top Shelf's card logos during the launch's small first page: a favourite with a different logo from its preview
+     /// row draws its own (the snapshot already uses its own slots). Fails on 386 (the preview row's logo).
+     func testTopShelfLogosNeverComeFromTheSmallFirstPage() async throws {
+diff --git a/PigTVTests/LibrarySearchTests.swift b/PigTVTests/LibrarySearchTests.swift
+index 4e6531b9..841a0640 100644
+--- a/PigTVTests/LibrarySearchTests.swift
++++ b/PigTVTests/LibrarySearchTests.swift
+@@ -2,6 +2,7 @@ import XCTest
+ @testable import GuideUI
+ @testable import PigBase
+ @testable import PigKit
++@testable import PigState
+ @testable import SearchCore
+ @testable import SearchUI
+ @testable import SportCore
+@@ -375,6 +376,37 @@ final class LibrarySearchTests: XCTestCase {
+         XCTAssertEqual(runner.results(for: "news")?.serverFailed, false)
+     }
+ 
++    /// #643: coming back to Search hours later showed the old answer.
++    func testComingBackAfterAWhileSearchesAgain() async {
++        let calls = Calls()
++        let runner = LibrarySearchRunner(fetch: { text in
++            calls.fetched.append(text)
++            return LibrarySearchResponse(q: text)
++        }, fallback: { text, failed in self.guideResults(text, failed: failed) }, debounce: .zero)
++        runner.update("news")
++        await waitFor { runner.searched == "news" && !runner.busy }
++        runner.resume("news")
++        XCTAssertFalse(runner.busy, "just answered")
++        runner.resume("news", now: Date().addingTimeInterval(3600))
++        XCTAssertTrue(runner.busy)
++        XCTAssertNotNil(runner.results(for: "news"), "behind the rows")
++        await waitFor { !runner.busy }
++        XCTAssertEqual(calls.fetched, ["news", "news"])
++    }
++
++    /// #643: the Apple TV sent a recording still being made to the finished one's player, which the server refuses.
++    func testARecordingBeingMadeOpensItsOwnPlayer() throws {
++        let app = AppModel()
++        app.injectHomeFixture()
++        let actions = SearchActions.app(app, browse: try XCTUnwrap(app.browse))
++        func recording(_ json: String) throws -> Recording { try JSONDecoder().decode(Recording.self, from: Data(json.utf8)) }
++        actions.playRecording(try recording(#"{"id":6,"title":"Final","status":"recording"}"#))
++        XCTAssertNil(app.presenter.presented, "nothing to watch yet")
++        let watchable = try recording(#"{"id":5,"title":"Final","status":"recording","watch_live":true}"#)
++        actions.playRecording(watchable)
++        XCTAssertEqual(app.presenter.presented?.id, AppPresentation.recordingPlayer(watchable).id)
++    }
++
+     func testNoServerSearchUsesTheGuide() async {
+         let runner = LibrarySearchRunner(fetch: nil, fallback: { text, failed in self.guideResults(text, failed: failed) },
+                                          debounce: .zero)
+diff --git a/PigTVTests/SearchTabListTests.swift b/PigTVTests/SearchTabListTests.swift
+index 3d45fe81..44b5369d 100644
+--- a/PigTVTests/SearchTabListTests.swift
++++ b/PigTVTests/SearchTabListTests.swift
+@@ -54,6 +54,17 @@ final class SearchTabListTests: XCTestCase {
+         XCTAssertEqual(SearchTabList.count(.all, in: nil), 0)
+     }
+ 
++    /// #643: the server sends at most 20 of a kind, and the pill said 20 as if that were all.
++    func testACountAtTheServersLimitSaysThereMayBeMore() {
++        let full = (0..<LibrarySearchRunner.serverLimit).map { channel("\($0)", "C\($0)") }
++        let server = LibrarySearchResults(query: "c", source: .server, teams: [LibrarySearchTeam(id: "1", name: "C", league: "EPL")], channels: full)
++        XCTAssertEqual(SearchTabFilter.allCases.map { SearchTabList.pillTitle($0, in: server) },
++                       ["All · 21+", "Teams · 1", "Games · 0", "Recordings · 0", "Channels · 20+"])
++        XCTAssertEqual(SearchPhoneRules.groups(server).map(\.shown), ["1", "20+"])
++        let guide = LibrarySearchResults(query: "c", source: .guide, channels: full)
++        XCTAssertEqual(SearchTabList.pillTitle(.channels, in: guide), "Channels · 20", "the guide's search has no limit")
++    }
++
+     func testAKindWithNoResultsIsAPillThatCannotBeFocused() throws {
+         let results = try arsenal()
+         XCTAssertFalse(SearchTabList.isFocusable(.channels, count: SearchTabList.count(.channels, in: results)))
+-- 
+2.43.0
+

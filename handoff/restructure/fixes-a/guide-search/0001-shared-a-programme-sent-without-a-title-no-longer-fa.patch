@@ -1,0 +1,59 @@
+From 4737e039859ec96861d4c2d81b40f51644a73ba5 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 15:19:19 +0000
+Subject: [PATCH 1/7] shared: a programme sent without a title no longer fails
+ the whole guide page
+
+An XMLTV programme with no title element reaches the app as title null, and the strict read threw for the page. It is
+now an empty title.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
+---
+ PigKit/Sources/PigBase/DVRModels.swift |  5 +++--
+ PigTVTests/ProgrammeTagsTests.swift    | 11 +++++++++++
+ 2 files changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/DVRModels.swift b/PigKit/Sources/PigBase/DVRModels.swift
+index 5ad0e4fb..3cc170d1 100644
+--- a/PigKit/Sources/PigBase/DVRModels.swift
++++ b/PigKit/Sources/PigBase/DVRModels.swift
+@@ -38,10 +38,11 @@ nonisolated package struct GuideProgramme: Codable, Equatable, Sendable {
+     }
+ 
+     /// Synthesised decoding would fail the whole guide page on one odd value: the #56 fields are read leniently (a
+-    /// value of another type is nil), the four that were always there strictly, as before.
++    /// value of another type is nil), and so is the title (a guide may leave it out: it is then empty); the times and the
++    /// description strictly, as before.
+     package init(from decoder: Decoder) throws {
+         let c = try decoder.container(keyedBy: CodingKeys.self)
+-        title = try c.decode(String.self, forKey: .title)
++        title = ((try? c.decodeIfPresent(String.self, forKey: .title)) ?? nil) ?? ""
+         description = try c.decodeIfPresent(String.self, forKey: .description)
+         startTime = try c.decode(Double.self, forKey: .startTime)
+         endTime = try c.decode(Double.self, forKey: .endTime)
+diff --git a/PigTVTests/ProgrammeTagsTests.swift b/PigTVTests/ProgrammeTagsTests.swift
+index 6dc587d3..df12f2c7 100644
+--- a/PigTVTests/ProgrammeTagsTests.swift
++++ b/PigTVTests/ProgrammeTagsTests.swift
+@@ -48,6 +48,17 @@ final class ProgrammeTagsTests: XCTestCase {
+         XCTAssertThrowsError(try decode(#"{"title":"No times"}"#), "the four original fields are still required")
+     }
+ 
++    /// One programme a guide sends without a title used to fail the whole page.
++    func testAProgrammeWithoutATitleDoesNotFailThePage() throws {
++        let json = #"""
++        {"total":1,"channels":[{"id":"7","sourceId":1,"name":"Seven","logo":null,"category":null,
++          "programmes":[{"title":null,"startTime":1000,"endTime":2000},{"startTime":2000,"endTime":3000},
++                        {"title":"News","startTime":3000,"endTime":4000}]}]}
++        """#
++        let page = try JSONDecoder().decode(GuidePage.self, from: Data(json.utf8))
++        XCTAssertEqual(page.channels.first?.programmes.map(\.title), ["", "", "News"])
++    }
++
+     func testAGuidePageStillDecodesAndRoundTrips() throws {
+         let json = #"""
+         {"total":1,"channels":[{"id":"7","sourceId":1,"name":"Seven","logo":null,"category":null,
+-- 
+2.43.0
+

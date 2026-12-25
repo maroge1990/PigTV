@@ -1,0 +1,355 @@
+From f4340beb30cfa027407c8752a3c3235544500bf3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:23:02 +0000
+Subject: [PATCH 1/7] shared: a failure that answers late can be told in a
+ line, over nothing
+
+The Undo toast's place tells it, with nothing to press, once no page, pop-up, Undo or player is in the way.
+
+Refs maroge1990/PigTV#618
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnWCRqFJgFJQ6pvk24W
+---
+ PigKit/Sources/PigBase/AppPresenter.swift     | 27 ++++++++++
+ PigKit/Sources/PigBase/PigPopUpHost.swift     | 49 +++++++++++++++--
+ PigKit/Sources/PigKit/ContentView.swift       |  2 +-
+ .../PigState/AppPresenter+PigState.swift      | 44 +++++++++++++---
+ PigTVTests/AppPresenterTests.swift            | 32 ++++++++++++
+ PigTVTests/LateNoticeTests.swift              | 52 +++++++++++++++++++
+ 6 files changed, 194 insertions(+), 12 deletions(-)
+ create mode 100644 PigTVTests/LateNoticeTests.swift
+
+diff --git a/PigKit/Sources/PigBase/AppPresenter.swift b/PigKit/Sources/PigBase/AppPresenter.swift
+index 4222c28c..a2c5dadf 100644
+--- a/PigKit/Sources/PigBase/AppPresenter.swift
++++ b/PigKit/Sources/PigBase/AppPresenter.swift
+@@ -230,8 +230,35 @@ final package class AppPresenter {
+         queued = nil
+         closing = false
+         afterClose = []
++        notices = []
+     }
+ 
++    // MARK: Notices
++
++    /// #618: a failure that answered after the viewer had moved on: told in a line at the foot of the screen, never as a
++    /// page. Nothing to press; gone once it has been read (`noticeSeen`).
++    package struct Notice: Identifiable, Equatable {
++        package let id = UUID()
++        package let text: String
++    }
++    /// How long one stays on screen.
++    package static let noticeWindow: Duration = .seconds(8)
++    private var notices: [Notice] = []
++    /// The one to show now, if any: only with nothing open, closing or waiting to open and no Undo on screen, so it never
++    /// covers either; it waits for them.
++    package var notice: Notice? { idle && pendingUndo == nil ? notices.first : nil }
++
++    /// Tells the viewer `text` as soon as nothing is in its way. The same words already waiting are told once; at most
++    /// three wait, the newest kept.
++    package func tell(_ text: String) {
++        guard !refusing, !notices.contains(where: { $0.text == text }) else { return }
++        notices.append(Notice(text: text))
++        if notices.count > 3 { notices.removeFirst() }
++    }
++
++    /// `id` has been on screen for its time: it goes, and the next one shows.
++    package func noticeSeen(_ id: Notice.ID) { notices.removeAll { $0.id == id } }
++
+     // MARK: Undo toast
+ 
+     package struct PendingUndo: Identifiable {
+diff --git a/PigKit/Sources/PigBase/PigPopUpHost.swift b/PigKit/Sources/PigBase/PigPopUpHost.swift
+index 744b70b7..4394222f 100644
+--- a/PigKit/Sources/PigBase/PigPopUpHost.swift
++++ b/PigKit/Sources/PigBase/PigPopUpHost.swift
+@@ -50,6 +50,46 @@ final package class PigPopUpEntry {
+     }
+ }
+ 
++/// #618: whether anything opened over the pages is on screen now, whoever opened it: a hold menu, a card, a detail page. A
++/// line told at the foot of the screen (`AppPresenter.notice`) waits for it: under a cover its time would run out unseen,
++/// and over a card it would hide the card's buttons.
++@Observable @MainActor
++final package class PigPopUpsUp {
++    package static let shared = PigPopUpsUp()
++    private struct Host { weak var host: PigPopUpHost? }
++    /// The hosts that have opened a pop-up: each says for itself whether one is up, and one that has gone has none.
++    private var hosts: [Host] = []
++    /// The covers and sheets on screen (`pigCountsAsUp`).
++    private var covers: Set<UUID> = []
++
++    package var any: Bool { !covers.isEmpty || hosts.contains { $0.host?.entry != nil } }
++
++    fileprivate func opens(_ host: PigPopUpHost) {
++        guard !hosts.contains(where: { $0.host === host }) else { return }
++        hosts.removeAll { $0.host == nil }
++        hosts.append(Host(host: host))
++    }
++
++    fileprivate func cover(_ id: UUID, up: Bool) {
++        if up { covers.insert(id) } else { covers.remove(id) }
++    }
++}
++
++private struct PigCountsAsUp: ViewModifier {
++    @State private var id = UUID()
++
++    func body(content: Content) -> some View {
++        content
++            .onAppear { PigPopUpsUp.shared.cover(id, up: true) }
++            .onDisappear { PigPopUpsUp.shared.cover(id, up: false) }
++    }
++}
++
++extension View {
++    /// On a cover's or a sheet's content: it counts as up while it is on screen (`PigPopUpsUp`).
++    package func pigCountsAsUp() -> some View { modifier(PigCountsAsUp()) }
++}
++
+ /// The iPad's one pop-up slot (`PigPopUpFlow`) and its motion's stage. Installed once at the root (`pigPopUpHost`) and
+ /// reached through the environment (`pigPopUpHost`).
+ @Observable @MainActor
+@@ -230,6 +270,7 @@ final package class PigPopUpHost {
+         if let parent = flow.parent, let current = entry, current.token == parent { under = current }
+         dismissDisabled = false
+         stage = .before
++        PigPopUpsUp.shared.opens(self)
+         entry = next
+         #if os(iOS)
+         // Codex round 2: the page's text field (Search's) gives up the keyboard, so typing never edits the page under the
+@@ -1023,7 +1064,7 @@ private struct PigPopUpItem<Item: Identifiable, Card: View>: ViewModifier {
+             // 1.12.0 (item 3): the TV's cover, with the pop-up's fade and grow.
+             content.modifier(PigPopUpTVCover(item: $item, onDismiss: onDismiss, afterClose: afterClose, card: card))
+             #else
+-            content.fullScreenCover(item: $item, onDismiss: pigPopUpCoverDismissal(onDismiss, afterClose), content: card)
++            content.fullScreenCover(item: $item, onDismiss: pigPopUpCoverDismissal(onDismiss, afterClose)) { card($0).pigCountsAsUp() }
+             #endif
+         }
+     }
+@@ -1075,8 +1116,9 @@ private struct PigPopUpFlag<Card: View>: ViewModifier {
+                                                                                  set: { flag.wrappedValue = $0 != nil }),
+                                              onDismiss: onDismiss, afterClose: afterClose, card: { _ in card() }))
+             #else
+-            content.fullScreenCover(isPresented: $isPresented, onDismiss: pigPopUpCoverDismissal(onDismiss, afterClose),
+-                                    content: card)
++            content.fullScreenCover(isPresented: $isPresented, onDismiss: pigPopUpCoverDismissal(onDismiss, afterClose)) {
++                card().pigCountsAsUp()
++            }
+             #endif
+         }
+     }
+@@ -1263,6 +1305,7 @@ private struct PigPopUpCoverContent<Card: View>: View {
+             }
+             .onExitCommand(perform: close)
+             .onAppear { cover.appeared() }
++            .pigCountsAsUp()
+     }
+ }
+ #endif
+diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
+index ed3c422d..5d0d8272 100644
+--- a/PigKit/Sources/PigKit/ContentView.swift
++++ b/PigKit/Sources/PigKit/ContentView.swift
+@@ -47,7 +47,7 @@ struct ContentView: View {
+                 ProviderReminderBanner(reminders: model.providerReminders)
+             }
+             // #49 groundwork: the Undo toast (AppPresenter), over whatever shows.
+-            .overlay(alignment: .bottom) { UndoToast(presenter: model.presenter) }
++            .overlay(alignment: .bottom) { UndoToast(presenter: model.presenter, covered: model.pagesCovered) }
+             // C-K: launch (once signed in), foreground, and after playback. 1.6.2: not under the launch splash's animation
+             // (the banner would slide in over it); once it has landed.
+             .task(id: model.loggedIn) { await checkRemindersAfterSplash() }
+diff --git a/PigKit/Sources/PigState/AppPresenter+PigState.swift b/PigKit/Sources/PigState/AppPresenter+PigState.swift
+index 822c6800..324b40be 100644
+--- a/PigKit/Sources/PigState/AppPresenter+PigState.swift
++++ b/PigKit/Sources/PigState/AppPresenter+PigState.swift
+@@ -7,7 +7,7 @@ extension View {
+     /// #452 (1.20.1, Apple TV): inside a full list's cover (All live games, Coming up): the app's pop-ups (Record, Change
+     /// recording, the Watch card) present over the list while it is up, so the list stays under their backdrop and Menu
+     /// on them goes back to the row that opened them (a cover cannot present over another from under it). The Undo toast
+-    /// (Record's Cancel recording) is drawn here too: the root's is under the list's cover.
++    /// (Record's Cancel recording) is drawn here too: the root's is under the list's cover. A notice waits for the root.
+     package func appPopUpsOver(_ presenter: AppPresenter, app: AppModel, browse: BrowseModel?) -> some View {
+         modifier(AppPopUpLayer(presenter: presenter, app: app, browse: browse))
+     }
+@@ -32,7 +32,7 @@ private struct AppPopUpLayer: ViewModifier {
+                       onDismiss: { presenter.didDismiss() }) { item in
+                 if let browse, let page = AppPopUpPages.page { page(item, app, browse, presenter) }
+             }
+-            .overlay(alignment: .bottom) { UndoToast(presenter: presenter) }
++            .overlay(alignment: .bottom) { UndoToast(presenter: presenter, covered: true) }
+             .onAppear { presenter.claimPopUps(layer) }
+             .onDisappear { presenter.releasePopUps(layer) }
+     }
+@@ -41,8 +41,12 @@ private struct AppPopUpLayer: ViewModifier {
+ 
+ /// The Undo toast (D-44 R5-Undo): what was done and the Undo button, gone after 10 s
+ /// (AppPresenter). An overlay, never a cover. On the TV it takes focus when it appears, so Select undoes at once.
++/// #618: with no Undo open, the same place tells a failure that answered late (`AppPresenter.notice`): words only.
+ package struct UndoToast: View {
+     package let presenter: AppPresenter
++    /// A player covers it, or it is not the root's: a notice waits (its time would run out unseen), as it does for
++    /// anything opened over the pages (`PigPopUpsUp`).
++    package let covered: Bool
+     @FocusState private var focused: Bool
+     #if os(iOS)
+     /// The iPhone's tab bar is at the bottom: the toast sits above it.
+@@ -79,11 +83,7 @@ package struct UndoToast: View {
+                     .accessibilityIdentifier("undo.toast.undo")
+             }
+             .padding(.leading, PigSpacing.xl).padding(.trailing, PigSpacing.m).padding(.vertical, PigSpacing.m)
+-            .background(Color.pigRaised, in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-            .shadow(color: Color.pigShadow.opacity(0.5), radius: 30, y: 14)
+-            .padding(.horizontal, PigSpacing.s)
+-            .padding(.bottom, bottom)
+-            .pigSlide(from: .bottom)
++            .modifier(ToastCard(bottom: bottom))
+             .accessibilityElement(children: .contain)
+             .accessibilityIdentifier("undo.toast")
+             #if os(tvOS)
+@@ -98,10 +98,38 @@ package struct UndoToast: View {
+                 }
+             }
+             #endif
++        } else if !covered, !PigPopUpsUp.shared.any, let notice = presenter.notice {
++            Text(notice.text).font(Self.title).foregroundStyle(Color.pigText).lineLimit(4)
++                .padding(.horizontal, PigSpacing.xl).padding(.vertical, PigSpacing.m)
++                .modifier(ToastCard(bottom: bottom))
++                .allowsHitTesting(false)
++                .accessibilityIdentifier("notice.toast")
++                // Its time counts only while it is on screen: covered again before the end, it is told again from the start.
++                .task(id: notice.id) {
++                    AccessibilityNotification.Announcement(notice.text).post()
++                    do { try await Task.sleep(for: AppPresenter.noticeWindow) } catch { return }
++                    presenter.noticeSeen(notice.id)
++                }
++                .id(notice.id)
+         }
+     }
+ 
+-    package init(presenter: AppPresenter) {
++    package init(presenter: AppPresenter, covered: Bool = false) {
+         self.presenter = presenter
++        self.covered = covered
++    }
++}
++
++/// The toast's card: raised, with a shadow, sliding up from the foot of the screen.
++private struct ToastCard: ViewModifier {
++    let bottom: CGFloat
++
++    func body(content: Content) -> some View {
++        content
++            .background(Color.pigRaised, in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
++            .shadow(color: Color.pigShadow.opacity(0.5), radius: 30, y: 14)
++            .padding(.horizontal, PigSpacing.s)
++            .padding(.bottom, bottom)
++            .pigSlide(from: .bottom)
+     }
+ }
+diff --git a/PigTVTests/AppPresenterTests.swift b/PigTVTests/AppPresenterTests.swift
+index 2b3cedd5..d4facffd 100644
+--- a/PigTVTests/AppPresenterTests.swift
++++ b/PigTVTests/AppPresenterTests.swift
+@@ -49,6 +49,38 @@ final class AppPresenterTests: XCTestCase {
+         XCTAssertEqual(presenter.presented?.id, "recording:2")
+     }
+ 
++    /// #618: a notice shows only with nothing open and no Undo on screen, one at a time, the same words once.
++    func testANoticeWaitsForWhatIsOnScreen() throws {
++        let presenter = AppPresenter()
++        presenter.present(.recording(try recording(1)))
++        presenter.tell("A")
++        XCTAssertNil(presenter.notice, "a page is up")
++        XCTAssertEqual(presenter.presented?.id, "recording:1", "and stays up")
++        presenter.hostSet(nil)
++        XCTAssertNil(presenter.notice, "still closing")
++        presenter.didDismiss()
++        XCTAssertEqual(presenter.notice?.text, "A")
++        presenter.offerUndo("Deleted.") {}
++        XCTAssertNil(presenter.notice, "the Undo first")
++        presenter.undoPending()
++        presenter.tell("A")
++        presenter.tell("B")
++        let first = try XCTUnwrap(presenter.notice)
++        XCTAssertEqual(first.text, "A")
++        presenter.noticeSeen(first.id)
++        XCTAssertEqual(presenter.notice?.text, "B")
++        presenter.noticeSeen(first.id)
++        XCTAssertEqual(presenter.notice?.text, "B", "an old one's end takes nothing else")
++        for text in ["C", "D", "E"] { presenter.tell(text) }
++        XCTAssertEqual(presenter.notice?.text, "C", "three wait at most, the newest kept")
++        presenter.endSession()
++        XCTAssertNil(presenter.notice)
++        presenter.refusing = true
++        presenter.tell("F")
++        presenter.refusing = false
++        XCTAssertNil(presenter.notice, "nothing from a session that is ending")
++    }
++
+     /// A clock the test moves on by hand.
+     private final class Clock: @unchecked Sendable {
+         var waiting: [CheckedContinuation<Void, Never>] = []
+diff --git a/PigTVTests/LateNoticeTests.swift b/PigTVTests/LateNoticeTests.swift
+new file mode 100644
+index 00000000..2728a4cb
+--- /dev/null
++++ b/PigTVTests/LateNoticeTests.swift
+@@ -0,0 +1,52 @@
++#if os(iOS)
++import SwiftUI
++import XCTest
++@testable import PigBase
++@testable import PigState
++
++/// #618: a failure told after the viewer has moved on waits for any pop-up, whoever opened it: it is never drawn over a
++/// card's buttons, nor read out while the viewer is in one.
++@MainActor
++final class LateNoticeTests: XCTestCase {
++    private var screen: HostedScreen?
++
++    override func tearDown() async throws {
++        screen?.close()
++        screen = nil
++    }
++
++    @Observable final class Site { var shown = false }
++
++    private struct Page: View {
++        @Bindable var site: Site
++        let host: PigPopUpHost
++        let presenter: AppPresenter
++
++        var body: some View {
++            Color.black
++                .pigPopUp(isPresented: $site.shown) {
++                    Text("A card").accessibilityIdentifier("a.card")
++                        .pigPopUpWidth(500).pigPopUpSurface().pigPopUpPresentation(width: .narrow)
++                }
++                .pigPopUpHost(host)
++                .overlay(alignment: .bottom) { UndoToast(presenter: presenter) }
++        }
++    }
++
++    func testANoticeWaitsForAPagesOwnPopUp() async throws {
++        let site = Site(), host = PigPopUpHost(), presenter = AppPresenter()
++        let screen = try HostedScreen(Page(site: site, host: host, presenter: presenter))
++        self.screen = screen
++        site.shown = true
++        try await screen.until("the card is open") { host.stage == .open && screen.exists("a.card") }
++        XCTAssertTrue(PigPopUpsUp.shared.any)
++        presenter.tell("Arsenal v Spurs: That couldn’t be confirmed.")
++        XCTAssertNotNil(presenter.notice, "the presenter has nothing of its own up")
++        try await Task.sleep(for: .milliseconds(500))
++        XCTAssertFalse(screen.exists("notice.toast"), "not over the card")
++        site.shown = false
++        try await screen.until("told once the card has gone") { screen.exists("notice.toast") }
++        XCTAssertFalse(PigPopUpsUp.shared.any)
++    }
++}
++#endif
+-- 
+2.43.0
+

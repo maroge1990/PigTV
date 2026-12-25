@@ -1,0 +1,88 @@
+From b515bd69681df18d1cc6cbfb74cc58e6f4c8b966 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:31:12 +0000
+Subject: [PATCH 4/7] shared: a team's name is made ready once when it is
+ compared many times
+
+Finding a recording's game folded every competitor's name again for each recording, nearly all of the cost. The matching
+rules are unchanged.
+
+Refs maroge1990/PigTV#619
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnWCRqFJgFJQ6pvk24W
+---
+ .../PlayerUI/RecordingsTV+PlayerUI.swift      | 21 ++++++++++++++-----
+ .../SportCore/RecordingsHome+SportCore.swift  | 19 ++++++++++++++---
+ 2 files changed, 32 insertions(+), 8 deletions(-)
+
+diff --git a/PigKit/Sources/PlayerUI/RecordingsTV+PlayerUI.swift b/PigKit/Sources/PlayerUI/RecordingsTV+PlayerUI.swift
+index e780e761..60db3e0d 100644
+--- a/PigKit/Sources/PlayerUI/RecordingsTV+PlayerUI.swift
++++ b/PigKit/Sources/PlayerUI/RecordingsTV+PlayerUI.swift
+@@ -9,14 +9,25 @@ nonisolated package enum RecordingsTV {
+     /// The Sport game a recording is of: the one it links to (#345 `gameId`), else a loaded game whose two competitors
+     /// are the title's two sides.
+     package static func game(for item: Recording, in games: [SportsGame]) -> SportsGame? {
++        game(for: item, in: games, names: names(games))
++    }
++
++    /// #619: each game's competitors' names, ready to compare: made once for many recordings.
++    package static func names(_ games: [SportsGame]) -> [[RecordingTeams.Name]] {
++        games.map { $0.competitors.map { RecordingTeams.Name($0.name) } }
++    }
++
++    /// `names`: `names(games)`.
++    package static func game(for item: Recording, in games: [SportsGame], names: @autoclosure () -> [[RecordingTeams.Name]]) -> SportsGame? {
+         if let id = item.gameId, let linked = games.first(where: { $0.id == id }) { return linked }
+         guard let (a, b) = RecordingTeams.sides(item.title) else { return nil }
+-        return games.first { game in
++        let one = RecordingTeams.Name(a), two = RecordingTeams.Name(b)
++        return zip(games, names()).first { game, names in
+             guard game.competitors.count == 2,
+-                  let first = game.competitors.first(where: { RecordingTeams.same($0.name, a) }),
+-                  let second = game.competitors.first(where: { RecordingTeams.same($0.name, b) }) else { return false }
+-            return first.id != second.id
+-        }
++                  let first = names.firstIndex(where: { RecordingTeams.same($0, one) }),
++                  let second = names.firstIndex(where: { RecordingTeams.same($0, two) }) else { return false }
++            return game.competitors[first].id != game.competitors[second].id
++        }?.0
+     }
+ 
+     /// The league the row names (R53: "Premier League"), when the recording's game is known.
+diff --git a/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift b/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift
+index 8e8571d7..1f707093 100644
+--- a/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift
++++ b/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift
+@@ -172,11 +172,24 @@ nonisolated package enum RecordingTeams {
+ 
+     /// "Man City" is "Manchester City" when one holds the other, or they share their last word ("Kansas City Chiefs" /
+     /// "Chiefs"); case and accents are ignored.
+-    package static func same(_ competitor: String, _ side: String) -> Bool {
+-        let c = fold(competitor), s = fold(side)
++    package static func same(_ competitor: String, _ side: String) -> Bool { same(Name(competitor), Name(side)) }
++
++    /// #619: a name made ready to compare once (the folding is nearly all of `same`'s cost), for one tried many times.
++    package struct Name: Sendable {
++        fileprivate let folded: String
++        fileprivate let last: Substring?
++
++        package init(_ text: String) {
++            folded = RecordingTeams.fold(text)
++            last = folded.split(separator: " ").last
++        }
++    }
++
++    package static func same(_ competitor: Name, _ side: Name) -> Bool {
++        let c = competitor.folded, s = side.folded
+         guard !c.isEmpty, !s.isEmpty else { return false }
+         if c == s || c.contains(s) || s.contains(c) { return true }
+-        guard let cl = c.split(separator: " ").last, let sl = s.split(separator: " ").last, cl.count > 3 else { return false }
++        guard let cl = competitor.last, let sl = side.last, cl.count > 3 else { return false }
+         return cl == sl
+     }
+ 
+-- 
+2.43.0
+

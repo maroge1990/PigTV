@@ -1,0 +1,642 @@
+From c6982a33fe0fce8587b9c4b8a5c4974f6ebabe96 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 17:39:34 +0000
+Subject: [PATCH 3/7] TV Guide: the player still knows what is on now after a
+ jump to a later day
+
+A jump beyond the loaded day replaced the one loaded guide, so a channel played
+after it had nothing on now and Record in the player answered "No programme
+information to record". GuideData now keeps today's programmes apart while the
+Guide shows a later day, and the player, its Record, its Start over and its
+channel list read those. They are read again beside the later day, which stays
+on screen, when they are incomplete, end soon, or are older than a changed
+guide; a read that failed waits 5 minutes and carries on from its page. They are
+matched by a channel's stable id only: a place in the playlist may be another
+channel's in the later guide. Start over finds its row as Record does.
+
+A later day is no longer saved over the guide the next launch opens with.
+
+Search's "On now" lines, the channel cards (#392) and the Top Shelf still read
+the day the Guide shows.
+
+Refs maroge1990/PigTV#639
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnUVrmxTTnLQB6A5vfL
+---
+ PigKit/Sources/GuideCore/GuideData.swift    | 135 +++++++++++++-
+ PigKit/Sources/PigState/BrowseModel.swift   |   1 +
+ PigKit/Sources/PlayerUI/PlayerButtons.swift |   4 +-
+ PigKit/Sources/PlayerUI/PlayerShared.swift  |   5 +-
+ PigTVTests/GuideLoadReviewTests.swift       | 184 +++++++++++++++++++-
+ PigTVTests/PlayerRecordTests.swift          |  80 +++++++++
+ docs/ARCHITECTURE.md                        |   4 +-
+ 7 files changed, 402 insertions(+), 11 deletions(-)
+
+diff --git a/PigKit/Sources/GuideCore/GuideData.swift b/PigKit/Sources/GuideCore/GuideData.swift
+index 6c3fcc7c..da202dd6 100644
+--- a/PigKit/Sources/GuideCore/GuideData.swift
++++ b/PigKit/Sources/GuideCore/GuideData.swift
+@@ -62,6 +62,35 @@ final package class GuideData {
+     /// on screen). `window`, `guideLoadedUntil` and the rows change together when its first page arrives; until then, and
+     /// if it fails, they stay the old day's, so the Guide never shows the asked day over the old day's rows.
+     private(set) package var guideAskedWindow: Date?
++    /// #639: today's programmes while the rows are a later day's: the player, its Record and its channel list ask what is on
++    /// now whatever day the Guide shows. By the channel's stable identity; nil while the rows cover now.
++    private struct Today {
++        var programmes: [String: [GuideProgramme]]
++        /// How far they reach.
++        var until: Date
++        /// The guide they came from (`guideVersion`), and when it was read.
++        var version: String?
++        var loadedAt: Date
++        /// Every channel's: a jump during a launch leaves only those that had arrived.
++        var whole: Bool
++    }
++    private var today: Today?
++    /// Today being read again: what has come, so that a page that failed is asked for again alone.
++    private struct TodayRead {
++        let start = GuideNavigation.rounded(Date())
++        let asked = Date()
++        let version: String?
++        var programmes: [String: [GuideProgramme]] = [:]
++        var cursor: String?
++    }
++    private var todayRead: TodayRead?
++    private var todayReading: UUID?
++    /// A failed read is not asked for again on every pass.
++    private var todayRetryAt = Date.distantPast
++    /// The rows are every channel's (not the small page's, nor a load's that stopped part-way).
++    private var rowsWhole = false
++    /// The guide the rows came from; `guideCacheVersion` is set only once every row is here.
++    private var rowsVersion: String?
+     private var guideExtending = false
+     // Private to this server and account (R14); retired on sign-out.
+     private let guideCache: GuideCacheStore
+@@ -178,6 +207,7 @@ final package class GuideData {
+         guide = answer.page.channels
+         guideTotal = answer.page.total
+         guideIsPreview = true
++        rowsWhole = false
+         replacePending = true
+         if guideError != nil { guideError = nil }
+         GuidePerf.firstGuidePage(bytes: answer.bytes)
+@@ -210,6 +240,7 @@ final package class GuideData {
+                 let jumped = guideAskedWindow != nil
+                 if let day = guideAskedWindow {
+                     guideAskedWindow = nil
++                    keepToday(before: day)
+                     window = day
+                     guideLoadedUntil = day.addingTimeInterval(GuideNavigation.loadedDuration)
+                 }
+@@ -232,7 +263,7 @@ final package class GuideData {
+             }
+             if guideError != nil { guideError = nil }
+             if !staged { guideAskedWindow = nil } // the asked day's first page is here
+-            if !staged { guideTotal = page.total; fromCache = false }
++            if !staged { guideTotal = page.total; fromCache = false; rowsWhole = page.nextCursor == nil; rowsVersion = loadingVersion }
+             guideCursor = page.nextCursor
+             guideHasMore = page.nextCursor != nil
+             if isFirstPage && !staged { guideLoadedAt = Date() }
+@@ -241,12 +272,17 @@ final package class GuideData {
+                 // the same channels (count, first and last id) and the Guide would otherwise keep its old rows.
+                 stagedGuide = nil
+                 // Review of 383-385 (high): the new day, its loaded edge, its total and its rows, together.
+-                if let day = stagedWindow { window = day }
++                if let day = stagedWindow {
++                    keepToday(before: day)
++                    window = day
++                }
+                 stagedWindow = nil
+                 guideLoadedUntil = window.addingTimeInterval(GuideNavigation.loadedDuration)
+                 guideEnded = false
+                 guideTotal = page.total
+                 guide = complete
++                rowsWhole = true
++                rowsVersion = loadingVersion
+                 guideIsPreview = false
+                 fromCache = false
+                 guideLoadedAt = stagedLoadedAt ?? Date()
+@@ -256,6 +292,7 @@ final package class GuideData {
+             if !guideHasMore {
+                 guideCacheVersion = loadingVersion
+                 saveCache()
++                if today != nil, todayIsDue() { Task { await refreshToday() } }
+             }
+             // A4.1: the Top Shelf snapshot (first rows / favourites' now-next). C2: a swap exports once, at the swap (until
+             // then the guide on screen is the one already exported).
+@@ -458,6 +495,8 @@ final package class GuideData {
+               cached.window <= Date(), cached.window.addingTimeInterval(GuideNavigation.loadedDuration) > Date().addingTimeInterval(4 * 3600) else { return }
+         window = cached.window
+         guide = cached.channels
++        rowsWhole = true
++        rowsVersion = cached.version
+         guideTotal = cached.channels.count
+         fromCache = true
+         guideCacheVersion = cached.version
+@@ -474,6 +513,8 @@ final package class GuideData {
+     #endif
+ 
+     private func saveCache() {
++        // #639: a later day never takes the place of the saved guide, which the next launch opens on now.
++        guard window <= Date() else { return }
+         let snapshot = GuideCache(savedAt: Date(), window: window, channels: guide, version: guideCacheVersion)
+         let store = guideCache
+         Task.detached(priority: .utility) {
+@@ -498,11 +539,22 @@ final package class GuideData {
+         return true
+     }
+ 
++    /// How old the guide gets before a freshness pass asks about it.
++    nonisolated package static let staleAfter: TimeInterval = 4 * 3600
++    /// How long a read of today that failed waits (#639).
++    package static var todayRetry: TimeInterval = 5 * 60
++
+     // Refresh in place when the loaded day is getting stale.
+     // Review of 383-385 (medium): a load still paging (a staged refresh on a slow connection) is joined, never restarted;
+     // a staged refresh whose paging stopped on a failure resumes from its cursor (the same day and limit: the server's
+     // cursor is an offset into that query), and is committed only when its last page arrives.
+-    package func refreshGuideIfStale(maxAge: TimeInterval = 4 * 3600) async {
++    package func refreshGuideIfStale(maxAge: TimeInterval = GuideData.staleAfter) async {
++        await refreshShownGuide(maxAge: maxAge)
++        // Not awaited: the pass has the recordings to read next. A later day whose load stopped part-way does not hold it up.
++        if !guideBusy, !guidePaging, todayIsDue(maxAge: maxAge) { Task { await refreshToday() } }
++    }
++
++    private func refreshShownGuide(maxAge: TimeInterval) async {
+         let loaded = guideLoadedAt ?? .distantPast
+         guard fromCache || Date().timeIntervalSince(loaded) > maxAge, !guideBusy, !guidePaging else { return }
+         if stagedGuide != nil, guideHasMore {
+@@ -527,9 +579,84 @@ final package class GuideData {
+     package func guideChannel(id: String) -> GuideChannel? {
+         guideStore.channel(id: id)
+     }
++    /// The channel's programmes as the player needs them: what is on now, whatever day the Guide shows (#639).
+     package func programmes(for channel: Channel) -> [GuideProgramme] {
+-        guideChannel(id: channel.id)?.programmes ?? []
++        guideChannel(id: channel.id).map { programmesNow(on: $0, of: channel) }
++            ?? channel.stableId.flatMap { _ in todays(channel.identityKey) } ?? []
++    }
++    /// #639: the row's own programmes, or today's while the rows are a later day's and the row is `channel`'s by stable id.
++    /// Without one a channel is its place in the playlist, which may be another channel's in the later guide.
++    package func programmesNow(on row: GuideChannel, of channel: Channel) -> [GuideProgramme] {
++        guard channel.stableId != nil else { return window > Date() ? [] : row.programmes }
++        return todays(channel.identityKey) ?? row.programmes
++    }
++
++    // MARK: Today, while the rows are a later day's (#639)
++
++    private func todays(_ identity: String) -> [GuideProgramme]? {
++        guard let today, window > Date() else { return nil }
++        return today.programmes[identity]
++    }
++
++    /// `day`'s rows are about to replace the ones on screen. When it starts later than now, what those have is kept (from one
++    /// later day to another, what was kept already stays); a day that covers now needs nothing kept.
++    private func keepToday(before day: Date) {
++        let now = Date()
++        guard day > now else { today = nil; return }
++        guard window <= now else { return }
++        today = Today(programmes: Dictionary(guide.map { ($0.identityKey, $0.programmes) }, uniquingKeysWith: { $0.isEmpty ? $1 : $0 }),
++                      until: guideLoadedUntil, version: rowsVersion, loadedAt: guideLoadedAt ?? .distantPast,
++                      whole: rowsWhole)
++    }
++
++    /// Today's programmes are to be read again: not every channel's, soon at their end, older than a changed guide the later
++    /// day came from, or as old as a guide on screen may get.
++    private func todayIsDue(maxAge: TimeInterval = GuideData.staleAfter) -> Bool {
++        let now = Date()
++        guard window > now, !guide.isEmpty else { return false }
++        guard let today else { return true }
++        return !today.whole || today.until < now.addingTimeInterval(Self.staleAfter)
++            || (today.loadedAt < guideLoadedAt ?? .distantPast && today.version != rowsVersion)
++            || now.timeIntervalSince(today.loadedAt) > maxAge
+     }
++
++    /// Reads today's programmes beside the later day on screen, which stays as it is. A jump or a reload meanwhile takes over;
++    /// a failure leaves what was known, and a later pass carries on from the page that failed.
++    private func refreshToday() async {
++        let generation = guideGeneration
++        guard todayReading != generation, Date() >= todayRetryAt else { return }
++        todayReading = generation
++        defer { if todayReading == generation { todayReading = nil } }
++        let version = try? await client.guideVersion()
++        guard generation == guideGeneration, !isRetired else { return }
++        if let known = today, known.whole, version != nil, known.version == version, known.until > Date().addingTimeInterval(Self.staleAfter) {
++            today?.loadedAt = Date()
++            return
++        }
++        // Only the same guide's, and asked for lately: a cursor is a place in that one answer.
++        var read = todayRead.flatMap { version != nil && $0.version == version && $0.asked > Date().addingTimeInterval(-3600) ? $0 : nil } ?? TodayRead(version: version)
++        todayRead = nil
++        let end = read.start.addingTimeInterval(GuideNavigation.loadedDuration)
++        repeat {
++            var query = [URLQueryItem(name: "start", value: String(Int64(read.start.timeIntervalSince1970 * 1000))),
++                         URLQueryItem(name: "end", value: String(Int64(end.timeIntervalSince1970 * 1000))),
++                         URLQueryItem(name: "limit", value: "500")]
++            if let cursor = read.cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
++            let page = try? await requestGuidePage(query, generation: generation).page
++            guard !isRetired else { return }
++            guard let page, generation == guideGeneration else {
++                if read.cursor != nil { todayRead = read }
++                if generation == guideGeneration { todayRetryAt = Date().addingTimeInterval(Self.todayRetry) }
++                return
++            }
++            for row in page.channels where row.stableId != nil && read.programmes[row.identityKey]?.isEmpty ?? true {
++                read.programmes[row.identityKey] = row.programmes
++            }
++            read.cursor = page.nextCursor
++        } while read.cursor != nil
++        today = Today(programmes: read.programmes, until: end, version: version, loadedAt: read.asked, whole: true)
++    }
++
+     package func asChannel(_ channel: GuideChannel) -> Channel {
+         Channel(rawID: channel.rawID, sourceId: channel.sourceId, name: channel.name,
+             logo: logo(for: channel), category: channel.category, now: nil, next: nil, stableId: channel.stableId,
+diff --git a/PigKit/Sources/PigState/BrowseModel.swift b/PigKit/Sources/PigState/BrowseModel.swift
+index 3ea36a64..6e21268a 100644
+--- a/PigKit/Sources/PigState/BrowseModel.swift
++++ b/PigKit/Sources/PigState/BrowseModel.swift
+@@ -83,6 +83,7 @@ final package class BrowseModel {
+     package func refreshGuideIfStale(maxAge: TimeInterval = 4 * 3600) async { await guideData.refreshGuideIfStale(maxAge: maxAge) }
+     package func guideChannel(id: String) -> GuideChannel? { guideData.guideChannel(id: id) }
+     package func programmes(for channel: Channel) -> [GuideProgramme] { guideData.programmes(for: channel) }
++    package func programmesNow(on row: GuideChannel, of channel: Channel) -> [GuideProgramme] { guideData.programmesNow(on: row, of: channel) }
+     package func asChannel(_ channel: GuideChannel) -> Channel { guideData.asChannel(channel) }
+     package func playableChannels(_ rows: [GuideChannel]) -> [Channel] { guideData.playableChannels(rows) }
+     package var guideHeadingIDs: Set<String> { guideData.guideHeadingIDs }
+diff --git a/PigKit/Sources/PlayerUI/PlayerButtons.swift b/PigKit/Sources/PlayerUI/PlayerButtons.swift
+index e836dcf7..a739bd5c 100644
+--- a/PigKit/Sources/PlayerUI/PlayerButtons.swift
++++ b/PigKit/Sources/PlayerUI/PlayerButtons.swift
+@@ -347,8 +347,8 @@ extension BrowseModel {
+     /// #308: Start over on live TV: the recording being made of the programme on this channel at `now`, when it can be
+     /// watched from its start (the Guide's Watch from start, `recordingInProgress`); nil otherwise.
+     func startOverRecording(channel: Channel, at now: Date) -> Recording? {
+-        guard let row = guideRow(id: channel.id, identityKey: channel.identityKey),
+-              let programme = GuideNavigation.programme(in: row.programmes, at: now) else { return nil }
++        guard let row = PlayerCommands.guideRow(of: channel, browse: self),
++              let programme = GuideNavigation.programme(in: programmesNow(on: row, of: channel), at: now) else { return nil }
+         return recordingInProgress(channel: row, programme: programme)
+     }
+ }
+diff --git a/PigKit/Sources/PlayerUI/PlayerShared.swift b/PigKit/Sources/PlayerUI/PlayerShared.swift
+index cfc08468..a18f3d27 100644
+--- a/PigKit/Sources/PlayerUI/PlayerShared.swift
++++ b/PigKit/Sources/PlayerUI/PlayerShared.swift
+@@ -572,7 +572,7 @@ enum PlayerCommands {
+ 
+     /// The guide's row of the channel playing: by its stable id when it has one, so a playlist position another channel has
+     /// taken since the play began is never recorded in its place.
+-    private static func guideRow(of playing: Channel, browse: BrowseModel) -> GuideChannel? {
++    static func guideRow(of playing: Channel, browse: BrowseModel) -> GuideChannel? {
+         let there = browse.guideChannel(id: playing.id)
+         guard playing.stableId != nil, there?.identityKey != playing.identityKey else { return there }
+         return browse.guide.first { $0.identityKey == playing.identityKey }
+@@ -600,7 +600,8 @@ enum PlayerCommands {
+     /// answer, a league not followed) it is the Guide's Record: the programme and the minutes after.
+     /// `eventID`: the game the play began with (`AppModel.sportPlay`), nil for a play not from Sport.
+     static func recordNow(playback: PlaybackModel, browse: BrowseModel, eventID: String?) async -> String {
+-        guard let channel = guideRow(of: playback.channel, browse: browse),
++        // The programmes on now, also while the Guide shows a later day (#639).
++        guard let channel = guideRow(of: playback.channel, browse: browse).map({ $0.withProgrammes(browse.programmesNow(on: $0, of: playback.channel)) }),
+               let programme = GuideNavigation.programme(in: channel.programmes, at: Date()) else {
+             return "No programme information to record"
+         }
+diff --git a/PigTVTests/GuideLoadReviewTests.swift b/PigTVTests/GuideLoadReviewTests.swift
+index 8dc0e3d9..537b7914 100644
+--- a/PigTVTests/GuideLoadReviewTests.swift
++++ b/PigTVTests/GuideLoadReviewTests.swift
+@@ -1,4 +1,5 @@
+ import XCTest
++@testable import GuideCore
+ @testable import PigBase
+ @testable import PigShared
+ @testable import PigState
+@@ -384,6 +385,179 @@ final class GuideLoadReviewTests: XCTestCase {
+         XCTAssertEqual(m.guide[1249].programmes, ProductionGuideFixture.channels(count: 1250, window: jumpDay)[1249].programmes)
+     }
+ 
++    // MARK: What is on now while the Guide shows a later day (PigTV #639)
++
++    private func jump(_ m: BrowseModel, to day: Date) async throws {
++        await m.loadGuide(keepVisible: true, day: day)
++        try await eventually { !m.guidePagingActive && !m.guideHasMore }
++        XCTAssertEqual(m.window, day)
++    }
++
++    /// The jump's rows took today's programmes away from the player as well as from the grid: a channel played after it had
++    /// nothing on now. Kept through a second jump, until the Guide is back on today.
++    func testAJumpToALaterDayKeepsWhatIsOnNow() async throws {
++        let m = try model()
++        m.window = today
++        await m.loadGuide()
++        try await eventually { !m.guidePagingActive && !m.guideHasMore }
++        let channel = m.asChannel(m.guide[1249])
++        func onNow() -> GuideProgramme? { GuideNavigation.programme(in: m.programmes(for: channel), at: Date()) }
++        let expected = try XCTUnwrap(onNow())
++        for days in [1.0, 2.0] {
++            try await jump(m, to: today.addingTimeInterval(days * 24 * 3600 + 3 * 3600))
++            XCTAssertEqual(onNow(), expected, "\(days) days ahead")
++            XCTAssertNil(GuideNavigation.programme(in: m.guide[1249].programmes, at: Date()), "the grid has the asked day alone")
++        }
++        // A freshness pass with nothing new leaves the Guide on its day, and what is on now known.
++        let asked = ReviewServer.guideRequests
++        await m.refreshGuideIfStale(maxAge: 0)
++        XCTAssertEqual(ReviewServer.guideRequests, asked)
++        XCTAssertEqual(onNow(), expected)
++        try await jump(m, to: today)
++        XCTAssertEqual(m.programmes(for: channel), m.guide[1249].programmes, "back on today: the row's own")
++    }
++
++    /// Today is read again beside the later day, which stays on screen: when what was kept ends soon, when the later day came
++    /// from a changed guide, and when today's own load had stopped short (Codex, #639).
++    func testTodayIsReadAgainBesideTheLaterDay() async throws {
++        let later = today.addingTimeInterval(24 * 3600 + 3 * 3600)
++        func known(_ m: BrowseModel, after hours: Double) -> Bool {
++            GuideNavigation.programme(in: m.programmes(for: m.asChannel(m.guide[1249])), at: Date().addingTimeInterval(hours * 3600)) != nil
++        }
++        let ending = try model()
++        ending.window = today.addingTimeInterval(-19 * 3600) // loaded until 3 hours from now
++        await ending.loadGuide()
++        try await eventually { !ending.guidePagingActive && !ending.guideHasMore }
++        try await jump(ending, to: later)
++        try await eventually { known(ending, after: 10) }
++        XCTAssertEqual(ending.window, later)
++
++        let changed = try model()
++        changed.window = today
++        await changed.loadGuide()
++        try await eventually { !changed.guidePagingActive && !changed.guideHasMore }
++        ReviewServer.version = "review-2"
++        let asked = ReviewServer.guideRequests
++        try await jump(changed, to: later)
++        try await eventually { ReviewServer.guideRequests == asked + 6 }
++        try await Task.sleep(for: .milliseconds(300))
++        await changed.refreshGuideIfStale()
++        XCTAssertEqual(ReviewServer.guideRequests, asked + 6, "the later day's three pages and today's, once")
++        XCTAssertEqual(changed.window, later)
++
++        let cut = try model()
++        cut.window = today
++        BrowseModel.guidePageRetryDelaysOverride = []
++        ReviewServer.failCursor = "500" // today's second page never came
++        await cut.loadGuide()
++        try await eventually { !cut.guidePagingActive }
++        XCTAssertEqual(cut.guide.count, 500)
++        ReviewServer.failCursor = nil
++        try await jump(cut, to: later)
++        try await eventually { cut.guide.count == 1250 && known(cut, after: 0) }
++        XCTAssertEqual(cut.window, later)
++
++        // The later day's own load stops too: the next pass still reads today (Codex, round 2).
++        let stopped = try model()
++        stopped.window = today
++        ReviewServer.failCursor = "500"
++        await stopped.loadGuide()
++        try await eventually { !stopped.guidePagingActive }
++        ReviewServer.failsOnlyLaterDays = true
++        await stopped.loadGuide(keepVisible: true, day: later)
++        try await eventually { !stopped.guidePagingActive }
++        XCTAssertTrue(stopped.guideHasMore)
++        let last = ProductionGuideFixture.channels(count: 1250, window: today)[1249]
++        await stopped.refreshGuideIfStale()
++        try await eventually { GuideNavigation.programme(in: stopped.programmes(for: stopped.asChannel(last)), at: Date()) != nil }
++        XCTAssertEqual(stopped.window, later)
++    }
++
++    /// A read of today that fails is not asked for again on every pass (Codex, round 2).
++    func testAFailedReadOfTodayIsNotRepeatedByEveryPass() async throws {
++        BrowseModel.guidePageRetryDelaysOverride = []
++        let m = try model()
++        m.window = today
++        await m.loadGuide()
++        try await eventually { !m.guidePagingActive && !m.guideHasMore }
++        ReviewServer.version = "review-2"
++        ReviewServer.failCursor = "500"
++        ReviewServer.failsOnlyToday = true
++        let asked = ReviewServer.guideRequests
++        try await jump(m, to: today.addingTimeInterval(27 * 3600))
++        try await eventually { ReviewServer.guideRequests == asked + 5 } // the later day's three, today's first two
++        for _ in 0..<3 { await m.refreshGuideIfStale() }
++        try await Task.sleep(for: .milliseconds(300))
++        XCTAssertEqual(ReviewServer.guideRequests, asked + 5, "not asked again by the next passes")
++        try await jump(m, to: today.addingTimeInterval(51 * 3600))
++        try await Task.sleep(for: .milliseconds(300))
++        XCTAssertEqual(ReviewServer.guideRequests, asked + 8, "nor by another jump: its own three pages")
++        // Its wait over: from the page that failed.
++        GuideData.todayRetry = -1
++        defer { GuideData.todayRetry = 5 * 60 }
++        let again = try model()
++        again.window = today
++        ReviewServer.failCursor = nil
++        await again.loadGuide()
++        try await eventually { !again.guidePagingActive && !again.guideHasMore }
++        ReviewServer.version = "review-3"
++        ReviewServer.failCursor = "500"
++        let before = ReviewServer.guideRequests
++        try await jump(again, to: today.addingTimeInterval(27 * 3600))
++        try await eventually { ReviewServer.guideRequests == before + 5 }
++        try await Task.sleep(for: .milliseconds(300))
++        ReviewServer.failCursor = nil
++        await again.refreshGuideIfStale()
++        try await eventually { ReviewServer.guideRequests == before + 7 }
++        try await Task.sleep(for: .milliseconds(300))
++        await again.refreshGuideIfStale()
++        try await Task.sleep(for: .milliseconds(300))
++        XCTAssertEqual(ReviewServer.guideRequests, before + 7, "the page that failed and the last one, then nothing more")
++    }
++
++    /// A later day from a changed guide whose load stops part-way still has a whole but older today read again, also while the
++    /// version cannot be asked (Codex, the check after round 2).
++    func testAWholeTodayOlderThanAStoppedLaterDayIsReadAgain() async throws {
++        BrowseModel.guidePageRetryDelaysOverride = []
++        for answers in [true, false] {
++            ReviewServer.reset()
++            let m = try model()
++            m.window = today
++            await m.loadGuide()
++            try await eventually { !m.guidePagingActive && !m.guideHasMore }
++            ReviewServer.version = "review-2"
++            ReviewServer.failCursor = "500"
++            ReviewServer.failsOnlyLaterDays = true
++            await m.loadGuide(keepVisible: true, day: today.addingTimeInterval(27 * 3600))
++            try await eventually { !m.guidePagingActive }
++            XCTAssertTrue(m.guideHasMore)
++            ReviewServer.failsVersion = !answers
++            let asked = ReviewServer.guideRequests
++            await m.refreshGuideIfStale()
++            try await eventually { ReviewServer.guideRequests == asked + 3 }
++            try await Task.sleep(for: .milliseconds(300))
++            await m.refreshGuideIfStale()
++            try await Task.sleep(for: .milliseconds(300))
++            XCTAssertEqual(ReviewServer.guideRequests, asked + 3, "today's three pages, once")
++        }
++    }
++
++    /// The later day was saved over today's guide, and the next launch could not use it.
++    func testAJumpToALaterDayLeavesTheSavedGuide() async throws {
++        let m = try model()
++        m.window = today
++        await m.loadGuide()
++        try await eventually { !m.guidePagingActive && !m.guideHasMore }
++        // Written by a low-priority task, which a busy Mac can leave waiting past 15 s (#444).
++        try await eventually(60) { !((try? FileManager.default.contentsOfDirectory(at: self.cacheDirectory, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }.isEmpty }
++        try await jump(m, to: today.addingTimeInterval(24 * 3600))
++        try await Task.sleep(for: .seconds(2)) // a save of the later day would be written by now
++        let next = try model()
++        await next.guideData.loadCachedGuide()
++        XCTAssertEqual(next.guide.count, 1250)
++        XCTAssertEqual(next.window, today)
++    }
++
+     /// The Top Shelf's card logos during the launch's small first page: a favourite with a different logo from its preview
+     /// row draws its own (the snapshot already uses its own slots). Fails on 386 (the preview row's logo).
+     func testTopShelfLogosNeverComeFromTheSmallFirstPage() async throws {
+@@ -439,6 +613,10 @@ private final class ReviewServer: URLProtocol, @unchecked Sendable {
+     /// The version request with this index (0 = the first since `reset`) is held until this is nil again.
+     nonisolated(unsafe) static var holdVersionIndex: Int?
+     nonisolated(unsafe) static var failCursor: String?
++    /// `failCursor` counts for a day that starts later than now alone, or for one that does not.
++    nonisolated(unsafe) static var failsOnlyLaterDays = false
++    nonisolated(unsafe) static var failsOnlyToday = false
++    nonisolated(unsafe) static var failsVersion = false
+     nonisolated(unsafe) static var holdCursor: String?
+     nonisolated(unsafe) static var holdFullPages = false
+     nonisolated(unsafe) static var failFullPages = false
+@@ -449,7 +627,7 @@ private final class ReviewServer: URLProtocol, @unchecked Sendable {
+     static func reset() {
+         lock.withLock { requests = 0; versionAsks = 0; holding = false }
+         version = "review-1"; versions = []; holdFirstVersion = false; holdVersionIndex = nil; failCursor = nil; holdCursor = nil
+-        holdFullPages = false; failFullPages = false
++        holdFullPages = false; failFullPages = false; failsOnlyLaterDays = false; failsOnlyToday = false; failsVersion = false
+     }
+ 
+     override class func canInit(with request: URLRequest) -> Bool { true }
+@@ -463,6 +641,7 @@ private final class ReviewServer: URLProtocol, @unchecked Sendable {
+             let index = Self.lock.withLock { () -> Int in Self.versionAsks += 1; return Self.versionAsks - 1 }
+             let answer = index < Self.versions.count ? Self.versions[index] : Self.version
+             body = Data(#"{"version":"\#(answer)"}"#.utf8)
++            if Self.failsVersion { status = 500 }
+             if index == 0 && !Self.versions.isEmpty { wait = { Self.holdFirstVersion } }
+             if index == Self.holdVersionIndex { wait = { Self.holdVersionIndex != nil } }
+         } else if url.path == "/api/library/guide" {
+@@ -470,7 +649,8 @@ private final class ReviewServer: URLProtocol, @unchecked Sendable {
+             var query: [String: String] = [:]
+             for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] { query[item.name] = item.value }
+             let full = query["limit"] == "500"
+-            if let fail = Self.failCursor, query["cursor"] == fail {
++            let later = (query["start"].flatMap(Double.init) ?? 0) > Date().timeIntervalSince1970 * 1000
++            if let fail = Self.failCursor, query["cursor"] == fail, later ? !Self.failsOnlyToday : !Self.failsOnlyLaterDays {
+                 status = 500
+                 body = Data(#"{"error":"down"}"#.utf8)
+             } else if full && Self.failFullPages {
+diff --git a/PigTVTests/PlayerRecordTests.swift b/PigTVTests/PlayerRecordTests.swift
+index 66168f9c..b6194c45 100644
+--- a/PigTVTests/PlayerRecordTests.swift
++++ b/PigTVTests/PlayerRecordTests.swift
+@@ -153,6 +153,86 @@ final class PlayerRecordTests: XCTestCase {
+         XCTAssertTrue(http.requests(path: "/api/recordings/schedule").isEmpty)
+     }
+ 
++    /// The Guide opened on today, then moved to a later day, then the channel at its first place played and Record pressed.
++    /// `changed`: the guide changed before the move (its programmes' titles begin with its version), and Record waits until
++    /// today has been read again. `playing`: the stable id the player's channel has, the guide's unless given ("": none).
++    private func recordAfterAJump(stableId: String?, playing: String? = nil, changed: Bool = false) async throws -> (notice: String, sent: [String: Any]?) {
++        let made = #"{"id":9,"title":"P","channel_name":"Fox Sports 506","program_start":1,"program_end":2,"status":"scheduled"}"#
++        let moved = Locked(false)
++        let http = try LocalHTTPServer { request in
++            switch (request.method, request.path) {
++            case ("GET", "/api/library/guide"):
++                let query = URLComponents(string: "?" + (request.query ?? ""))?.queryItems ?? []
++                let start = query.first { $0.name == "start" }?.value.flatMap(Double.init) ?? 0
++                let programmes = (0..<24).map { hour in
++                    let from = start + Double(hour) * 3_600_000
++                    return #"{"title":"v\#(moved.value ? 2 : 1) \#(Int64(from))","startTime":\#(Int64(from)),"endTime":\#(Int64(from) + 3_600_000)}"#
++                }
++                return .json(#"{"total":1,"channels":[{"id":"11","sourceId":1,"name":"Fox Sports 506"\#(stableId.map { #","stableId":"\#($0)""# } ?? ""),"programmes":[\#(programmes.joined(separator: ","))]}]}"#)
++            case ("GET", "/api/library/guide/version"): return .json(#"{"version":"\#(moved.value ? 2 : 1)"}"#)
++            case ("POST", "/api/recordings/schedule"): return .json(made, status: 201)
++            case ("GET", "/api/recordings/scheduled"), ("GET", "/api/recordings"): return .json("[]")
++            default: return .notFound
++            }
++        }
++        defer { http.stop() }
++        let client = APIClient(address: try ServerAddress(http.baseURL), token: "fixture", accountID: 1)
++        let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
++        defer { try? FileManager.default.removeItem(at: cache) }
++        let browse = BrowseModel(client: client, accountID: 1, guideCacheDirectory: cache)
++        browse.publishesTopShelf = false
++        browse.window = GuideNavigation.rounded(Date()).addingTimeInterval(-GuideNavigation.leadIn)
++        await browse.loadGuide()
++        moved.value = changed
++        await browse.loadGuide(keepVisible: true, day: browse.window.addingTimeInterval(27 * 3600))
++        XCTAssertGreaterThan(browse.window, Date())
++        let row = try XCTUnwrap(browse.guide.first)
++        let own = playing ?? stableId
++        let channel = Channel(rawID: row.rawID, sourceId: row.sourceId, name: row.name, logo: nil, category: nil, now: nil, next: nil,
++                              stableId: own == "" ? nil : own, number: nil)
++        func onNow() -> GuideProgramme? { GuideNavigation.programme(in: browse.programmes(for: channel), at: Date()) }
++        if changed {
++            for _ in 0..<500 where onNow()?.title.hasPrefix("v2") != true { try await Task.sleep(for: .milliseconds(20)) }
++        }
++        let playback = PlaybackModel(channel: channel, client: client, programmes: browse.programmes(for: channel))
++        let notice = await PlayerCommands.recordNow(playback: playback, browse: browse, eventID: nil)
++        let request = http.requests(path: "/api/recordings/schedule").first
++        return (notice, try request.map { try XCTUnwrap(JSONSerialization.jsonObject(with: $0.body) as? [String: Any]) })
++    }
++
++    /// #639: Record books what is on now, not nothing; after a change of the guide, what the new one has.
++    func testRecordAfterTheGuideMovedToALaterDay() async throws {
++        for changed in [false, true] {
++            let pressed = try await recordAfterAJump(stableId: "s1", changed: changed)
++            XCTAssertTrue(pressed.notice.hasPrefix("Recording "), pressed.notice)
++            let start = try XCTUnwrap(pressed.sent?["programStart"] as? Double)
++            XCTAssertLessThanOrEqual(start, Date().timeIntervalSince1970 * 1000, "the programme on now, not the later day's")
++            XCTAssertEqual((pressed.sent?["title"] as? String)?.hasPrefix(changed ? "v2" : "v1"), true)
++        }
++    }
++
++    /// Codex (#639, high): without a stable id a channel is only its place in the playlist, which may be another channel's in
++    /// the later day's guide: what was on at that place is never booked.
++    func testNothingIsRecordedByPlaceAlone() async throws {
++        // Neither has one; the player's has none and its place now belongs to a channel with one; the two differ.
++        for (listed, playing) in [(nil, nil), ("s2", ""), ("s2", "s1")] as [(String?, String?)] {
++            let pressed = try await recordAfterAJump(stableId: listed, playing: playing)
++            XCTAssertEqual(pressed.notice, "No programme information to record")
++            XCTAssertNil(pressed.sent)
++        }
++    }
++
++    /// Codex (#639): the recording of the channel that took the playing one's place is not offered as its Start over.
++    func testStartOverIsThePlayingChannelsOwn() throws {
++        let client = APIClient(address: try ServerAddress("https://fixture.invalid"), token: "fixture", accountID: 1)
++        let browse = BrowseModel(client: client, accountID: 1)
++        let other = Self.row(stableId: "s2")
++        browse.guide = [other]
++        XCTAssertNotNil(PlayerButtonsFixture.recordNow(browse.asChannel(other), in: browse))
++        XCTAssertNotNil(browse.startOverRecording(channel: browse.asChannel(other), at: Date()))
++        XCTAssertNil(browse.startOverRecording(channel: browse.asChannel(Self.row(stableId: "s1")), at: Date()))
++    }
++
+     func testOnlyTheGameOfThisProgrammeIsNamed() throws {
+         func named(_ games: [[String: Any]], eventID: String? = nil, stableId: String? = nil) throws -> String? {
+             PlayerCommands.recordedGame(try Self.front(games), eventID: eventID, channel: Self.row(stableId: stableId), programme: Self.programme)
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 2db59da6..14aa8148 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -270,7 +270,9 @@ controls are not used for live play.
+   (`GuideNavigation.guidePageRetryDelays`, 8 s then 12 s — 3 attempts across ~20 s) before it surfaces; the error banner's
+   Retry (`BrowseModel.retryGuide`) resumes from `guideCursor` — wherever paging stopped — instead of
+   restarting the whole guide. The on-disk guide cache is unchanged (`saveCache` still runs once, right when the initial
+-  load's paging finishes, before any extension, so it stays about one day). Measured on 1 000 channels (offline fixture,
++  load's paging finishes, before any extension, so it stays about one day; never for a later day). While the rows are a
++  later day's (a jump), `GuideData` keeps today's programmes apart and reads them again when they age (#639): the player and its Record ask `programmes(for:)`
++  or `programmesNow(on:of:)`, never a row's own list. Measured on 1 000 channels (offline fixture,
+   `PIGTV_UI_TEST_CHANNELS=1000`): merging one 24 h slice into every row took **~200 ms** end to end (network round trip +
+   JSON decode + the single rebuilt-array `guide` assignment), well under the UI's stall budget; tab-switch and grid-navigation
+   perf tests (`TabSwitchUITests`, `GuideJourneysUITests`) show no regression. Pure functions and tests:
+-- 
+2.43.0
+

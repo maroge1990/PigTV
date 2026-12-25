@@ -1,0 +1,1237 @@
+From b9625ca0fda004b2d4555c8883208bd8fa0ea179 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:35:51 +0000
+Subject: [PATCH 6/7] Recordings: a lost delete is checked, the two lists load
+ together, a group's Watched is one change, Watch waits 4 s at most
+
+The small points of the Recordings audit:
+- A delete whose answer is lost is checked against the recordings before its row comes back, and one that stays unsure is
+  settled by the recordings (never by the scheduled list, which does not hold it).
+- A load asks for the recordings and the scheduled list together: a slow or failed recordings list no longer keeps
+  Scheduled waiting.
+- Watched / Unwatched on a group sends every part at once and reads the lists again once.
+- Watch waits at most 4 s in all for a slow server, then goes by the save still on its way, else the row.
+- Removed, used by nothing: `delete`, `deleteSchedule`, `deleteRule(_:)`, `RecordedRules.next`, the iPad's "All
+  recordings" card with its rows and type.
+Tests: the above, two outdated read counts, and the iPad's recording card for one that can be played.
+
+Refs maroge1990/PigTV#620
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnWCRqFJgFJQ6pvk24W
+---
+ PigKit/Sources/PigState/BrowseModel.swift     |   5 +-
+ .../RecordingPlayback+RecordingsCore.swift    |   3 +
+ .../RecordingsCore/RecordingsData.swift       | 203 +++++++++++-------
+ .../Sources/RecordingsUI/RecordedPage.swift   |   2 +-
+ .../Sources/RecordingsUI/RecordingsPad.swift  | 125 -----------
+ .../Sources/RecordingsUI/RecordingsView.swift |  13 +-
+ .../RecordingsUI/ScheduledSection.swift       |   2 +-
+ .../SportCore/BrowseStores+SportCore.swift    |   2 +
+ PigKit/Sources/SportCore/RecordedRules.swift  |  32 ---
+ PigTVTests/BrowseModelCrossingTests.swift     |   5 +-
+ .../CancellingRefusalWithoutFilesTests.swift  |   2 +-
+ PigTVTests/PlayerButtonsTests.swift           |   6 +-
+ PigTVTests/ReconcileKeepsGoingTests.swift     |   8 +-
+ .../ReconcileOutlastsOneMarkTests.swift       |   4 +-
+ PigTVTests/RecordedDeleteTests.swift          |  96 +++++++++
+ PigTVTests/RecordedRulesTests.swift           |  15 +-
+ PigTVTests/RecordingPadCardTests.swift        |  58 +++++
+ PigTVTests/RecordingRuleActionTests.swift     |  10 +-
+ PigTVTests/RecordingsLoadTests.swift          | 128 +++++++++++
+ PigTVTests/SportCardRulesTests.swift          |   3 +-
+ PigTVTests/SportRuleOwnerTests.swift          |   6 +-
+ 21 files changed, 449 insertions(+), 279 deletions(-)
+ create mode 100644 PigTVTests/RecordingPadCardTests.swift
+ create mode 100644 PigTVTests/RecordingsLoadTests.swift
+
+diff --git a/PigKit/Sources/PigState/BrowseModel.swift b/PigKit/Sources/PigState/BrowseModel.swift
+index 3ea36a64..0ba79fb6 100644
+--- a/PigKit/Sources/PigState/BrowseModel.swift
++++ b/PigKit/Sources/PigState/BrowseModel.swift
+@@ -133,6 +133,7 @@ final package class BrowseModel {
+     package func loadRecordings(beganSince date: Date) -> Task<Void, Never>? { recordingsData.loadRecordings(beganSince: date) }
+     package func loadRecordings(startedAfter write: Date) async { await recordingsData.loadRecordings(startedAfter: write) }
+     package static func actionText(_ plain: String, _ error: Error) -> String? { RecordingsData.actionText(plain, error) }
++    package func scheduledState(isEmpty: Bool) -> PageState { recordingsData.scheduledState(isEmpty: isEmpty) }
+     package func recordingsState(isEmpty: Bool, failure: PageFailure = PageWords.recordingsFailed) -> PageState { recordingsData.recordingsState(isEmpty: isEmpty, failure: failure) }
+     package var recordingsNavigation: RecordingsNavigation { recordingsData.recordingsNavigation }
+     package func isScheduled(_ event: SportEvent, on channel: SportEventChannel) -> Bool { recordingsData.isScheduled(event, on: channel) }
+@@ -170,13 +171,12 @@ final package class BrowseModel {
+     package func chooseWhenFree(_ item: ScheduledRecording) async { await recordingsData.chooseWhenFree(item) }
+     package static var chooseChanged: String { RecordingsData.chooseChanged }
+     package func choose(_ item: ScheduledRecording) async { await recordingsData.choose(item) }
+-    package func deleteSchedule(_ item: ScheduledRecording) async { await recordingsData.deleteSchedule(item) }
+     package func progress(for recording: Recording) -> RecordingProgress { recordingsData.progress(for: recording) }
+     package func toggleWatched(_ item: Recording, to target: Bool? = nil) async { await recordingsData.toggleWatched(item, to: target) }
++    package func setWatched(_ items: [Recording], to watched: Bool) async { await recordingsData.setWatched(items, to: watched) }
+     package func watchStart(_ item: Recording) async -> RecordingActions.Start { await recordingsData.watchStart(item) }
+     package var recordingRemovalKeys: Set<String> { recordingsData.recordingRemovalKeys }
+     package func isBeingRemoved(_ recording: Recording) -> Bool { recordingsData.isBeingRemoved(recording) }
+-    package func delete(_ item: Recording) async { await recordingsData.delete(item) }
+     package func loadRules() async throws -> [RecordingRule] { try await recordingsData.loadRules() }
+     package func reloadRules() async { await recordingsData.reloadRules() }
+     package func readRules() async -> RecordingsData.RulesRead { await recordingsData.readRules() }
+@@ -186,7 +186,6 @@ final package class BrowseModel {
+     package func changeRuleAnswering(_ choose: () -> RuleChange?) async throws -> RuleAnswered { try await recordingsData.changeRuleAnswering(choose) }
+     package func addGameRule(_ game: SportsGame, before: Int? = nil, after: Int? = nil) async -> Int? { await recordingsData.addGameRule(game, before: before, after: after) }
+     @discardableResult package func deleteRule(id: Int, game: String? = nil) async -> Bool { await recordingsData.deleteRule(id: id, game: game) }
+-    @discardableResult package func deleteRule(_ rule: RecordingRule) async -> Bool { await recordingsData.deleteRule(rule) }
+     #if DEBUG
+     package func setRecordingsFixtureState(_ state: String) { recordingsData.setRecordingsFixtureState(state, retryAfter: AppFreshness.interval) }
+     #endif
+diff --git a/PigKit/Sources/RecordingsCore/RecordingPlayback+RecordingsCore.swift b/PigKit/Sources/RecordingsCore/RecordingPlayback+RecordingsCore.swift
+index 15edb0a4..a109f8ea 100644
+--- a/PigKit/Sources/RecordingsCore/RecordingPlayback+RecordingsCore.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingPlayback+RecordingsCore.swift
+@@ -9,6 +9,9 @@ import PigBase
+ package enum PositionSends {
+     private static var last: [String: Task<Void, Never>] = [:]
+ 
++    /// A send queued for `key` has not landed yet.
++    package static func waiting(_ key: String) -> Bool { last[key] != nil }
++
+     /// Once every send queued for `key` so far has landed.
+     package static func settled(_ key: String) async {
+         await last[key]?.value
+diff --git a/PigKit/Sources/RecordingsCore/RecordingsData.swift b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+index a4c86d5c..dfde1be1 100644
+--- a/PigKit/Sources/RecordingsCore/RecordingsData.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+@@ -192,8 +192,8 @@ final package class RecordingsData {
+         await beginRecordingsLoad(quietly: false).task.value
+     }
+ 
+-    /// The load in flight, else a new one: its `/recordings` answer is published as soon as it arrives (#345), then the
+-    /// scheduled list is asked for.
++    /// The load in flight, else a new one: its `/recordings` answer is published as soon as it arrives (#345), and so is
++    /// its scheduled list, asked for with it (#620).
+     private func beginRecordingsLoad(quietly: Bool) -> RecordingsLoad {
+         if let inFlight = recordingsInFlight { return inFlight }
+         let id = UUID()
+@@ -237,35 +237,76 @@ final package class RecordingsData {
+             }
+             if files != recordings { recordings = files }
+             recordingsPublishedAt = Date()
++            settleLostDeletes(loaded, askedAt: began)
+             return nil
+         } catch {
+             return error
+         }
+     }
+ 
++    /// #620: a delete that got no answer is settled by a recordings list asked for after it: the row not there (it was
++    /// made, and its failure is no longer said), or still there two reads later (it stands): the server may be stopping
++    /// the recording and removing its files for longer than the request waited.
++    private func settleLostDeletes(_ listed: [Recording], askedAt: Date) {
++        let wait = TimeInterval(reconcileRetry.components.seconds) + TimeInterval(reconcileRetry.components.attoseconds) / 1e18
++        for (key, at) in recordingStore.uncertainRemovals where key.hasPrefix(Self.recordingKeys) && at < askedAt {
++            let gone = !listed.contains { RecordingsHome.key($0) == key }
++            guard gone || askedAt.timeIntervalSince(at) >= 2 * wait else { continue }
++            recordingStore.uncertainRemovals[key] = nil
++            if gone, removalSaid == key, actionError == PageWords.removeFailed {
++                actionError = nil
++                actionMessage = Self.recordingDeleted
++            }
++        }
++    }
++
+     private func fetchRecordings(quietly: Bool, began: Date, files: Task<Error?, Never>) async {
+         let sp = PigTVSignpost.begin("RecordingsLoad"); defer { PigTVSignpost.end("RecordingsLoad", sp) }
+         // #280 (review of 205, H2): the last failure stays until a request succeeds, so a poll or "Try again" never swaps
+         // the error for the loading placeholders, or makes the stale notice blink, while it waits for its answer.
+         defer { recordingsLoading = false; if !quietly { recordingsBusy = false } }
++        // #620: the scheduled list is asked for with the recordings and published as it answers, so neither waits for the
++        // other, and one that fails leaves the other's answer (Scheduled shows its own: `scheduledState`). The load has failed when either has.
++        let scheduled = Task { await self.fetchSchedules() }
++        let filesFailure = await files.value
++        if filesFailure == nil { settleTombstones(loadedSince: began) { $0.hasPrefix(Self.recordingKeys) } }
++        let scheduleFailure = await scheduled.value
++        guard !isRetired else { return } // signed out meanwhile: neither loaded nor failed
++        if scheduleFailure == nil {
++            settleTombstones(loadedSince: began) { !$0.hasPrefix("rule:") && !$0.hasPrefix(Self.recordingKeys) }
++        }
++        if scheduleFailure.map(UserMessage.isCancellation) != true {
++            recordingStore.change(\.schedulesCurrent, to: scheduleFailure == nil)
++        }
++        if let error = filesFailure ?? scheduleFailure {
++            // A cancelled request is not a failure (and must not clear one either).
++            guard !UserMessage.isCancellation(error) else { return }
++            recordingsError = UserMessage.text(for: error) ?? UserMessage.somethingFailed
++            return
++        }
++        recordingStore.updatedAt = Date()
++        if recordingsError != nil { recordingsError = nil }
++        recordingStore.change(\.loaded, to: true)
++    }
++
++    /// A load's scheduled list. Its error when it failed, else nil.
++    private func fetchSchedules() async -> Error? {
++        guard !isRetired else { return CancellationError() } // Codex check of 410: nothing on a retired session's token
+         do {
+-            if let failure = await files.value { throw failure }
+-            guard !isRetired else { return } // Codex check of 410: the scheduled list neither, after a retirement
+             let read = try await readSchedules()
++            guard !isRetired else { return CancellationError() }
+             // A list asked for before one already published is older than it (Codex check of 320): not published, and
+             // it settles nothing the newer one has not. Published here, where it is used (Codex sign-off of #347).
+             if scheduleTickets.publish(read.ticket) { publishSchedules(read) }
+-            settleTombstones(loadedSince: began) { !$0.hasPrefix("rule:") }
+-            recordingStore.updatedAt = Date()
+-            if recordingsError != nil { recordingsError = nil }
+-            recordingStore.change(\.loaded, to: true)
++            return nil
+         } catch {
+-            // A cancelled request is not a failure (and must not clear one either).
+-            guard !UserMessage.isCancellation(error) else { return }
+-            recordingsError = UserMessage.text(for: error) ?? UserMessage.somethingFailed
++            return error
+         }
+     }
+ 
++    /// What every recording's removal key starts with (`PendingRemoval.key`).
++    private static let recordingKeys = "recording:"
++
+     // MARK: Page states (#280)
+ 
+     /// #280: what an action that did not work says: `plain` (what could not be done), or a sentence the server or this
+@@ -287,6 +328,15 @@ final package class RecordingsData {
+                        since: recordingStore.updatedAt, failure: failure)
+     }
+ 
++    /// The same for Scheduled (#620), which has a list of its own: held once any scheduled list has been read, and failed
++    /// only when that list is what did not come.
++    package func scheduledState(isEmpty: Bool) -> PageState {
++        let store = recordingStore
++        return PageState.list(loaded: store.loaded || store.schedulesRead, isEmpty: isEmpty,
++                              failed: recordingsError != nil && !store.schedulesCurrent,
++                              since: store.schedulesAskedAt ?? store.updatedAt, failure: PageWords.scheduledFailed)
++    }
++
+     /// 1.12.0 (fix 4): the Recordings tab's request to show its home page (the tab bar asks, RecordingsView obeys).
+     private(set) lazy package var recordingsNavigation = RecordingsNavigation()
+ 
+@@ -367,8 +417,7 @@ final package class RecordingsData {
+             // The server's refusal (0876+): the lists are read again, so the page shows why (Cancelling…, or the slot's
+             // own schedule), and nothing was made.
+             // #347 finding 2 (Codex sign-off, medium): a "cancelling" refusal names the schedule being cancelled. The
+-            // airing tried waits at once (Cancelling… on the page whatever the reload below does, which stops at a failed
+-            // `/recordings` before reading the scheduled list), tied to the airing as well as the schedule, so it waits
++            // airing tried waits at once (Cancelling… on the page whatever the reload below answers), tied to the airing as well as the schedule, so it waits
+             // even when the list on show has no such row (#357, Codex review of 359-360: one made and cancelled on another
+             // device since the press read). Its own scheduled-list reads go on until an accepted read asked for after the
+             // refusal shows that schedule not "cancelling", or gone (`publishSchedules`, `reconcileLostRemoval`).
+@@ -585,7 +634,8 @@ final package class RecordingsData {
+     /// marked before it was asked for (#357, Codex review of 359-360: any such read, not only a cancellation's own).
+     /// A removal with no answer is settled by a list asked for after it: the row there (it stands) or not (gone). A row
+     /// still listed "cancelling" keeps it in progress (#347), so its own reads go on until the server has finished (Codex
+-    /// check of 320: a refresh then ended them, and the row stayed "cancelling").
++    /// check of 320: a refresh then ended them, and the row stayed "cancelling"). A recording's delete is not on this
++    /// list: `/recordings` settles it (#620, `fetchRecordingFiles`).
+     private func publishSchedules(_ read: ScheduleRead) {
+         let stones = recordingStore.tombstones
+         let planned = read.list.filter { stones[RecordingsHome.key($0)] == nil }
+@@ -598,7 +648,9 @@ final package class RecordingsData {
+             schedules = planned
+         }
+         noteScheduleRead(read.askedAt)
+-        let unsure = recordingStore.uncertainRemovals.filter { $0.value >= read.askedAt || read.cancelling.contains($0.key) }
++        let unsure = recordingStore.uncertainRemovals.filter {
++            $0.value >= read.askedAt || read.cancelling.contains($0.key) || $0.key.hasPrefix(Self.recordingKeys)
++        }
+         if unsure.count != recordingStore.uncertainRemovals.count { recordingStore.uncertainRemovals = unsure }
+         // Each refused airing by its own refusal: one made after this read was asked for still waits.
+         var refused: [String: [RefusedAiring]] = [:]
+@@ -1043,6 +1095,10 @@ final package class RecordingsData {
+             if wait > .zero { do { try await Task.sleep(for: wait) } catch { return } }
+             guard !Task.isCancelled else { return }
+             guard cancellationPending(key) else { return } // a read asked for after both marks has answered
++            if key.hasPrefix(Self.recordingKeys) { // #620: a recording's delete is settled by the recordings
++                _ = await refreshRecordingFiles().value
++                continue
++            }
+             guard let read = try? await readSchedules() else { continue }
+             guard !Task.isCancelled else { return }
+             // Codex check of 320 (high): checked again after the answer, which can arrive after a newer list (a refresh,
+@@ -1095,8 +1151,13 @@ final package class RecordingsData {
+             // Done meanwhile by another send of the same operation: nothing to do.
+             // (A delete of several counts it as done: another send of it is under way.)
+             if let op, !self.removalLog.contains(op) { self.answerRemovalWaiters(key, nil); reported?(.done); return }
+-            let outcome = await self.performRemoval(kind, id: id, onlyFailed: onlyFailed, stops: stops, condition: condition,
++            var outcome = await self.performRemoval(kind, id: id, onlyFailed: onlyFailed, stops: stops, condition: condition,
+                                                     takesSlot: !insideRecord)
++            // #620: a delete that got no answer may have been made: the recordings are asked before its row comes back.
++            if case .unknown = outcome, kind == .recording, await self.recordingIsGone(id) {
++                self.actionMessage = Self.recordingDeleted
++                outcome = .done
++            }
+             switch outcome {
+             case .done:
+                 if let op { self.removalLog.remove(op) }
+@@ -1127,6 +1188,7 @@ final package class RecordingsData {
+                 if let op, !keep { self.removalLog.remove(op) }
+                 kept = keep && op != nil
+                 self.actionError = message
++                self.removalSaid = key
+                 // No answer: still in progress until the schedules, read again at once, say whether it is there.
+                 if case .unknown = outcome { self.recordingStore.uncertainRemovals[key] = Date() }
+                 self.recordingStore.pendingRemovals.remove(key)
+@@ -1213,6 +1275,16 @@ final package class RecordingsData {
+         }
+     }
+ 
++    /// The server lists its recordings and this is not one of them. False when it does not answer, or the session has ended.
++    private func recordingIsGone(_ id: Int) async -> Bool {
++        guard !isFixture, !isRetired, !signingOut else { return false }
++        do { return try await statusOnServer(.recording, id: id) == nil } catch { return false }
++    }
++
++    private static let recordingDeleted = "Recording deleted."
++    /// The removal whose failure was said last: only its own settling takes the words away (`settleLostDeletes`).
++    private var removalSaid: String?
++
+     /// One removal's call. The item already gone (404, or the server's "not found") counts as done.
+     /// The server is asked just before a delete that nobody was asked to stop a recording with (`stops` false): one being
+     /// made is kept, whatever the page says. PigTV #572 closes the moment between the answer and the delete.
+@@ -1242,11 +1314,11 @@ final package class RecordingsData {
+             case .recording:
+                 #if DEBUG
+                 // UI tests (Mac gate, 1.18.1): no server; the toast's end deletes it from the fixture's library.
+-                if isFixture { recordings.removeAll { $0.id == id }; actionMessage = "Recording deleted."; return .done }
++                if isFixture { recordings.removeAll { $0.id == id }; actionMessage = Self.recordingDeleted; return .done }
+                 #endif
+                 let result: ActionResult = try await client.request("recordings/\(id)", method: "DELETE")
+                 guard result.success else { throw PigTVError.message("The server did not confirm the change.") }
+-                actionMessage = "Recording deleted."
++                actionMessage = Self.recordingDeleted
+             case .cancelSchedule:
+                 // 1.18.0 (Codex R1, high): sent after its Undo (or replayed later), a cancel only: one that has failed or
+                 // been missed meanwhile answers 409 and is never deleted with its files (Needs attention's Delete is
+@@ -1477,21 +1549,6 @@ final package class RecordingsData {
+         await loadRecordings()
+     }
+ 
+-    /// Deletes a failed or missed schedule (server 0207 also removes its
+-    /// partial files). The reply body is not needed, so any 2xx counts.
+-    package func deleteSchedule(_ item: ScheduledRecording) async {
+-        guard !mutationBusy else { return }
+-        mutationBusy = true
+-        actionError = nil
+-        actionMessage = nil
+-        defer { mutationBusy = false }
+-        do {
+-            _ = try await client.response("recordings/scheduled/\(item.id)", method: "DELETE")
+-            actionMessage = "Schedule deleted."
+-            await loadRecordings()
+-        } catch { actionError = Self.actionText(PageWords.deleteFailed, error) }
+-    }
+-
+     /// Resume fraction and watched state, from the server's per-login values on the recordings list.
+     package func progress(for recording: Recording) -> RecordingProgress { recording.progress() }
+ 
+@@ -1500,6 +1557,22 @@ final package class RecordingsData {
+     /// (`PositionSends`) behind any save a closing player made, and keeps the position the server has then, never the
+     /// row's older one; presses go in order. A refused send is put back; a list read after the send settles it.
+     package func toggleWatched(_ item: Recording, to target: Bool? = nil) async {
++        guard let sent = await sendWatched(item, to: target) else { return }
++        // Codex round 1 (medium): a read begun after the send, never one in flight from before it.
++        await loadRecordings(startedAfter: sent)
++    }
++
++    /// #620: a group's Watched / Unwatched: every part shown at once, each sent as one is, and the lists read again once,
++    /// after the last (each part read both lists before the next was sent). One that is refused is put back and said.
++    package func setWatched(_ items: [Recording], to watched: Bool) async {
++        let sends = items.map { item in Task { await self.sendWatched(item, to: watched) } }
++        var last: Date?
++        for send in sends { if let sent = await send.value { last = max(last ?? sent, sent) } }
++        if let last { await loadRecordings(startedAfter: last) }
++    }
++
++    /// One recording's Watched / Unwatched: shown, sent, and put back when refused. When its answer came; nil: nothing sent.
++    private func sendWatched(_ item: Recording, to target: Bool?) async -> Date? {
+         let current = recordings.first { $0.id == item.id } ?? item
+         var body = RecordingActions.toggleBody(current, progress: progress(for: current))
+         // Codex round 2 (medium): a button that says what it sets (Sport's Watched / Unwatched) sets that.
+@@ -1507,7 +1580,7 @@ final package class RecordingsData {
+         let shown = RecordingActions.toggled(current, to: body)
+         if let index = recordings.firstIndex(where: { $0.id == item.id }) { recordings[index] = shown }
+         actionError = nil
+-        guard !isFixture else { return }
++        guard !isFixture else { return nil }
+         let press = UUID()
+         watchedOverrides[item.id] = WatchedOverride(press: press, watched: body.watched, sent: nil)
+         let client = client, id = item.id, watched = body.watched
+@@ -1563,23 +1636,38 @@ final package class RecordingsData {
+                 UserDefaults.standard.removeObject(forKey: RecordingResume.offlineKey(key))
+             }
+         }
+-        // Codex round 1 (medium): a read begun after the send, never one in flight from before it.
+-        await loadRecordings(startedAfter: sent)
++        return sent
+     }
+ 
+     /// 1.5.0 (R1, R4; Codex round 2, medium): Watch decides from where this login is now: once any save a closing
+     /// player queued has landed, from the server's position, else from the row. Partly watched asks; else from the start.
++    /// #620: all of it within `watchBudget` (a slow server held Watch for 8 s a save and 5 s more): past it, a save still
++    /// on its way is where this device left it, else the row says.
+     package func watchStart(_ item: Recording) async -> RecordingActions.Start {
+         var current = recordings.first { $0.id == item.id } ?? item
+         guard !isFixture else { return RecordingActions.start(current, progress: progress(for: current)) }
+-        await PositionSends.settled(client.localResumeKey(item.id) ?? "recording-\(item.id)")
+-        if let answer = await client.recordingPosition(id: item.id) {
++        let client = client, id = item.id, sends = client.localResumeKey(id) ?? "recording-\(id)"
++        let saving = PositionSends.waiting(sends)
++        let answer = await RecordingResume.within(watchBudget) {
++            await PositionSends.settled(sends)
++            return await client.recordingPosition(id: id)
++        }
++        if let answer {
+             current.position_sec = answer.position_sec ?? 0
+             if let watched = answer.watched { current.watched = watched }
++        } else if saving, watchedOverrides[id] == nil, let key = client.localResumeKey(id) {
++            let local = UserDefaults.standard.double(forKey: key)
++            if local > 0 {
++                current.position_sec = local
++                current.watched = false
++            }
+         }
+         return RecordingActions.start(current, progress: progress(for: current))
+     }
+ 
++    /// How long Watch waits for the server before it plays or asks from what this device knows (tests shorten it).
++    package var watchBudget: Duration = .seconds(4)
++
+     /// The removals of recordings whose Undo is open, and those done and not yet gone from the lists (`PendingRemoval.key`).
+     package var recordingRemovalKeys: Set<String> {
+         recordingStore.pendingRemovals.union(recordingStore.tombstones.keys).filter { $0.hasPrefix("recording:") }
+@@ -1589,10 +1677,6 @@ final package class RecordingsData {
+         recordingRemovalKeys.contains(PendingRemoval.key(.recording, recording.id))
+     }
+ 
+-    package func delete(_ item: Recording) async {
+-        await mutate("recordings/\(item.id)", method: "DELETE", success: "Recording deleted.")
+-    }
+-
+     // MARK: C-M recording rules
+ 
+     package func loadRules() async throws -> [RecordingRule] {
+@@ -1798,41 +1882,6 @@ final package class RecordingsData {
+         }
+     }
+ 
+-    @discardableResult
+-    package func deleteRule(_ rule: RecordingRule) async -> Bool {
+-        struct Deleted: Decodable { let cancelled: Int? }
+-        guard !mutationBusy else { return false }
+-        mutationBusy = true
+-        actionError = nil
+-        actionMessage = nil
+-        defer { mutationBusy = false }
+-        do {
+-            let result: Deleted = try await client.request("recordings/rules/\(rule.id)", method: "DELETE")
+-            let n = result.cancelled ?? 0
+-            actionMessage = n == 0 ? "Rule deleted." : "Rule deleted; \(n) upcoming recording\(n == 1 ? "" : "s") cancelled."
+-            await loadRecordings()
+-            await reloadRules()
+-            return true
+-        } catch {
+-            actionError = Self.actionText(PageWords.ruleDeleteFailed, error)
+-            return false
+-        }
+-    }
+-
+-    private func mutate(_ path: String, method: String, success: String) async {
+-        guard !mutationBusy else { return }
+-        mutationBusy = true
+-        actionError = nil
+-        actionMessage = nil
+-        defer { mutationBusy = false }
+-        do {
+-            let result: ActionResult = try await client.request(path, method: method)
+-            guard result.success else { throw PigTVError.message("The server did not confirm the change.") }
+-            actionMessage = success
+-            await loadRecordings()
+-        } catch { actionError = Self.actionText(PageWords.actionFailed, error) }
+-    }
+-
+     #if DEBUG
+     /// #280 (`PIGTV_UI_TEST_RECORDINGS_STATE`): Recordings and Scheduled in one of their states: `loading` (no answer
+     /// yet, the rules neither), `empty` (an answer with nothing recorded or scheduled, and no rules), `no-recordings` (nothing recorded, the fixture's schedules kept), `failed` (the first
+diff --git a/PigKit/Sources/RecordingsUI/RecordedPage.swift b/PigKit/Sources/RecordingsUI/RecordedPage.swift
+index ba4266da..977c3b1a 100644
+--- a/PigKit/Sources/RecordingsUI/RecordedPage.swift
++++ b/PigKit/Sources/RecordingsUI/RecordedPage.swift
+@@ -936,7 +936,7 @@ struct RecordedPage<Other: View>: View {
+         case .watched, .unwatched:
+             let target = row == .watched
+             let parts = tile.parts.filter { $0.status == "completed" }
+-            after.choose { Task { for part in parts { await model.toggleWatched(part, to: target) } } }
++            after.choose { Task { await model.setWatched(parts, to: target) } }
+         case .delete:
+             // Codex R1 (high): something still recording asks first (its capture stops and is erased): the card
+             // turns into the question; Stop and delete answers it.
+diff --git a/PigKit/Sources/RecordingsUI/RecordingsPad.swift b/PigKit/Sources/RecordingsUI/RecordingsPad.swift
+index 86e5b618..6b3da28d 100644
+--- a/PigKit/Sources/RecordingsUI/RecordingsPad.swift
++++ b/PigKit/Sources/RecordingsUI/RecordingsPad.swift
+@@ -168,103 +168,6 @@ nonisolated struct RecordingsPadLayout: Equatable, Sendable {
+ }
+ 
+ #if os(iOS)
+-/// The page's type (A6: the smallest 12, labels 14).
+-private enum RecordingsPadType {
+-    static let label: Font = .system(size: PigPadType.label, weight: .bold)
+-    static let name: Font = .system(size: PigPadType.rowTitle, weight: .semibold)
+-    static let status: Font = .system(size: PigPadType.rowTitle, weight: .semibold)
+-    static let second: Font = .system(size: PigPadType.meta)
+-    static let disc: CGFloat = ((RecordingsPadLayout.rowHeight - 2 * PigSpacing.s - PigSpacing.xs) / 2).rounded(.down)
+-    static let statusWidth: CGFloat = 150
+-    static let bar: CGFloat = 4
+-}
+-
+-/// R2: the Apple TV's recording row at the iPad's size: a game's two teams (logo and name each), else the title on one or
+-/// two lines; the status column (Recording in red, Preparing, Watched or the date, with the league or channel under
+-/// it); the mark top-right; Continue's rose progress bar along the foot.
+-struct RecordingsPadRow: View {
+-    let item: Recording
+-    let progress: RecordingProgress
+-    let teams: [RecordTeam]?
+-    var league: String? = nil
+-    var client: APIClient? = nil
+-    var showsBar = false
+-    let action: () -> Void
+-
+-    var body: some View {
+-        let status = RecordingsTV.status(item, progress: progress, league: league, now: Date())
+-        let recording = item.status == "recording"
+-        Button(action: action) {
+-            HStack(spacing: PigSpacing.m) {
+-                Group {
+-                    if let teams, teams.count == 2 {
+-                        VStack(alignment: .leading, spacing: PigSpacing.xs) {
+-                            ForEach(Array(teams.enumerated()), id: \.offset) { _, team in
+-                                HStack(spacing: PigSpacing.s) {
+-                                    RecordingsPadTeamBadge(team: team, league: league ?? "", client: client)
+-                                    Text(team.name).lineLimit(1)
+-                                }
+-                            }
+-                        }
+-                    } else {
+-                        Text(item.title).lineLimit(2)
+-                    }
+-                }
+-                .font(RecordingsPadType.name)
+-                .foregroundStyle(Color.pigText)
+-                .frame(maxWidth: .infinity, alignment: .leading)
+-                Rectangle().fill(Color.pigBorder).frame(width: 1, height: 56)
+-                VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-                    Text(status.0).font(RecordingsPadType.status).lineLimit(1)
+-                        .foregroundStyle(recording ? Color.pigLiveText : Color.pigText)
+-                    if let second = status.1 {
+-                        Text(second).font(RecordingsPadType.second).foregroundStyle(Color.pigSecondary).lineLimit(1)
+-                    }
+-                }
+-                .pigFigures()
+-                .frame(width: RecordingsPadType.statusWidth, alignment: .leading)
+-            }
+-            .padding(.horizontal, PigSpacing.m).padding(.vertical, PigSpacing.s)
+-            .frame(maxWidth: .infinity, minHeight: CGFloat(RecordingsPadLayout.rowHeight),
+-                   maxHeight: CGFloat(RecordingsPadLayout.rowHeight))
+-            .opacity(progress.watched ? 0.55 : 1)
+-            .overlay(alignment: .topTrailing) {
+-                if let mark = RecordingsTV.mark(item, progress: progress) {
+-                    PigRecordingMark(state: mark).padding(PigSpacing.s).accessibilityHidden(true)
+-                }
+-            }
+-            .overlay(alignment: .bottom) {
+-                if showsBar {
+-                    PigProgressBar(fraction: progress.barFraction, height: RecordingsPadType.bar)
+-                        .padding(.horizontal, PigSpacing.m).padding(.bottom, PigSpacing.xs)
+-                        .accessibilityIdentifier("recordings.row.bar")
+-                }
+-            }
+-            .contentShape(Rectangle())
+-        }
+-        .buttonStyle(.plain)
+-        .accessibilityElement(children: .ignore)
+-        .accessibilityAddTraits(.isButton)
+-        .accessibilityLabel(RecordingLabel.text(item, progress: progress))
+-        .accessibilityValue(RecordingsTV.mark(item, progress: progress)?.words ?? "")
+-        .accessibilityIdentifier("recordings.row")
+-    }
+-}
+-
+-/// Also fix: a game's team always draws its logo (`SportBadge`, through the logo cache; its letters only while the logo
+-/// loads or when the team has none), beside its name: never two grey one-letter discs.
+-private struct RecordingsPadTeamBadge: View {
+-    let team: RecordTeam
+-    let league: String
+-    let client: APIClient?
+-
+-    var body: some View {
+-        SportBadge(name: team.name, logo: team.logo, league: league, client: client, size: RecordingsPadType.disc,
+-                   monogram: RecordingsTV.monogram(team.name))
+-            .frame(width: RecordingsPadType.disc, height: RecordingsPadType.disc)
+-    }
+-}
+-
+ /// A ScrollView exactly as tall as its content, up to `cap` (R7: a card hugs its content and scrolls inside only past its
+ /// cap).
+ struct PadHugScroll<Content: View>: View {
+@@ -431,32 +334,4 @@ struct RecordingPadCard: View {
+         }
+     }
+ }
+-
+-/// R4: "All N recordings ›": every recording as the page's rows, two columns, in a card that scrolls inside.
+-struct RecordingsPadAllList: View {
+-    let items: [Recording]
+-    let progress: (Recording) -> RecordingProgress
+-    let teams: (Recording) -> [RecordTeam]?
+-    let league: (Recording) -> String?
+-    let client: APIClient
+-    let open: (Recording) -> Void
+-
+-    var body: some View {
+-        VStack(alignment: .leading, spacing: PigSpacing.m) {
+-            Text("All recordings").font(.system(size: PigPadType.heading, weight: .bold)).accessibilityAddTraits(.isHeader)
+-            ScrollView {
+-                LazyVGrid(columns: [GridItem(.flexible(), spacing: CGFloat(RecordingsPadLayout.columnGap)), GridItem(.flexible())],
+-                          spacing: CGFloat(PadMetrics.gap)) {
+-                    ForEach(items) { item in
+-                        RecordingsPadRow(item: item, progress: progress(item), teams: teams(item), league: league(item),
+-                                         client: client, showsBar: progress(item).fraction != nil) { open(item) }
+-                            .background(Color.pigRaised, in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-                            .clipShape(RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-                    }
+-                }
+-            }
+-        }
+-        .accessibilityIdentifier("recordings.allPage")
+-    }
+-}
+ #endif
+diff --git a/PigKit/Sources/RecordingsUI/RecordingsView.swift b/PigKit/Sources/RecordingsUI/RecordingsView.swift
+index 4c5b60cb..c73a1355 100644
+--- a/PigKit/Sources/RecordingsUI/RecordingsView.swift
++++ b/PigKit/Sources/RecordingsUI/RecordingsView.swift
+@@ -217,9 +217,10 @@ package struct RecordingsView: View {
+         }
+     }
+ 
+-    /// The stale notice under the library, once there is one.
++    /// The stale notice under the section on show, once there is one: Scheduled goes by its own list (#620).
+     @ViewBuilder
+     private var recordedNotice: some View {
++        let state = navigation.section == .scheduled ? model.scheduledState(isEmpty: model.schedules.isEmpty) : self.state
+         if state.isStale {
+             PigStaleNotice(since: state.staleSince, retry: { await model.loadRecordings() }, identifier: "recordings.stale")
+                 .padding(.horizontal, RecordingsMetrics.pagePadding).padding(.bottom, PigSpacing.s)
+@@ -235,7 +236,7 @@ package struct RecordingsView: View {
+                      phone: compact) {
+             recordedOther
+         }
+-        .safeAreaInset(edge: .bottom) { recordedNotice } // the recordings and the bookings are one answer
++        .safeAreaInset(edge: .bottom) { recordedNotice }
+     }
+ 
+     private var recordedShowsDownloads: Bool {
+@@ -330,13 +331,6 @@ package struct RecordingsView: View {
+                     // Deleted (or gone) meanwhile: nothing to show.
+                     Color.clear.onAppear { padCard = nil }
+                 }
+-            case .all:
+-                PadCard(width: .wide, hug: false, close: { padCard = nil }) {
+-                    RecordingsPadAllList(items: shelf, progress: { model.progress(for: $0) },
+-                                         teams: { RecordingTeams.match($0, games: games, known: knownTeams) },
+-                                         league: { RecordingsTV.league($0, games: games) }, client: model.client,
+-                                         open: { item in afterCard { padCard = .recording(item.id) } })
+-                }
+             }
+         }
+         .ignoresSafeArea()
+@@ -347,7 +341,6 @@ package struct RecordingsView: View {
+ /// 1.11.0 (iPad): the centred card the Recordings page shows.
+ enum RecordingsPadCard: Hashable, Identifiable {
+     case recording(Int)
+-    case all
+     var id: Self { self }
+ }
+ 
+diff --git a/PigKit/Sources/RecordingsUI/ScheduledSection.swift b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+index a5ca2ebc..54e1126b 100644
+--- a/PigKit/Sources/RecordingsUI/ScheduledSection.swift
++++ b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+@@ -140,7 +140,7 @@ struct RecordingsScheduledSection: View {
+ 
+     private var store: RecordingsStore { model.recordingStore }
+     private var state: PageState {
+-        model.recordingsState(isEmpty: bookings.isEmpty, failure: PageWords.scheduledFailed)
++        model.scheduledState(isEmpty: bookings.isEmpty)
+     }
+ 
+     var body: some View {
+diff --git a/PigKit/Sources/SportCore/BrowseStores+SportCore.swift b/PigKit/Sources/SportCore/BrowseStores+SportCore.swift
+index fd6034ab..5bc838f3 100644
+--- a/PigKit/Sources/SportCore/BrowseStores+SportCore.swift
++++ b/PigKit/Sources/SportCore/BrowseStores+SportCore.swift
+@@ -35,6 +35,8 @@ final package class RecordingsStore: ChangeSuppressing {
+     package var recordingsError: String?
+     /// #280: an answer has come since sign-in (until then the page is loading, never "No recordings yet").
+     package var loaded = false
++    /// #620: the last load's scheduled list came, whatever its recordings did: Scheduled is then no failure, nor old.
++    package var schedulesCurrent = false
+     /// When the list shown was received (the stale notice's time). Not published: it changes with every quiet refresh.
+     @ObservationIgnored package var updatedAt: Date?
+     /// When the scheduled list on show was asked for (Codex review of #347: a card's `recordingCancelling` older than it
+diff --git a/PigKit/Sources/SportCore/RecordedRules.swift b/PigKit/Sources/SportCore/RecordedRules.swift
+index 9b19cb93..ad6fcdb3 100644
+--- a/PigKit/Sources/SportCore/RecordedRules.swift
++++ b/PigKit/Sources/SportCore/RecordedRules.swift
+@@ -586,38 +586,6 @@ nonisolated package enum RecordedRules {
+         return out
+     }
+ 
+-    /// The next value of a row when it is pressed: the next choice round (All first, then each choice, back to All).
+-    package static func next(_ row: Row, _ filter: Filter, tiles: [Tile], facts: (Recording) -> Facts,
+-                     progress: (Recording) -> RecordingProgress) -> Filter {
+-        var out = filter
+-        func step(_ value: String?, _ choices: [String]) -> String? {
+-            guard !choices.isEmpty else { return nil }
+-            guard let value, let index = choices.firstIndex(of: value) else { return choices[0] }
+-            return index + 1 < choices.count ? choices[index + 1] : nil
+-        }
+-        switch row {
+-        case .content:
+-            let all = ContentType.allCases
+-            out.content = all[((all.firstIndex(of: filter.content) ?? 0) + 1) % all.count]
+-        case .watch:
+-            let all = WatchFilter.allCases
+-            out.watch = all[((all.firstIndex(of: filter.watch) ?? 0) + 1) % all.count]
+-        case .sort:
+-            let all = Sort.allCases
+-            out.sort = all[((all.firstIndex(of: filter.sort) ?? 0) + 1) % all.count]
+-        case .sport:
+-            out.sport = step(filter.sport, choices(.sport, tiles: tiles, filter, facts: facts, progress: progress))
+-            out.league = nil
+-            out.team = nil
+-        case .league:
+-            out.league = step(filter.league, choices(.league, tiles: tiles, filter, facts: facts, progress: progress))
+-            out.team = nil
+-        case .team:
+-            out.team = step(filter.team, choices(.team, tiles: tiles, filter, facts: facts, progress: progress))
+-        }
+-        return normalized(out, tiles: tiles, facts: facts, progress: progress)
+-    }
+-
+     /// A row's choice list in the filter panel, the row's own "All" first (nil): Content type, Watch status and Sort
+     /// list their values; Sport, League and Team list what the rest of the filter keeps.
+     package static func options(_ row: Row, tiles: [Tile], _ filter: Filter, facts: (Recording) -> Facts,
+diff --git a/PigTVTests/BrowseModelCrossingTests.swift b/PigTVTests/BrowseModelCrossingTests.swift
+index a6879ec4..114e65d5 100644
+--- a/PigTVTests/BrowseModelCrossingTests.swift
++++ b/PigTVTests/BrowseModelCrossingTests.swift
+@@ -31,11 +31,12 @@ final class BrowseModelCrossingTests: XCTestCase {
+         }
+         defer { http.stop() }
+         let load = Task { await model.loadRecordings() }
+-        await waitUntil { log.value.contains("/api/recordings") }
++        await waitUntil { log.value.count == 2 }
+         model.retirePrivateCaches()
+         held.value = false
+         await load.value
+-        XCTAssertEqual(log.value, ["/api/recordings"], "the scheduled list is not asked for on a retired session's token")
++        XCTAssertEqual(log.value.sorted(), ["/api/recordings", "/api/recordings/scheduled"],
++                       "the two asked for together before the sign-out (#620), nothing on a retired session's token")
+         XCTAssertFalse(model.recordingStore.loaded)
+         XCTAssertNil(model.recordingsError, "a sign-out is not a failure")
+     }
+diff --git a/PigTVTests/CancellingRefusalWithoutFilesTests.swift b/PigTVTests/CancellingRefusalWithoutFilesTests.swift
+index 57c7d2e7..abc7b1f2 100644
+--- a/PigTVTests/CancellingRefusalWithoutFilesTests.swift
++++ b/PigTVTests/CancellingRefusalWithoutFilesTests.swift
+@@ -5,7 +5,7 @@ import XCTest
+ @testable import SportCore
+ 
+ // #347 finding 2 (Codex sign-off, medium): a 409 "cancelling" dropped its scheduleId and relied on a recordings reload to
+-// show Cancelling…, but that reload stops at a failed `/recordings` before it reads the scheduled list, so Record stayed
++// show Cancelling…, but that reload stopped (until #620) at a failed `/recordings` before it read the scheduled list, so Record stayed
+ // offered. Now the refused schedule is in progress at once, and its own scheduled-list reads go on until one shows the
+ // cancellation has ended.
+ @MainActor
+diff --git a/PigTVTests/PlayerButtonsTests.swift b/PigTVTests/PlayerButtonsTests.swift
+index 1ea938d7..1e54a5bc 100644
+--- a/PigTVTests/PlayerButtonsTests.swift
++++ b/PigTVTests/PlayerButtonsTests.swift
+@@ -404,8 +404,7 @@ final class PlayerButtonsTests: XCTestCase {
+ 
+     /// Codex check of 409 and 410: a boundary seen while an older recordings load is in flight starts nothing of its
+     /// own (no waiting task, no follow-up); if the play is then torn down or the session retired, while that load is in
+-    /// flight or right after it finishes, no further GET reaches either endpoint. A retired session's shared load sends
+-    /// no scheduled-list read either. An ordinary caller's load still completes.
++    /// flight or right after it finishes, no further GET reaches either endpoint. An ordinary caller's load still completes.
+     @MainActor
+     func testABoundaryDuringAnOlderLoadSendsNothingFurtherAfterTeardownOrRetirement() async throws {
+         for retire in [false, true] {
+@@ -441,8 +440,7 @@ final class PlayerButtonsTests: XCTestCase {
+                 if afterItFinishes { await older.value; await tearDown() } else { await tearDown(); await older.value }
+                 try await Task.sleep(for: .milliseconds(800))
+                 XCTAssertEqual(files(), 1, "\(label): no further /recordings")
+-                XCTAssertEqual(scheduled(), retire && !afterItFinishes ? 0 : 1,
+-                               "\(label): no further scheduled list (none at all once retired mid-load)")
++                XCTAssertEqual(scheduled(), 1, "\(label): no further scheduled list (the load asked for both at once, #620)")
+                 if !retire { XCTAssertNotNil(browse.recordingsPublishedAt, "\(label): the ordinary caller's load completed") }
+             }
+         }
+diff --git a/PigTVTests/ReconcileKeepsGoingTests.swift b/PigTVTests/ReconcileKeepsGoingTests.swift
+index eb8e83ec..cccc6190 100644
+--- a/PigTVTests/ReconcileKeepsGoingTests.swift
++++ b/PigTVTests/ReconcileKeepsGoingTests.swift
+@@ -5,7 +5,7 @@ import XCTest
+ @testable import SportCore
+ 
+ // #357 (Codex review of 359-360, medium): a cancellation's own reads gave up after `reconcileTries` and left it in
+-// progress, and only a recordings load (which stops at a failed `/recordings`) or those reads could settle it: with the
++// progress, and only a recordings load (which stopped, until #620, at a failed `/recordings`) or those reads could settle it: with the
+ // files list down, Record stayed disabled for the session. The reads now go on, less often, while it is unresolved, and
+ // any accepted scheduled-list read asked for after it was marked settles it.
+ @MainActor
+@@ -51,13 +51,13 @@ final class ReconcileKeepsGoingTests: XCTestCase {
+     }
+ 
+     func testAnyAcceptedReadAskedAfterTheRefusalSettlesIt() async throws {
+-        // The refusal's own first read still finds it cancelling; every later read finds the cancel ended.
+-        let (browse, request, http) = try await refused { $0 <= 1 ? "cancelling" : "scheduled" }
++        // The refusal's own first read and its reload's still find it cancelling; every later read finds the cancel ended.
++        let (browse, request, http) = try await refused { $0 <= 2 ? "cancelling" : "scheduled" }
+         defer { http.stop(); browse.retirePrivateCaches() }
+         browse.reconcileRetry = .seconds(30) // its own next read is far off
+         let made = await browse.record(request, airing: request.airings[0], before: nil, after: nil)
+         XCTAssertFalse(made)
+-        for _ in 0..<500 where http.requests(path: "/api/recordings/scheduled").count < 2 {
++        for _ in 0..<500 where http.requests(path: "/api/recordings/scheduled").count < 3 {
+             try await Task.sleep(for: .milliseconds(10))
+         }
+         try await Task.sleep(for: .milliseconds(200))
+diff --git a/PigTVTests/ReconcileOutlastsOneMarkTests.swift b/PigTVTests/ReconcileOutlastsOneMarkTests.swift
+index 9d9fcef3..9c2d1ec6 100644
+--- a/PigTVTests/ReconcileOutlastsOneMarkTests.swift
++++ b/PigTVTests/ReconcileOutlastsOneMarkTests.swift
+@@ -50,11 +50,11 @@ final class ReconcileOutlastsOneMarkTests: XCTestCase {
+         let key = PendingRemoval.key(.cancelSchedule, 5)
+         func scheduledReads() -> Int { http.requests(path: "/api/recordings/scheduled").count }
+ 
+-        // 1. Record is refused: the refusal mark. Its own first read fails.
++        // 1. Record is refused: the refusal mark. Its own first read and its reload's fail.
+         let made = await browse.record(request, airing: airing, before: nil, after: nil)
+         XCTAssertFalse(made)
+         XCTAssertNotNil(browse.recordingStore.refusedAirings[key])
+-        for _ in 0..<500 where scheduledReads() < 2 { try await Task.sleep(for: .milliseconds(10)) }
++        for _ in 0..<500 where scheduledReads() < 3 { try await Task.sleep(for: .milliseconds(10)) }
+ 
+         // 2. The page's poll is asked for after the refusal (its answer is held).
+         pollArmed.value = true
+diff --git a/PigTVTests/RecordedDeleteTests.swift b/PigTVTests/RecordedDeleteTests.swift
+index bc55e198..ace4c22e 100644
+--- a/PigTVTests/RecordedDeleteTests.swift
++++ b/PigTVTests/RecordedDeleteTests.swift
+@@ -386,6 +386,102 @@ final class RecordedDeleteTests: XCTestCase {
+         XCTAssertEqual(told.value, 0)
+     }
+ 
++    /// #620: the delete was made but its answer was lost. Before, the row came back with "That couldn't be removed" until the
++    /// next list; now the recordings are asked first.
++    func testADeleteMadeWhoseAnswerWasLostNeverComesBack() async throws {
++        let deleted = Locked(false)
++        let http = try LocalHTTPServer { request in
++            switch (request.method, request.path) {
++            case ("DELETE", "/api/recordings/40"):
++                deleted.value = true
++                var lost = LocalHTTPServer.Response.json("")
++                lost.drop = true
++                return lost
++            case ("GET", "/api/recordings"):
++                return .json(deleted.value ? "[]" : #"[{"id":40,"title":"Day 40","status":"completed"}]"#)
++            default: return .json("[]")
++            }
++        }
++        defer { http.stop() }
++        let model = try model(http)
++        defer { model.retirePrivateCaches() }
++        model.recordings = try [recording(40)]
++        let presenter = presenter()
++        model.deleteWithUndo(model.recordings[0], presenter: presenter)
++        presenter.commitPendingUndo()
++        var cameBack = false
++        for _ in 0..<500 where !model.removalLog.all().isEmpty || !model.recordingStore.pendingRemovals.isEmpty {
++            if !shownIDs(model).isEmpty { cameBack = true }
++            try await Task.sleep(for: .milliseconds(10))
++        }
++        XCTAssertTrue(deleted.value)
++        XCTAssertFalse(cameBack, "never back on the page")
++        XCTAssertEqual(shownIDs(model), [])
++        XCTAssertNil(model.actionError, "it was deleted: nothing went wrong")
++        XCTAssertEqual(model.actionMessage, "Recording deleted.")
++        XCTAssertTrue(model.recordingStore.uncertainRemovals.isEmpty)
++    }
++
++    /// The server is still removing it (its files are large) when the request gives up: the first lists still have it. It
++    /// goes from the page, with its failure, as soon as a list no longer has it, with nothing asked of the viewer.
++    func testASlowDeleteWhoseAnswerWasLostGoesOnceTheServerIsDone() async throws {
++        let sent = Locked<Date?>(nil)
++        let http = try LocalHTTPServer { request in
++            switch (request.method, request.path) {
++            case ("DELETE", "/api/recordings/40"):
++                sent.value = Date()
++                var lost = LocalHTTPServer.Response.json("")
++                lost.drop = true
++                return lost
++            case ("GET", "/api/recordings"):
++                let done = sent.value.map { Date().timeIntervalSince($0) > 1.2 } ?? false
++                return .json(done ? "[]" : #"[{"id":40,"title":"Day 40","status":"completed"}]"#)
++            default: return .json("[]")
++            }
++        }
++        defer { http.stop() }
++        let model = try model(http)
++        defer { model.retirePrivateCaches() }
++        model.recordingsData.reconcileRetry = .seconds(1)
++        model.recordings = try [recording(40)]
++        let presenter = presenter()
++        model.deleteWithUndo(model.recordings[0], presenter: presenter)
++        presenter.commitPendingUndo()
++        await waitUntil { model.recordings.isEmpty }
++        XCTAssertEqual(shownIDs(model), [], "gone without a refresh")
++        await waitUntil { model.recordingStore.uncertainRemovals.isEmpty }
++        XCTAssertTrue(model.recordingStore.uncertainRemovals.isEmpty)
++        XCTAssertNil(model.actionError, "its failure is no longer said")
++        XCTAssertEqual(model.actionMessage, "Recording deleted.")
++    }
++
++    /// #620: the delete never reached the server: the row is back with the reason, and the recordings (never the scheduled
++    /// list, which knows nothing of it and is down here) settle it, so it can be deleted again.
++    func testADeleteNotMadeIsSettledByTheRecordings() async throws {
++        let http = try LocalHTTPServer { request in
++            switch (request.method, request.path) {
++            case ("DELETE", "/api/recordings/40"): var lost = LocalHTTPServer.Response.json(""); lost.drop = true; return lost
++            case ("GET", "/api/recordings"): return .json(#"[{"id":40,"title":"Day 40","status":"completed"}]"#)
++            case ("GET", "/api/recordings/scheduled"): return .json(#"{"error":"down"}"#, status: 500)
++            default: return .notFound
++            }
++        }
++        defer { http.stop() }
++        let model = try model(http)
++        defer { model.retirePrivateCaches() }
++        model.recordingsData.reconcileRetry = .milliseconds(50)
++        model.recordings = try [recording(40)]
++        let presenter = presenter()
++        model.deleteWithUndo(model.recordings[0], presenter: presenter)
++        presenter.commitPendingUndo()
++        await waitUntil { model.actionError != nil }
++        XCTAssertEqual(model.actionError, PageWords.removeFailed)
++        XCTAssertEqual(shownIDs(model), [40], "it is back")
++        await waitUntil { model.recordingStore.uncertainRemovals.isEmpty }
++        XCTAssertTrue(model.recordingStore.uncertainRemovals.isEmpty, "settled: it can be deleted again")
++        XCTAssertEqual(shownIDs(model), [40])
++    }
++
+     func testOneRecordingGoesTheSingleDeletesWay() throws {
+         let log = Locked<[String]>([])
+         let http = try server(log)
+diff --git a/PigTVTests/RecordedRulesTests.swift b/PigTVTests/RecordedRulesTests.swift
+index 40238c68..0a800833 100644
+--- a/PigTVTests/RecordedRulesTests.swift
++++ b/PigTVTests/RecordedRulesTests.swift
+@@ -194,19 +194,18 @@ final class RecordedRulesTests: XCTestCase {
+         XCTAssertEqual(RecordedRules.rows(tiles: tiles, .none, facts: { _ in .none }, progress: progress), [.content, .watch, .sort])
+     }
+ 
+-    func testAChoiceGoneFromTheLibraryIsDroppedAndRowsCycle() {
++    func testAChoiceGoneFromTheLibraryIsDroppedAndAChoiceIsKept() {
+         let facts = sportFacts([1: RecordedRules.Facts(isSport: true, sport: "Football", league: "Premier League", teams: ["Arsenal"])])
+         let tiles = RecordedRules.tiles([rec(1, "Arsenal v Spurs", at: base)], facts: facts, calendar: utc)
+         var filter = RecordedRules.Filter()
+         filter.team = "Liverpool"
+         XCTAssertNil(RecordedRules.normalized(filter, tiles: tiles, facts: facts, progress: progress).team)
+-        var next = RecordedRules.next(.sport, .none, tiles: tiles, facts: facts, progress: progress)
+-        XCTAssertEqual(next.sport, "Football")
+-        next = RecordedRules.next(.sport, next, tiles: tiles, facts: facts, progress: progress)
+-        XCTAssertNil(next.sport, "after the last choice, back to All sports")
+-        next = RecordedRules.next(.content, .none, tiles: tiles, facts: facts, progress: progress)
+-        XCTAssertEqual(next.content, .sport)
+-        XCTAssertEqual(RecordedRules.pillTitle(next), "Sport")
++        var chosen = RecordedRules.choosing(.sport, "Football", .none, tiles: tiles, facts: facts, progress: progress)
++        XCTAssertEqual(chosen.sport, "Football")
++        chosen = RecordedRules.choosing(.sport, nil, chosen, tiles: tiles, facts: facts, progress: progress)
++        XCTAssertNil(chosen.sport, "back to All sports")
++        chosen.content = .sport
++        XCTAssertEqual(RecordedRules.pillTitle(chosen), "Sport")
+         XCTAssertEqual(RecordedRules.pillTitle(.none), "All")
+         var sorted = RecordedRules.Filter()
+         sorted.sort = .oldest
+diff --git a/PigTVTests/RecordingPadCardTests.swift b/PigTVTests/RecordingPadCardTests.swift
+new file mode 100644
+index 00000000..e883d1d4
+--- /dev/null
++++ b/PigTVTests/RecordingPadCardTests.swift
+@@ -0,0 +1,58 @@
++#if os(iOS)
++import SwiftUI
++import XCTest
++@testable import PigBase
++@testable import PigState
++@testable import RecordingsCore
++@testable import RecordingsUI
++@testable import SportCore
++
++/// #620: the iPad's recording card for one that can be played (its screen test opens it only for one still being made).
++@MainActor
++final class RecordingPadCardTests: XCTestCase {
++    private var screen: HostedScreen?
++
++    override func tearDown() async throws {
++        screen?.close()
++        screen = nil
++    }
++
++    private struct Card: View {
++        let model: BrowseModel
++        let id: Int
++        let did: (String) -> Void
++        var body: some View {
++            if let item = model.recordings.first(where: { $0.id == id }) {
++                RecordingPadCard(model: model, item: item, progress: model.progress(for: item), teams: nil, league: nil,
++                                 watch: { did("watch") }, watchFromStart: { did("start") }, watchFromLive: { did("live") },
++                                 delete: { did("delete") }, removeDownload: { _ in did("remove") })
++            }
++        }
++    }
++
++    func testAFinishedRecordingsCardPlaysMarksWatchedAndDeletes() async throws {
++        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad only") }
++        let app = AppModel()
++        app.injectHomeFixture()
++        let browse = try XCTUnwrap(app.browse)
++        let item = try XCTUnwrap(browse.recordings.first { $0.playLabel != nil && !browse.progress(for: $0).watched })
++        let did = Locked<[String]>([])
++        let screen = try HostedScreen(Card(model: browse, id: item.id) { did.value.append($0) })
++        self.screen = screen
++        let watch = try await screen.find("recording.card.watch", "Watch")
++        XCTAssertEqual(watch.label, "Watch \(item.title)")
++        XCTAssertTrue(watch.press())
++        XCTAssertFalse(screen.exists("recording.card.watchFromLive"), "it has finished")
++        let mark = try await screen.find("recording.card.watched", "Watched")
++        XCTAssertEqual(mark.label, RecordingActions.watchedLabel(watched: false))
++        XCTAssertTrue(mark.press())
++        try await screen.until("Watched is shown at once") {
++            screen.element("recording.card.watched")?.label == RecordingActions.watchedLabel(watched: true)
++        }
++        XCTAssertEqual(browse.recordings.first { $0.id == item.id }?.watched, true)
++        let delete = try await screen.find("recording.card.delete", "Delete")
++        XCTAssertTrue(delete.press())
++        XCTAssertEqual(did.value, ["watch", "delete"], "a finished one is deleted without a question")
++    }
++}
++#endif
+diff --git a/PigTVTests/RecordingRuleActionTests.swift b/PigTVTests/RecordingRuleActionTests.swift
+index 86a25d78..520a3349 100644
+--- a/PigTVTests/RecordingRuleActionTests.swift
++++ b/PigTVTests/RecordingRuleActionTests.swift
+@@ -55,12 +55,12 @@ final class RecordingRuleActionTests: XCTestCase {
+     }
+ 
+     func testAFailedDeleteIsShown() async throws {
+-        let http = try server(delete: 404)
++        let http = try server(delete: 500)
+         defer { http.stop() }
+         let (model, rule) = try model(http)
+-        let ok = await model.deleteRule(rule)
++        let ok = await model.deleteRule(id: rule.id)
+         XCTAssertFalse(ok)
+-        XCTAssertEqual(model.actions.actionError, PageWords.ruleDeleteFailed, "#280: plain words, not the system's")
++        XCTAssertEqual(model.actions.actionError, PageWords.followChangeFailed, "#280: plain words, not the system's")
+         XCTAssertNil(model.actions.actionMessage)
+     }
+ 
+@@ -71,11 +71,11 @@ final class RecordingRuleActionTests: XCTestCase {
+         async let first = model.setRule(rule, enabled: false)
+         for _ in 0..<100 where !model.actions.mutationBusy { await Task.yield() }
+         XCTAssertTrue(model.actions.mutationBusy, "the sheet's buttons are off while it runs")
+-        let second = await model.deleteRule(rule)
++        let second = await model.setRule(rule, enabled: true)
+         XCTAssertFalse(second, "a second change while one runs is refused")
+         let firstResult = await first
+         XCTAssertTrue(firstResult)
+         XCTAssertEqual(model.actions.actionMessage, "Rule turned off.")
+-        XCTAssertTrue(http.requests(path: "/api/recordings/rules/7", method: "DELETE").isEmpty)
++        XCTAssertEqual(http.requests(path: "/api/recordings/rules/7", method: "PUT").count, 1)
+     }
+ }
+diff --git a/PigTVTests/RecordingsLoadTests.swift b/PigTVTests/RecordingsLoadTests.swift
+new file mode 100644
+index 00000000..804c6233
+--- /dev/null
++++ b/PigTVTests/RecordingsLoadTests.swift
+@@ -0,0 +1,128 @@
++import XCTest
++@testable import PigBase
++@testable import PigState
++@testable import RecordingsCore
++@testable import SportCore
++
++/// #620, the small points: the two lists of a load, a group's Watched, and how long Watch waits for a slow server.
++@MainActor
++final class RecordingsLoadTests: XCTestCase {
++    nonisolated private static let schedule = #"{"id":5,"title":"News","channel_name":"ABC","program_start":4102444800000,"program_end":4102448400000,"status":"scheduled"}"#
++
++    private func browse(_ http: LocalHTTPServer) throws -> BrowseModel {
++        BrowseModel(client: APIClient(address: try ServerAddress(http.baseURL), token: "fixture", accountID: 1), accountID: 1)
++    }
++
++    /// Before, Scheduled was asked for only once the recordings had answered.
++    func testScheduledDoesNotWaitForASlowRecordingsList() async throws {
++        let http = try LocalHTTPServer { request in
++            switch request.path {
++            case "/api/recordings":
++                var slow = LocalHTTPServer.Response.json(#"[{"id":7,"title":"Day","status":"completed"}]"#)
++                slow.delay = 3
++                return slow
++            case "/api/recordings/scheduled": return .json("[\(Self.schedule)]")
++            default: return .notFound
++            }
++        }
++        defer { http.stop() }
++        let browse = try browse(http)
++        let load = Task { await browse.loadRecordings() }
++        for _ in 0..<200 where browse.schedules.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
++        XCTAssertEqual(browse.schedules.map(\.id), [5], "on its page while the recordings are still on their way")
++        XCTAssertTrue(browse.recordings.isEmpty)
++        XCTAssertFalse(browse.recordingStore.loaded, "the load is not over")
++        await load.value
++        XCTAssertEqual(browse.recordings.map(\.id), [7])
++        XCTAssertTrue(browse.recordingStore.loaded)
++        XCTAssertNil(browse.recordingsError)
++    }
++
++    /// Before, a recordings list that failed left Scheduled as it was, never asked for.
++    func testOneListFailingLeavesTheOther() async throws {
++        let down = Locked("/api/recordings")
++        let http = try LocalHTTPServer { request in
++            if request.path == down.value { return .json(#"{"error":"down"}"#, status: 500) }
++            switch request.path {
++            case "/api/recordings": return .json(#"[{"id":7,"title":"Day","status":"completed"}]"#)
++            case "/api/recordings/scheduled": return .json("[\(Self.schedule)]")
++            default: return .notFound
++            }
++        }
++        defer { http.stop() }
++        let first = try browse(http)
++        await first.loadRecordings()
++        XCTAssertEqual(first.schedules.map(\.id), [5], "Scheduled has its list")
++        XCTAssertNotNil(first.recordingsError, "and the failure is still said")
++        XCTAssertEqual(first.scheduledState(isEmpty: false), .content, "Scheduled shows it, with no error of its own")
++        XCTAssertEqual(first.recordingsState(isEmpty: true), .failed(PageWords.recordingsFailed), "Recorded says its own")
++        XCTAssertFalse(first.recordingStore.loaded)
++        down.value = "/api/recordings/scheduled"
++        let second = try browse(http)
++        await second.loadRecordings()
++        XCTAssertEqual(second.recordings.map(\.id), [7])
++        XCTAssertNotNil(second.recordingsError)
++        XCTAssertEqual(second.scheduledState(isEmpty: true), .failed(PageWords.scheduledFailed))
++        XCTAssertFalse(second.recordingStore.loaded)
++    }
++
++    /// A group's Watched: every part, one reload. The server refuses one part: it is put back and said, the others stay.
++    func testAGroupsWatchedSendsEachPartAndReadsTheListsOnce() async throws {
++        let watched = Locked<Set<Int>>([])
++        let http = try LocalHTTPServer { request in
++            let part = Int(request.path.split(separator: "/").dropLast().last ?? "")
++            switch (request.method, request.path) {
++            case ("GET", "/api/recordings"):
++                let on = watched.value
++                return .json("[" + [1, 2, 3].map {
++                    #"{"id":\#($0),"title":"Day \#($0)","status":"completed","duration_sec":6000,"position_sec":0,"watched":\#(on.contains($0))}"#
++                }.joined(separator: ",") + "]")
++            case ("GET", "/api/recordings/scheduled"): return .json("[]")
++            case ("GET", _) where request.path.hasSuffix("/position"): return .json(#"{"position_sec":0,"watched":false}"#)
++            case ("PUT", _) where request.path.hasSuffix("/position"):
++                guard let part, part != 2 else { return .json(#"{"error":"Internal error"}"#, status: 500) }
++                watched.value.insert(part)
++                return .json(#"{"success":true}"#)
++            default: return .notFound
++            }
++        }
++        defer { http.stop() }
++        let browse = try browse(http)
++        await browse.loadRecordings()
++        let before = http.requests(path: "/api/recordings", method: "GET").count
++        await browse.setWatched(browse.recordings, to: true)
++        XCTAssertEqual(watched.value, [1, 3])
++        XCTAssertEqual(browse.recordings.filter { $0.watched == true }.map(\.id).sorted(), [1, 3], "the refused one is put back")
++        XCTAssertNotNil(browse.actionError, "and said, though another part was sent after it")
++        XCTAssertEqual(http.requests(path: "/api/recordings", method: "GET").count, before + 1, "the lists are read once, not once a part")
++    }
++
++    /// Before, Watch waited 5 s for the position, and 8 s more for each save still on its way.
++    func testWatchDoesNotWaitForASlowServer() async throws {
++        let http = try LocalHTTPServer { request in
++            var slow = LocalHTTPServer.Response.json(#"{"position_sec":3000,"watched":false}"#)
++            slow.delay = 4
++            return slow
++        }
++        defer { http.stop() }
++        let browse = try browse(http)
++        browse.recordingsData.watchBudget = .milliseconds(300)
++        let row = try JSONDecoder().decode(Recording.self, from: Data(
++            #"{"id":7,"title":"T","status":"completed","duration_sec":6800,"position_sec":600,"watched":false}"#.utf8))
++        browse.recordings = [row]
++        let key = try XCTUnwrap(browse.client.localResumeKey(7))
++        UserDefaults.standard.set(1200.0, forKey: key)
++        defer { UserDefaults.standard.removeObject(forKey: key) }
++        let pressed = Date()
++        let start = await browse.watchStart(row)
++        XCTAssertLessThan(Date().timeIntervalSince(pressed), 2.5)
++        XCTAssertEqual(start, .ask(position: 600), "no answer: the row")
++        // A player just closed at 20 min, and its save is still on its way: that is where it was left.
++        let save = PositionSends.enqueue(key) { try? await Task.sleep(for: .seconds(3)) }
++        let again = Date()
++        let closed = await browse.watchStart(row)
++        XCTAssertLessThan(Date().timeIntervalSince(again), 2.5)
++        XCTAssertEqual(closed, .ask(position: 1200))
++        await save.value
++    }
++}
+diff --git a/PigTVTests/SportCardRulesTests.swift b/PigTVTests/SportCardRulesTests.swift
+index ad6e8d86..48fb31dc 100644
+--- a/PigTVTests/SportCardRulesTests.swift
++++ b/PigTVTests/SportCardRulesTests.swift
+@@ -373,8 +373,7 @@ final class SportCardRulesTests: XCTestCase {
+                                  accountID: 1)
+         let first = await browse.freshRecordings(maxAge: SportGamePress.recordingsMaxAge)
+         XCTAssertEqual(first?.map(\.id), [7])
+-        // The load asks for its scheduled list only once its `/recordings` answer has landed, after the press returned:
+-        // wait for that request (it was read the instant the press returned, and was sometimes not out yet).
++        // The load asks for its scheduled list with its `/recordings` (#620): wait for that request, in case it is not out yet.
+         let asked = Date()
+         while http.requests(path: "/api/recordings/scheduled").isEmpty, Date().timeIntervalSince(asked) < 2 {
+             try await Task.sleep(nanoseconds: 20_000_000)
+diff --git a/PigTVTests/SportRuleOwnerTests.swift b/PigTVTests/SportRuleOwnerTests.swift
+index 4fba99f4..1618ebbe 100644
+--- a/PigTVTests/SportRuleOwnerTests.swift
++++ b/PigTVTests/SportRuleOwnerTests.swift
+@@ -141,8 +141,10 @@ final class SportRuleOwnerTests: XCTestCase {
+         let sent = rules.log.value.count
+         XCTAssertEqual(settings.rule("Football", "Arsenal")?.isOn, false, "switched off in Scheduled: off in Settings")
+         let off = try XCTUnwrap(team(browse))
+-        let deleted = await browse.deleteRule(off)
+-        XCTAssertTrue(deleted)
++        let presenter = presenter()
++        browse.removeRuleWithUndo(off, presenter: presenter)
++        presenter.commitPendingUndo()
++        for _ in 0..<500 where rules.log.value.count < sent + 4 || browse.mutationBusy { try await Task.sleep(for: .milliseconds(10)) }
+         XCTAssertNil(settings.rule("Football", "Arsenal"), "deleted in Scheduled: gone from Settings")
+         XCTAssertEqual(rules.log.value.count, sent + 4, "only Scheduled's DELETE and its reloads were sent: \(rules.log.value)")
+     }
+-- 
+2.43.0
+

@@ -1,0 +1,69 @@
+From 269030899e109ff97b8b8a839c62d712f33cbb95 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 14:09:40 +0000
+Subject: [PATCH 2/7] TV Guide: the focused programme's panel shows for a
+ programme sent without a title
+
+The panel is not drawn while its title is empty, which was meant for nothing focused; a blank title from the guide hid
+it too. It now says the channel's name.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
+---
+ PigKit/Sources/GuideUI/GuideDayStrip.swift |  6 ++++--
+ PigTVTests/GuideCategoriesTests.swift      | 18 ++++++++++++++++++
+ 2 files changed, 22 insertions(+), 2 deletions(-)
+
+diff --git a/PigKit/Sources/GuideUI/GuideDayStrip.swift b/PigKit/Sources/GuideUI/GuideDayStrip.swift
+index 763539bc..e441cbd4 100644
+--- a/PigKit/Sources/GuideUI/GuideDayStrip.swift
++++ b/PigKit/Sources/GuideUI/GuideDayStrip.swift
+@@ -41,10 +41,12 @@ nonisolated struct GuidePanelContent: Equatable, Sendable {
+         }
+         let subtitle = programme.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+         let episode = subtitle?.isEmpty == false && subtitle != programme.title ? subtitle : nil
+-        let line = [episode == nil ? nil : programme.title, channelText.isEmpty ? nil : channelText]
++        // A programme the guide sends without a title is under its channel's name: the panel is only empty with no focus.
++        let named = programme.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : programme.title
++        let line = [episode == nil ? nil : named, channelText.isEmpty ? nil : channelText]
+             .compactMap { $0 }.joined(separator: " \u{00B7} ")
+         let description = programme.description?.trimmingCharacters(in: .whitespacesAndNewlines)
+-        return GuidePanelContent(line: line, title: episode ?? programme.title,
++        return GuidePanelContent(line: line, title: episode ?? named ?? (channel?.isEmpty == false ? channel : nil) ?? channelText,
+                                  description: description?.isEmpty == false ? description : nil, mark: mark, channel: channelText)
+     }
+ }
+diff --git a/PigTVTests/GuideCategoriesTests.swift b/PigTVTests/GuideCategoriesTests.swift
+index 29ac8bee..f39e3d47 100644
+--- a/PigTVTests/GuideCategoriesTests.swift
++++ b/PigTVTests/GuideCategoriesTests.swift
+@@ -101,6 +101,24 @@ final class GuideCategoriesTests: XCTestCase {
+         XCTAssertNil(empty.mark, "no programme: no mark")
+     }
+ 
++    /// The panel is hidden while its title is empty (nothing focused): a programme sent without one still shows it.
++    func testAProgrammeWithoutATitleIsUnderItsChannelsName() {
++        let blank = GuideProgramme(title: " ", description: "Late news.", startTime: 0, endTime: 1)
++        let text = GuidePanelContent.make(channel: "ABC TV", number: 2, programme: blank)
++        XCTAssertEqual(text.title, "ABC TV")
++        XCTAssertEqual(text.line, "ABC TV 2")
++        XCTAssertEqual(text.description, "Late news.")
++        let empty = GuideProgramme(title: "", description: nil, startTime: 0, endTime: 1)
++        XCTAssertEqual(GuidePanelContent.make(channel: "ABC TV", number: 2, programme: empty).title, "ABC TV", "hidden before")
++        XCTAssertEqual(GuidePanelContent.make(channel: "", number: 2, programme: empty).title.trimmingCharacters(in: .whitespaces),
++                       "2", "a channel with no name either")
++        let episode = GuideProgramme(title: "", description: nil, startTime: 0, endTime: 1, subtitle: "The Star Beast")
++        let named = GuidePanelContent.make(channel: "ABC TV", number: 2, programme: episode)
++        XCTAssertEqual(named.title, "The Star Beast")
++        XCTAssertEqual(named.line, "ABC TV 2", "no stray dot before the channel")
++        XCTAssertEqual(GuidePanelContent.make(channel: nil, number: nil, programme: nil).title, "", "nothing focused: hidden")
++    }
++
+     #if os(tvOS)
+     func testTheBandAndCardKeepTheAgreedSizes() {
+         XCTAssertEqual(GuideCategoryMetrics.halfWidth, 872)
+-- 
+2.43.0
+

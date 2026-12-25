@@ -1,0 +1,344 @@
+From d163d1d21d6018755e968e80f65c8c81e48262bb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:23:12 +0000
+Subject: [PATCH 5/7] Search says so when the server's search failed, with Try
+ again
+
+A search the server failed looks through the loaded guide instead, which has no
+teams, games or recordings: with nothing there either the page said "Nothing found",
+as if the search had worked, and offered no Try again. PageState.search is told that
+the server failed and answers a failure; its Try again asks the server again (before,
+Search's Try again only ever loaded the guide). Apple TV, iPad and iPhone.
+
+Refs maroge1990/PigTV#641
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnUVrmxTTnLQB6A5vfL
+---
+ PigKit/Sources/GuideUI/GuideSheets.swift      | 26 ++++++++++++++-----
+ PigKit/Sources/PigBase/PageState.swift        |  9 +++++--
+ PigKit/Sources/SearchCore/LibrarySearch.swift |  6 +++++
+ PigKit/Sources/SearchUI/SearchPhone.swift     |  6 ++---
+ PigKit/Sources/SearchUI/SearchTab.swift       |  6 ++---
+ PigKit/Sources/SearchUI/SearchTabPad.swift    |  6 ++---
+ PigTVTests/LibrarySearchTests.swift           | 20 +++++++++++++-
+ PigTVTests/PageStatesTests.swift              |  5 ++++
+ PigTVUITests/IPadSearchUITests.swift          | 25 ++++++++++++++++++
+ PigTVUITests/SearchTabUITests.swift           | 23 ++++++++++++++++
+ 10 files changed, 113 insertions(+), 19 deletions(-)
+
+diff --git a/PigKit/Sources/GuideUI/GuideSheets.swift b/PigKit/Sources/GuideUI/GuideSheets.swift
+index 58c7da30..7d3253be 100644
+--- a/PigKit/Sources/GuideUI/GuideSheets.swift
++++ b/PigKit/Sources/GuideUI/GuideSheets.swift
+@@ -61,7 +61,6 @@ package struct GuideSearchPage: View {
+     /// The page reads the guide once per search and the logos; it observes the guide's store only for its state (#280:
+     /// still loading, failed, or loaded), and searches again when a load finishes.
+     package let model: BrowseModel
+-    private let guideStore: GuideStore
+     package let openChannel: (GuideChannel) -> Void
+     package let openProgramme: (GuideChannel, GuideProgramme) -> Void
+     package var pushedFrom: String? = nil
+@@ -88,7 +87,6 @@ package struct GuideSearchPage: View {
+          openChannel: @escaping (GuideChannel) -> Void, openProgramme: @escaping (GuideChannel, GuideProgramme) -> Void,
+          pushedFrom: String? = nil, actions: SearchActions = .none) {
+         self.model = model
+-        self.guideStore = model.guideStore
+         self.openChannel = openChannel
+         self.openProgramme = openProgramme
+         self.pushedFrom = pushedFrom
+@@ -96,6 +94,17 @@ package struct GuideSearchPage: View {
+         _runner = StateObject(wrappedValue: Self.runner(for: model))
+     }
+ 
++    #if DEBUG
++    private static var failedOnce: Set<String> = []
++    #endif
++
++    /// Search's error, on every device: its Try again loads the guide it looks through, or asks the server again (#641).
++    package static func failure(_ failure: PageFailure, runner: LibrarySearchRunner, query: String, model: BrowseModel) -> PigErrorState {
++        PigErrorState(failure: failure, retry: {
++            if runner.usesGuide { await model.retryGuide() } else { await runner.retry(query) }
++        }, identifier: "search.error", schedule: runner.usesGuide ? model.guideStore.schedule : nil)
++    }
++
+     /// The server's search, except in the offline fixtures (no server); the loaded guide's when it answers 404.
+     package static func runner(for model: BrowseModel) -> LibrarySearchRunner {
+         let client = model.client
+@@ -109,9 +118,12 @@ package struct GuideSearchPage: View {
+         }
+         #if DEBUG
+         // #57: the fixture's server search, for the screenshots (PIGTV_UI_TEST_LIBRARY_SEARCH=1).
+-        if model.isFixture && ProcessInfo.processInfo.environment["PIGTV_UI_TEST_LIBRARY_SEARCH"] == "1" {
++        // `fails`: its first answer to each query is a failure (#641).
++        let fixture = ProcessInfo.processInfo.environment["PIGTV_UI_TEST_LIBRARY_SEARCH"]
++        if model.isFixture && (fixture == "1" || fixture == "fails") {
+             fetch = { @MainActor [weak model] text in
+-                GuideFixtures.librarySearch(text, guide: model?.guide ?? []).removingChannels(model?.guideHeadingIDs ?? [])
++                if fixture == "fails", failedOnce.insert(text).inserted { throw PigTVError.http(500) }
++                return GuideFixtures.librarySearch(text, guide: model?.guide ?? []).removingChannels(model?.guideHeadingIDs ?? [])
+             }
+         }
+         #endif
+@@ -169,15 +181,15 @@ package struct GuideSearchPage: View {
+             let results = runner.results(for: query)
+             // The server's search does not need the guide; the guide's search waits for it (and fails with it).
+             let state = PageState.search(query: query, searched: results?.query, found: results.map { !$0.isEmpty } ?? false,
+-                                         guide: runner.usesGuide ? model.guideState : .content)
++                                         guide: runner.usesGuide ? model.guideState : .content,
++                                         serverFailed: results?.serverFailed ?? false)
+             if trimmed.count < LibrarySearchRunner.minimumLength {
+                 recentSearches
+             } else if state == .loading {
+                 SearchResultsPlaceholder()
+             } else if let failure = state.failure {
+                 // #280 (R1): the guide's search looks through the guide, which did not load. The app's next pass retries it.
+-                PigErrorState(failure: failure, retry: { await model.retryGuide() }, identifier: "search.error",
+-                              schedule: guideStore.schedule)
++                Self.failure(failure, runner: runner, query: query, model: model)
+             } else if state == .empty {
+                 // #280 (E1): Show guide is this page's rose button, so Clear search is the secondary one.
+                 PigEmptyState(title: PageWords.searchNothingTitle(runner.searched ?? trimmed),
+diff --git a/PigKit/Sources/PigBase/PageState.swift b/PigKit/Sources/PigBase/PageState.swift
+index e048b4cc..804d5638 100644
+--- a/PigKit/Sources/PigBase/PageState.swift
++++ b/PigKit/Sources/PigBase/PageState.swift
+@@ -121,7 +121,9 @@ nonisolated package enum PageState: Equatable, Sendable {
+     /// #280: Search over the loaded guide. A query under two letters shows its prompt (content); while the guide has not
+     /// loaded, or has failed, the page says so; until the first search has run, its shape; then the results or E1. A
+     /// search waiting on its debounce keeps the last results on screen (nothing jumps while typing).
+-    package static func search(query: String, searched: String?, found: Bool, guide: PageState) -> PageState {
++    /// #641: `serverFailed`: the server's search failed, so what was found is the loaded guide's; with nothing there either,
++    /// nobody has looked for a team, a game or a recording: a failure, never "Nothing found".
++    package static func search(query: String, searched: String?, found: Bool, guide: PageState, serverFailed: Bool = false) -> PageState {
+         guard query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 else { return .content }
+         switch guide {
+         case .loading: return .loading
+@@ -129,7 +131,8 @@ nonisolated package enum PageState: Equatable, Sendable {
+         default: break
+         }
+         guard searched != nil else { return .loading }
+-        return found ? .content : .empty
++        if found { return .content }
++        return serverFailed ? .failed(PageWords.searchFailed) : .empty
+     }
+ }
+ 
+@@ -245,6 +248,8 @@ nonisolated package enum PageWords {
+ 
+     package static let guideFailed = PageFailure(reason: .couldNotLoad, title: "The TV Guide didn’t load",
+                                          message: "PigTV couldn’t get the programme times from your server.")
++    package static let searchFailed = PageFailure(reason: .couldNotLoad, title: "Search didn’t work",
++                                          message: "PigTV couldn’t get an answer from your server.")
+     /// #355: the Favourites chip when the favourites' request failed (Try again asks again).
+     package static let favouritesFailed = PageFailure(reason: .couldNotLoad, title: "Your favourites didn’t load",
+                                               message: "PigTV couldn’t get your favourite channels from your server.")
+diff --git a/PigKit/Sources/SearchCore/LibrarySearch.swift b/PigKit/Sources/SearchCore/LibrarySearch.swift
+index 36396c20..9925f145 100644
+--- a/PigKit/Sources/SearchCore/LibrarySearch.swift
++++ b/PigKit/Sources/SearchCore/LibrarySearch.swift
+@@ -224,6 +224,12 @@ final package class LibrarySearchRunner: ObservableObject {
+     /// Searches again now (the guide finished loading, or a retry).
+     package func refresh(_ query: String) { update(query) }
+ 
++    /// Try again on a search that failed (#641): the failure stays until the answer is here.
++    package func retry(_ query: String) async {
++        update(query)
++        await task?.value
++    }
++
+     /// The results for `query` as it is on screen, or nil: an answer for an earlier query is never shown (or acted on)
+     /// under a newer one; the page shows that it is searching instead.
+     package func results(for query: String) -> LibrarySearchResults? {
+diff --git a/PigKit/Sources/SearchUI/SearchPhone.swift b/PigKit/Sources/SearchUI/SearchPhone.swift
+index 9250eba9..339d0799 100644
+--- a/PigKit/Sources/SearchUI/SearchPhone.swift
++++ b/PigKit/Sources/SearchUI/SearchPhone.swift
+@@ -224,14 +224,14 @@ package struct SearchPhonePage: View {
+     private var page: some View {
+         let results = runner.results(for: search.query)
+         let state = PageState.search(query: search.query, searched: results?.query, found: results.map { !$0.isEmpty } ?? false,
+-                                     guide: runner.usesGuide ? browse.guideState : .content)
++                                     guide: runner.usesGuide ? browse.guideState : .content,
++                                     serverFailed: results?.serverFailed ?? false)
+         if search.trimmed.count < LibrarySearchRunner.minimumLength {
+             scroll("search.recent") { recentSearches }
+         } else if state == .loading {
+             SearchResultsPlaceholder().padding(.horizontal, M.margin)
+         } else if let failure = state.failure {
+-            PigErrorState(failure: failure, retry: { await browse.retryGuide() }, identifier: "search.error",
+-                          schedule: browse.guideStore.schedule)
++            GuideSearchPage.failure(failure, runner: runner, query: search.query, model: browse)
+         } else if state == .empty {
+             PigEmptyState(title: PageWords.searchNothingTitle(runner.searched ?? search.trimmed), text: "",
+                           action: PigStateAction(label: PageWords.clearSearch, prominent: false) {
+diff --git a/PigKit/Sources/SearchUI/SearchTab.swift b/PigKit/Sources/SearchUI/SearchTab.swift
+index eb01d9cd..fdd5cf32 100644
+--- a/PigKit/Sources/SearchUI/SearchTab.swift
++++ b/PigKit/Sources/SearchUI/SearchTab.swift
+@@ -283,14 +283,14 @@ package struct SearchTabPage: View {
+         // Only the answer for the query on screen: an earlier query's rows are never shown under a newer one.
+         let results = runner.results(for: query)
+         let state = PageState.search(query: query, searched: results?.query, found: results.map { !$0.isEmpty } ?? false,
+-                                     guide: runner.usesGuide ? browse.guideState : .content)
++                                     guide: runner.usesGuide ? browse.guideState : .content,
++                                     serverFailed: results?.serverFailed ?? false)
+         if trimmed.count < LibrarySearchRunner.minimumLength {
+             recentSearches
+         } else if state == .loading {
+             SearchResultsPlaceholder()
+         } else if let failure = state.failure {
+-            PigErrorState(failure: failure, retry: { await browse.retryGuide() }, identifier: "search.error",
+-                          schedule: browse.guideStore.schedule)
++            GuideSearchPage.failure(failure, runner: runner, query: query, model: browse)
+         } else if state == .empty {
+             PigEmptyState(title: PageWords.searchNothingTitle(runner.searched ?? trimmed),
+                           text: results?.source == .server ? PageWords.searchNothingAnywhereText : PageWords.searchNothingText,
+diff --git a/PigKit/Sources/SearchUI/SearchTabPad.swift b/PigKit/Sources/SearchUI/SearchTabPad.swift
+index e1280728..0060fae4 100644
+--- a/PigKit/Sources/SearchUI/SearchTabPad.swift
++++ b/PigKit/Sources/SearchUI/SearchTabPad.swift
+@@ -238,14 +238,14 @@ package struct SearchTabPad: View {
+     private func below(_ layout: SearchPadLayout) -> some View {
+         let results = runner.results(for: search.query)
+         let state = PageState.search(query: search.query, searched: results?.query, found: results.map { !$0.isEmpty } ?? false,
+-                                     guide: runner.usesGuide ? browse.guideState : .content)
++                                     guide: runner.usesGuide ? browse.guideState : .content,
++                                     serverFailed: results?.serverFailed ?? false)
+         if search.trimmed.count < LibrarySearchRunner.minimumLength {
+             recentSearches
+         } else if state == .loading {
+             SearchResultsPlaceholder()
+         } else if let failure = state.failure {
+-            PigErrorState(failure: failure, retry: { await browse.retryGuide() }, identifier: "search.error",
+-                          schedule: browse.guideStore.schedule)
++            GuideSearchPage.failure(failure, runner: runner, query: search.query, model: browse)
+         } else if state == .empty {
+             // The title says it; no explanatory sentence.
+             PigEmptyState(title: PageWords.searchNothingTitle(runner.searched ?? search.trimmed), text: "",
+diff --git a/PigTVTests/LibrarySearchTests.swift b/PigTVTests/LibrarySearchTests.swift
+index 091169e3..4e6531b9 100644
+--- a/PigTVTests/LibrarySearchTests.swift
++++ b/PigTVTests/LibrarySearchTests.swift
+@@ -223,7 +223,7 @@ final class LibrarySearchTests: XCTestCase {
+ 
+     // MARK: Running a search
+ 
+-    private final class Calls { var fetched: [String] = []; var fallbacks: [String] = [] }
++    private final class Calls { var fetched: [String] = []; var fallbacks: [String] = []; weak var runner: LibrarySearchRunner? }
+ 
+     private func waitFor(_ condition: @escaping () -> Bool, timeout: TimeInterval = 15) async {
+         let end = Date().addingTimeInterval(timeout)
+@@ -357,6 +357,24 @@ final class LibrarySearchTests: XCTestCase {
+         XCTAssertEqual(calls.fetched, ["news", "sport"])
+     }
+ 
++    /// #641: Try again waits for the server's answer; the failure stays till then.
++    func testTryAgainAsksTheServerAgain() async {
++        let calls = Calls()
++        let runner = LibrarySearchRunner(fetch: { text in
++            calls.fetched.append(text)
++            if calls.fetched.count == 1 { throw PigTVError.http(500) }
++            XCTAssertEqual(calls.runner?.results(for: "news")?.serverFailed, true)
++            return try JSONDecoder().decode(LibrarySearchResponse.self, from: Data(#"{}"#.utf8))
++        }, fallback: { text, failed in self.guideResults(text, failed: failed) }, debounce: .zero)
++        calls.runner = runner
++        runner.update("news")
++        await waitFor { runner.searched == "news" }
++        await runner.retry("news")
++        XCTAssertEqual(calls.fetched, ["news", "news"])
++        XCTAssertEqual(runner.results(for: "news")?.source, .server)
++        XCTAssertEqual(runner.results(for: "news")?.serverFailed, false)
++    }
++
+     func testNoServerSearchUsesTheGuide() async {
+         let runner = LibrarySearchRunner(fetch: nil, fallback: { text, failed in self.guideResults(text, failed: failed) },
+                                          debounce: .zero)
+diff --git a/PigTVTests/PageStatesTests.swift b/PigTVTests/PageStatesTests.swift
+index 336aa3f3..16afbbb5 100644
+--- a/PigTVTests/PageStatesTests.swift
++++ b/PigTVTests/PageStatesTests.swift
+@@ -173,6 +173,11 @@ final class PageStatesTests: XCTestCase {
+         XCTAssertEqual(PageState.search(query: "curling", searched: "curling", found: false, guide: .content), .empty)
+         XCTAssertEqual(PageState.search(query: "curling", searched: "curl", found: true, guide: .stale(since: nil)), .content,
+                        "while the next search waits, the last results stay")
++        // #641: said "Nothing found" with a team, a game or a recording never looked for.
++        XCTAssertEqual(PageState.search(query: "curling", searched: "curling", found: false, guide: .content, serverFailed: true),
++                       .failed(PageWords.searchFailed))
++        XCTAssertEqual(PageState.search(query: "curling", searched: "curling", found: true, guide: .content, serverFailed: true), .content,
++                       "the guide's results, marked as the guide's only")
+         XCTAssertEqual(PageWords.searchNothingTitle("curling"), "Nothing found for “curling”", "D-66's words")
+         XCTAssertEqual(PageWords.clearSearch, "Clear search")
+     }
+diff --git a/PigTVUITests/IPadSearchUITests.swift b/PigTVUITests/IPadSearchUITests.swift
+index afc18da5..3389c0c5 100644
+--- a/PigTVUITests/IPadSearchUITests.swift
++++ b/PigTVUITests/IPadSearchUITests.swift
+@@ -48,6 +48,31 @@ final class IPadSearchUITests: XCTestCase {
+     private var device: String { max(UIScreen.main.bounds.width, UIScreen.main.bounds.height) >= 1300 ? "ipad-13" : "ipad-11" }
+     #endif
+ 
++    /// #641: a search the server failed says so, with Try again, never "Nothing found".
++    @MainActor
++    func testAFailedSearchSaysSoAndTryAgainSearchesAgain() throws {
++        #if os(iOS)
++        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad layout only") }
++        let app = XCUIApplication()
++        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "tab-search"
++        app.launchEnvironment["PIGTV_UI_TEST_LIBRARY_SEARCH"] = "fails"
++        app.launch()
++        let field = app.descendants(matching: .any)["search.field"]
++        XCTAssertTrue(field.waitForExistence(timeout: 15))
++        field.tap()
++        field.typeText("zzqqzz")
++        let again = app.buttons["search.error.retry"]
++        XCTAssertTrue(again.waitForExistence(timeout: 10), "no Try again")
++        XCTAssertFalse(app.buttons["search.empty.action"].exists)
++        attach(app, "search-failed-\(device)")
++        again.tap()
++        XCTAssertTrue(app.buttons["search.empty.action"].waitForExistence(timeout: 30), "the server's answer: nothing found")
++        XCTAssertFalse(again.exists)
++        #else
++        throw XCTSkip("iPad layout only")
++        #endif
++    }
++
+     @MainActor
+     func testTypingShowsTheFivePillsWithCountsAndNoJumpTo() throws {
+         #if os(iOS)
+diff --git a/PigTVUITests/SearchTabUITests.swift b/PigTVUITests/SearchTabUITests.swift
+index 5df1a24f..c1afd6db 100644
+--- a/PigTVUITests/SearchTabUITests.swift
++++ b/PigTVUITests/SearchTabUITests.swift
+@@ -91,5 +91,28 @@ final class SearchTabUITests: XCTestCase {
+         XCTAssertFalse(rows.isEmpty, "no rows under Teams")
+         XCTAssertTrue(rows.allSatisfy { $0.hasPrefix("search.row.teams.") }, "Teams shows other kinds: \(rows)")
+     }
++
++    /// #641: a search the server failed says so, with Try again, never "Nothing found".
++    @MainActor
++    func testAFailedSearchSaysSoAndTryAgainSearchesAgain() throws {
++        let app = XCUIApplication()
++        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "home"
++        app.launchEnvironment["PIGTV_UI_TEST_LIBRARY_SEARCH"] = "fails"
++        app.launch()
++        openSearchTab(app)
++        XCUIRemote.shared.press(.down)
++        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 5))
++        Thread.sleep(forTimeInterval: 0.5)
++        app.typeText("zzqqzz")
++        let again = app.buttons["search.error.retry"]
++        XCTAssertTrue(again.waitForExistence(timeout: 10), "no Try again")
++        XCTAssertFalse(app.buttons["search.empty.action"].exists)
++        attach(app, "search-tab-failed")
++        // Try again, or the page's own try 20 s on.
++        for _ in 0..<6 where !again.hasFocus { XCUIRemote.shared.press(.down) }
++        if again.hasFocus { XCUIRemote.shared.press(.select) }
++        XCTAssertTrue(app.buttons["search.empty.action"].waitForExistence(timeout: 30), "the server's answer: nothing found")
++        XCTAssertFalse(again.exists)
++    }
+ }
+ #endif
+-- 
+2.43.0
+

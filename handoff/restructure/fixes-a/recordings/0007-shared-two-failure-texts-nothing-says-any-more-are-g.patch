@@ -1,0 +1,54 @@
+From 705e0dc8acce7dfddf08290d528505f025fa2f82 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:36:09 +0000
+Subject: [PATCH 7/7] shared: two failure texts nothing says any more are gone
+
+Refs maroge1990/PigTV#620
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnWCRqFJgFJQ6pvk24W
+---
+ PigKit/Sources/PigBase/PageState.swift | 6 ++----
+ PigTVTests/PageStatesTests.swift       | 2 +-
+ 2 files changed, 3 insertions(+), 5 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/PageState.swift b/PigKit/Sources/PigBase/PageState.swift
+index e048b4cc..787459b7 100644
+--- a/PigKit/Sources/PigBase/PageState.swift
++++ b/PigKit/Sources/PigBase/PageState.swift
+@@ -333,17 +333,15 @@ nonisolated package enum PageWords {
+         return "Now recording on \(channel) instead of \(was)."
+     }
+     package static let chooseFailed = "That recording couldn’t be chosen. Try again."
+-    package static let deleteFailed = "That couldn’t be deleted. Try again."
+     package static let ruleAddFailed = "The rule couldn’t be added. Try again."
+     package static let ruleChangeFailed = "The rule couldn’t be changed. Try again."
+-    package static let ruleDeleteFailed = "The rule couldn’t be deleted. Try again."
+     package static let recordWhenListedFailed = "It couldn’t be set to record. Try again."
+     package static let recordSetAgain = "It was set to record again on another device. Close this, then open it again to stop it."
+     package static let followChangeFailed = "That couldn’t be changed. Try again."
+     package static let actionFailed = "That couldn’t be done. Try again."
+     package static var actionTexts: [String] {
+-        [scheduleUnconfirmed, cancelFailed, changeFailed, removeFailed, chooseFailed, deleteFailed, ruleAddFailed,
+-         ruleChangeFailed, ruleDeleteFailed, recordWhenListedFailed, recordSetAgain, followChangeFailed, actionFailed]
++        [scheduleUnconfirmed, cancelFailed, changeFailed, removeFailed, chooseFailed, ruleAddFailed,
++         ruleChangeFailed, recordWhenListedFailed, recordSetAgain, followChangeFailed, actionFailed]
+     }
+ }
+ 
+diff --git a/PigTVTests/PageStatesTests.swift b/PigTVTests/PageStatesTests.swift
+index 336aa3f3..a1376eb5 100644
+--- a/PigTVTests/PageStatesTests.swift
++++ b/PigTVTests/PageStatesTests.swift
+@@ -533,7 +533,7 @@ final class PageStatesTests: XCTestCase {
+                        "Too late to change the padding.", "a sentence the server wrote to be shown is kept")
+         XCTAssertNil(BrowseModel.actionText(PageWords.actionFailed, CancellationError()), "a cancelled request is not a failure")
+         // Review of 206 (low 8): an account the server refuses is not told to try again.
+-        XCTAssertEqual(BrowseModel.actionText(PageWords.deleteFailed, PigTVError.forbidden), PigTVError.forbidden.errorDescription)
++        XCTAssertEqual(BrowseModel.actionText(PageWords.actionFailed, PigTVError.forbidden), PigTVError.forbidden.errorDescription)
+     }
+ 
+     // MARK: The words
+-- 
+2.43.0
+

@@ -1,0 +1,350 @@
+From 1fd2ae47c68edfe2b34c7a0b68af13199595de93 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:24:47 +0000
+Subject: [PATCH 7/7] TV Guide: the Apple TV's comes back at now after a long
+ time away
+
+The grid kept its place for as long as the Guide was left: hours later, or after a
+long watch, it showed programmes from hours ago with what is on now off the screen
+and the focus on something not in sight. Back after an hour or more it opens at
+now, whatever day was shown (Mark's choice); sooner, only when now has left the
+screen, so a later day survives a short break. The focus goes to now along with
+the grid: it went to the programme left, hours off the screen. The page's own move
+to now on every appearance never reached the grid, and left the page thinking a
+later day it still showed was today.
+
+Refs maroge1990/PigTV#642
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnUVrmxTTnLQB6A5vfL
+---
+ PigKit/Sources/GuideCore/GuideGridMath.swift | 12 ++++
+ PigKit/Sources/GuideUI/GuideGridView.swift   | 30 +++++++--
+ PigKit/Sources/GuideUI/GuideView.swift       | 30 ++++++++-
+ PigTVTests/GuideGridMathTests.swift          | 16 +++++
+ PigTVTests/GuideHeadingTests.swift           | 68 +++++++++++++++++++-
+ PigTVUITests/GuideJourneysUITests.swift      | 48 ++++++++++++++
+ 6 files changed, 195 insertions(+), 9 deletions(-)
+
+diff --git a/PigKit/Sources/GuideCore/GuideGridMath.swift b/PigKit/Sources/GuideCore/GuideGridMath.swift
+index f889af60..86f81c83 100644
+--- a/PigKit/Sources/GuideCore/GuideGridMath.swift
++++ b/PigKit/Sources/GuideCore/GuideGridMath.swift
+@@ -31,6 +31,18 @@ extension GuideGridMetrics {
+     #endif
+ }
+ 
++/// Where the Apple TV's Guide opens when the viewer comes back to it (#642): after a long time away always at now, whatever
++/// day was shown (Mark's choice). Sooner, a later day keeps its place, and today's moves only once now has left the screen. Pure.
++nonisolated package enum GuideReturn {
++    package static let away: TimeInterval = 3600
++
++    /// `shown`: the time at the grid's left edge; `seen`: when the Guide was last on screen.
++    package static func atNow(shown: Date, seen: Date, now: Date) -> Bool {
++        guard GuideNavigation.rounded(now) != shown else { return false }
++        return now.timeIntervalSince(seen) >= away || now >= shown.addingTimeInterval(GuideNavigation.visibleDuration)
++    }
++}
++
+ nonisolated package struct GuideGridMetrics: Equatable, Sendable {
+     // Same numbers as GuideView (R16): one 8 pt gap everywhere. Round 53: the television's rows are on an 84 pitch (two
+     // lines: the title, then the times and tags).
+diff --git a/PigKit/Sources/GuideUI/GuideGridView.swift b/PigKit/Sources/GuideUI/GuideGridView.swift
+index 21f13ad7..ea3803de 100644
+--- a/PigKit/Sources/GuideUI/GuideGridView.swift
++++ b/PigKit/Sources/GuideUI/GuideGridView.swift
+@@ -357,7 +357,12 @@ final class GuideGridViewController: UIViewController, UICollectionViewDataSourc
+             let row = focusIdentity.flatMap { identity in store.rows.firstIndex { $0.id == identity.channel } }
+                 .flatMap { store.geometry.nearestChannel(to: $0, count: store.rows.count) }
+                 ?? firstVisibleRow()
+-            if request.focus, !touchScrolling, let row { claimFocus(target(in: row, at: anchor)) }
++            // #642: focus already here, or given back a moment ago (the player closed), goes along.
++            if request.focus || focused != nil || pendingFocus != nil, !touchScrolling, let row {
++                let next = target(in: row, at: anchor)
++                // Already there: nothing would clear the claim, and the next press would come back to it.
++                if next != focused || pendingFocus != nil { claimFocus(next) }
++            }
+         }
+         if view.menuOpen != menuOpen {
+             menuOpen = view.menuOpen
+@@ -392,10 +397,18 @@ final class GuideGridViewController: UIViewController, UICollectionViewDataSourc
+     }
+ 
+     /// Where focus goes after new rows: the same programme or tile. #640: a row that had no programmes (its page was still
+-    /// to come) has them now: the one under the anchor, not the tile.
++    /// to come) has them now: the one under the anchor, not the tile. #642: the grid has gone to another time since, with
++    /// the programme off the screen: the one at the time it shows.
+     func refocusTarget(in section: Int, start: Double?) -> IndexPath {
+-        store.indexPath(section: section, start: start)
+-            ?? ((start ?? 0) < 0 ? target(in: section, at: anchor) : IndexPath(item: 0, section: section))
++        guard let start else { return IndexPath(item: 0, section: section) }
++        let same = store.indexPath(section: section, start: start)
++        if same == nil, start < 0 { return target(in: section, at: anchor) }
++        let began = Date(timeIntervalSince1970: start / 1000)
++        let ended = same.map { store.programme(at: $0)?.end ?? .distantFuture } ?? began
++        if start >= 0, ended <= viewport || began >= viewport.addingTimeInterval(layout.metrics.visibleDuration) {
++            return target(in: section, at: max(viewport, Date()))
++        }
++        return same ?? IndexPath(item: 0, section: section)
+     }
+ 
+     /// After the player or a details cover closes: back to the last focused
+@@ -662,11 +675,14 @@ final class GuideGridViewController: UIViewController, UICollectionViewDataSourc
+     /// Tests: the rows in the grid's store.
+     var rowCountForTesting: Int { store.rows.count }
+ 
+-    /// Tests: what the grid tells GuideView when focus lands on `section`'s first programme (as `didUpdateFocusIn` does).
+-    func reportFocusForTesting(section: Int) {
++    /// Tests: the cell focus is on its way to.
++    var pendingFocusForTesting: IndexPath? { pendingFocus }
++
++    /// Tests: what the grid tells GuideView when focus lands on `section`'s programme (the first) (as `didUpdateFocusIn` does).
++    func reportFocusForTesting(section: Int, item: Int = 1) {
+         guard store.rows.indices.contains(section) else { return }
+         let id = store.rows[section].id
+-        let start = store.programme(at: IndexPath(item: 1, section: section))?.startTime
++        let start = store.programme(at: IndexPath(item: item, section: section))?.startTime
+         focusIdentity = (id, start)
+         DispatchQueue.main.async { [weak self] in self?.actions?.focusChanged(id, start) }
+     }
+diff --git a/PigKit/Sources/GuideUI/GuideView.swift b/PigKit/Sources/GuideUI/GuideView.swift
+index 9351fa76..58d44257 100644
+--- a/PigKit/Sources/GuideUI/GuideView.swift
++++ b/PigKit/Sources/GuideUI/GuideView.swift
+@@ -38,6 +38,8 @@ private struct GuideFocus: Hashable {
+     /// committed viewport once the grid is there, short of it while a move waits for data that is slow or failed. The day
+     /// chips read this, never `viewport`, which loading keeps reading.
+     var shown = GuideNavigation.rounded(Date())
++    /// When the Guide was last on screen (#642).
++    var seen = Date()
+     /// 1.11.1 (item 11): the live left edge of touch's day buttons while the grid scrolls (not the committed viewport: that is written
+     /// only by the commit path). Cleared by the commit.
+     var stripEdge: Date?
+@@ -240,6 +242,11 @@ package struct GuideView: View {
+                 defer { GuidePerf.guideVisible(false) }
+                 // Back on screen after a while: the clock is stale at once.
+                 clock.now = Date()
++                #if os(tvOS)
++                comeBack()
++                moment.seen = Date()
++                defer { moment.seen = Date() }
++                #endif
+                 // C-AB: another device of the account may have shown, hidden or moved categories meanwhile.
+                 app.reloadCategoriesIfStale()
+                 fallBackIfHidden()
+@@ -247,6 +254,11 @@ package struct GuideView: View {
+                 while !Task.isCancelled {
+                     do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                     clock.now = Date()
++                    #if os(tvOS)
++                    // The app was asleep with the Guide on screen; left awake, the grid stays where it is.
++                    if Date().timeIntervalSince(moment.seen) >= 120 { comeBack(focusGrid: gridHasFocus) }
++                    moment.seen = Date()
++                    #endif
+                     // Audit F6: the long-press menu's Watch on… reads these; at most ~5 minutes old while the Guide is up.
+                     if model.sportEnabled { await model.sport.loadIfStale() }
+                     #if os(tvOS)
+@@ -256,9 +268,11 @@ package struct GuideView: View {
+                 }
+             }
+             .task {
++                #if !os(tvOS)
+                 // The guide always opens at the current half-hour; restoring a
+-                // later browsing position stranded the grid hours ahead.
++                // later browsing position stranded the grid hours ahead. The Apple TV's: `comeBack`.
+                 moveViewport(to: GuideNavigation.rounded(Date()))
++                #endif
+                 // Shared with Home (build 28): whichever appears first loads.
+                 await model.loadInitialGuide()
+                 // Build 31: not on every appearance, only when stale.
+@@ -872,6 +886,20 @@ package struct GuideView: View {
+         if focusGrid { claimGridFocus() }
+         setViewport(GuideNavigation.rounded(date))
+     }
++    #if os(tvOS)
++    /// #642: the Guide is on screen again (its tab, or the player closed over it). The grid keeps its place, so one left
++    /// for long would show programmes from hours ago; the focus goes along (`refocusTarget`).
++    private func comeBack(focusGrid: Bool = false) {
++        var seen = moment.seen
++        #if DEBUG
++        if let hours = ProcessInfo.processInfo.environment["PIGTV_UI_TEST_GUIDE_AWAY"].flatMap(Double.init) { seen -= hours * 3600 }
++        #endif
++        // A day asked for whose programmes have not come counts as shown.
++        let now = Date()
++        let shown = moment.viewport == GuideNavigation.rounded(now) ? moment.shown : moment.viewport
++        if GuideReturn.atNow(shown: shown, seen: seen, now: now) { goTo(Date(), focusGrid: focusGrid) }
++    }
++    #endif
+     // Move the visible window; as it approaches the end of the loaded data,
+     // extend it forward in the background (no reload, nothing blanks); only
+     // a genuine jump outside the loaded range (a day chip) still reloads, and
+diff --git a/PigTVTests/GuideGridMathTests.swift b/PigTVTests/GuideGridMathTests.swift
+index 150f7fd2..b0d5b4de 100644
+--- a/PigTVTests/GuideGridMathTests.swift
++++ b/PigTVTests/GuideGridMathTests.swift
+@@ -33,6 +33,22 @@ final class GuideGridMathTests: XCTestCase {
+         XCTAssertEqual(GuideGridMath.clampedOffsetX(-5, duration: 86400, metrics: m), 0)
+     }
+ 
++    /// #642: the grid kept its place however long the Guide was left.
++    func testComingBackToTheGuideAfterALongTimeIsAtNow() {
++        func atNow(shown: Double, away: Double, now: Double) -> Bool {
++            GuideReturn.atNow(shown: at(shown), seen: at(now - away), now: at(now))
++        }
++        XCTAssertTrue(atNow(shown: 0, away: 190, now: 190), "three hours of watching")
++        XCTAssertFalse(atNow(shown: 0, away: 45, now: 50), "a short programme: where it was")
++        XCTAssertTrue(atNow(shown: 0, away: 5, now: 125), "now is off the screen")
++        XCTAssertFalse(atNow(shown: 0, away: 600, now: 10), "already at now")
++        XCTAssertTrue(atNow(shown: 300, away: 60, now: 60), "later today, an hour on")
++        XCTAssertFalse(atNow(shown: 300, away: 10, now: 60), "later today, just looked at")
++        XCTAssertTrue(atNow(shown: 24 * 60, away: 60, now: 700), "tomorrow, an hour on")
++        XCTAssertFalse(atNow(shown: 24 * 60, away: 59, now: 700), "tomorrow, a short break: it stays")
++        XCTAssertTrue(atNow(shown: 24 * 60, away: 20 * 60, now: 27 * 60), "tomorrow has become today")
++    }
++
+     func testViewportOffsetRoundTrip() {
+         let x = GuideGridMath.offsetX(forViewport: at(90), origin: origin, metrics: m)
+         XCTAssertEqual(x, 1080, accuracy: 1e-6)
+diff --git a/PigTVTests/GuideHeadingTests.swift b/PigTVTests/GuideHeadingTests.swift
+index 798facfe..a62f5173 100644
+--- a/PigTVTests/GuideHeadingTests.swift
++++ b/PigTVTests/GuideHeadingTests.swift
+@@ -65,9 +65,75 @@ final class GuideHeadingTests: XCTestCase {
+         controller.applyForTesting(rows: [ordinary("a"), ordinary("b")], revision: GuideGridRevision(programmes: 2, loadedAt: nil))
+         XCTAssertGreaterThan(controller.refocusTarget(in: 0, start: -1).item, 0)
+         XCTAssertEqual(controller.refocusTarget(in: 0, start: nil).item, 0, "the tile stays the tile")
+-        XCTAssertEqual(controller.refocusTarget(in: 0, start: 1).item, 0, "a programme that has gone")
++        XCTAssertEqual(controller.refocusTarget(in: 0, start: Date().timeIntervalSince1970 * 1000).item, 0, "a programme that has gone")
+     }
+ 
++    #if os(tvOS)
++    /// #642: the grid went back to now after a long watch, but the focus to a programme of hours later, off the screen:
++    /// whether the player's close is handled before the move, with it or after it, and when today's rows replace
++    /// another day's.
++    func testTheFocusGoesToNowWithTheGrid() throws {
++        let now = Date()
++        let origin = GuideNavigation.rounded(now).addingTimeInterval(-GuideNavigation.leadIn)
++        let model = BrowseModel(client: try APIClient(address: ServerAddress("http://tv.local:3000"), token: "t"))
++        /// Two-hour programmes from `first` hours after the loaded day begins: the second is on now when it is 0.
++        func row(_ first: Double) -> GuideChannel {
++            let programmes = (0..<8).map { index in
++                let start = origin.timeIntervalSince1970 * 1000 + (first + Double(index) * 2) * Self.hour
++                return GuideProgramme(title: "P\(index)", description: nil, startTime: start, endTime: start + 2 * Self.hour)
++            }
++            return GuideChannel(rawID: "a", sourceId: 1, name: "A", logo: nil, category: nil, programmes: programmes, number: nil)
++        }
++        func grid(_ rows: [GuideChannel], version: Int = 1, request: GuideGridRequest?, restore: Int) -> GuideGridView {
++            GuideGridView(rows: rows, rowsVersion: version, model: model, origin: origin, loadedDuration: 24 * 3600, clock: now,
++                          scheduled: [:], recording: [], request: request, resetToken: 0, focusRestoreToken: restore,
++                          actions: GuideGridActions(select: { _, _ in }, play: { _ in }, focusChanged: { _, _ in },
++                                                    viewportChanged: { _ in }))
++        }
++        let later = GuideGridRequest(viewport: origin.addingTimeInterval(8 * 3600))
++        let back = GuideGridRequest(viewport: GuideNavigation.rounded(now), focus: false)
++        /// Focus on the programme eight hours in, as left by the viewer; the steps after it, then the cell focus goes to.
++        func after(_ steps: (GuideGridViewController) -> Void) throws -> IndexPath {
++            let controller = GuideGridViewController()
++            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080))
++            window.rootViewController = controller
++            window.makeKeyAndVisible()
++            defer { window.isHidden = true }
++            controller.loadViewIfNeeded()
++            controller.view.layoutIfNeeded()
++            controller.update(from: grid([row(0)], request: nil, restore: 0))
++            controller.update(from: grid([row(0)], request: later, restore: 0))
++            XCTAssertEqual(controller.pendingFocusForTesting?.item, 5)
++            controller.reportFocusForTesting(section: 0, item: 5)
++            steps(controller)
++            return try XCTUnwrap(controller.pendingFocusForTesting)
++        }
++        XCTAssertEqual(try after { $0.update(from: grid([row(0)], request: later, restore: 1)) }.item, 5, "a short break")
++        XCTAssertEqual(try after {
++            $0.update(from: grid([row(0)], request: later, restore: 1))
++            $0.update(from: grid([row(0)], request: back, restore: 1))
++        }.item, 2, "the player's close first")
++        XCTAssertEqual(try after {
++            $0.update(from: grid([row(0)], request: back, restore: 0))
++            $0.update(from: grid([row(0)], request: back, restore: 1))
++        }.item, 2, "the move first")
++        XCTAssertEqual(try after { $0.update(from: grid([row(0)], request: back, restore: 1)) }.item, 2, "together")
++        XCTAssertEqual(try after {
++            $0.revisionForTesting = GuideGridRevision(programmes: 2, loadedAt: nil)
++            $0.update(from: grid([row(8)], version: 2, request: back, restore: 0))
++            $0.revisionForTesting = GuideGridRevision(programmes: 3, loadedAt: nil)
++            $0.update(from: grid([row(0)], version: 3, request: back, restore: 1))
++        }.item, 2, "today's rows after another day's")
++        XCTAssertEqual(try after {
++            $0.revisionForTesting = GuideGridRevision(programmes: 2, loadedAt: nil)
++            $0.update(from: grid([row(49)], version: 2, request: back, restore: 0))
++            $0.reportFocusForTesting(section: 0, item: 1)
++            $0.revisionForTesting = GuideGridRevision(programmes: 3, loadedAt: nil)
++            $0.update(from: grid([row(0)], version: 3, request: back, restore: 1))
++        }.item, 2, "today's rows after a day with none of the same programmes")
++    }
++    #endif
++
+     func testHeadingsAreSlimBandsAcrossTheGridThatNeverTakeFocus() throws {
+         let (controller, window) = hostGrid(headed)
+         defer { window.isHidden = true }
+diff --git a/PigTVUITests/GuideJourneysUITests.swift b/PigTVUITests/GuideJourneysUITests.swift
+index e729945e..bd595e1b 100644
+--- a/PigTVUITests/GuideJourneysUITests.swift
++++ b/PigTVUITests/GuideJourneysUITests.swift
+@@ -144,6 +144,54 @@ final class GuideJourneysUITests: XCTestCase, TVJourney {
+         XCTAssertEqual(focusedLabel(app), tileLabel, "the focus was not on the programme on now")
+     }
+ 
++    /// #642: back on the Guide's tab after hours away: at now, also when a later day was being looked at.
++    @MainActor
++    func testTheGuideComesBackAtNowWhateverDayWasShown() throws {
++        startClearOfTheHalfHour()
++        let app = XCUIApplication()
++        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "home"
++        app.launchEnvironment["PIGTV_UI_TEST_GUIDE_AWAY"] = "3"
++        app.launch()
++        XCTAssertTrue(app.tabBars.buttons["TV Guide"].waitForExistence(timeout: 15))
++        let grid = app.collectionViews["guide.grid"]
++        let onBar = { app.tabBars.buttons["TV Guide"].hasFocus || app.tabBars.buttons["Recordings"].hasFocus || app.tabBars.buttons["Sport"].hasFocus }
++        func tab(_ name: String) {
++            for _ in 0..<6 where !onBar() { press(.up) }
++            for _ in 0..<4 where !app.tabBars.buttons[name].hasFocus {
++                press(name == "Recordings" || app.tabBars.buttons["Sport"].hasFocus ? .right : .left)
++            }
++            XCTAssertTrue(app.tabBars.buttons[name].hasFocus, "\(name): \(focusedLabel(app))")
++        }
++        tab("TV Guide")
++        XCTAssertTrue(grid.waitForExistence(timeout: 10))
++        let iso = ISO8601DateFormatter()
++        let atNow = { self.viewport(app) == self.currentHalfHour() }
++        XCTAssertTrue(waitUntil(5, atNow))
++        /// Down to the day buttons, along to the one `steps` right of Now, and Select.
++        func choose(_ steps: Int) {
++            for _ in 0..<6 where !focusedID(app).hasPrefix("guide.day.") { press(.down) }
++            for _ in 0..<8 where focusedID(app) != "guide.day.Now" { press(.left) }
++            press(.right, steps)
++            XCTAssertTrue(focusedID(app).hasPrefix("guide.day."), focusedID(app))
++            let before = viewport(app)
++            press(.select)
++            XCTAssertTrue(waitUntil(5) { viewport(app) != before }, "the grid did not move")
++            Thread.sleep(forTimeInterval: 1)
++        }
++        func leaveAndComeBack() {
++            tab("Recordings")
++            XCTAssertTrue(waitUntil(10) { !grid.exists || !grid.isHittable }, "the Guide did not go")
++            tab("TV Guide")
++            XCTAssertTrue(waitUntil(10, atNow), "back at now, not \(viewport(app))")
++        }
++        choose(1)
++        leaveAndComeBack()
++        choose(3)
++        let later = viewport(app)
++        XCTAssertFalse(Calendar.current.isDateInToday(try XCTUnwrap(iso.date(from: later))), "not a later day: \(later)")
++        leaveAndComeBack()
++    }
++
+     /// TV3: the programme's card swaps for its channel's without the grid taking the focus; the hold menu opens on Record
+     /// and each of its pages closes with Menu back onto the programme.
+     @MainActor
+-- 
+2.43.0
+

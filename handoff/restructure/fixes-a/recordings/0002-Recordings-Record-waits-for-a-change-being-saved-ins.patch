@@ -1,0 +1,346 @@
+From df6c266f3a7fbec33a333dee5f9999867228c0f4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:23:02 +0000
+Subject: [PATCH 2/7] Recordings: Record waits for a change being saved instead
+ of being refused
+
+A Record (and a rule) pressed while a booking, a delete or another rule was being saved was refused with no reason. It now
+waits, reads the scheduled list again and books. A cancel of the same recording already sent is still refused at once.
+
+Refs maroge1990/PigTV#618
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnWCRqFJgFJQ6pvk24W
+---
+ .../RecordingsCore/RecordingsData.swift       | 101 ++++++------
+ PigTVTests/RecordWhileSavingTests.swift       | 148 ++++++++++++++++++
+ 2 files changed, 205 insertions(+), 44 deletions(-)
+ create mode 100644 PigTVTests/RecordWhileSavingTests.swift
+
+diff --git a/PigKit/Sources/RecordingsCore/RecordingsData.swift b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+index 53ef4def..a4c86d5c 100644
+--- a/PigKit/Sources/RecordingsCore/RecordingsData.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+@@ -303,9 +303,19 @@ final package class RecordingsData {
+     /// same rule as the page shows (its slots resolve each cancelling schedule to its own guide slot); never a stricter one.
+     /// `ownsSlot` (1.12.0, Codex R1 #3): the caller already holds the mutation slot (`record`, after committing a held
+     /// cancel): the write is that operation's last step, never refused as busy; the slot is released when it ends.
++    /// #618: any other call waits for a change already in flight (another booking, a delete), then is checked and sent;
++    /// it was refused with no reason. A cancel of this very recording is still refused at once.
+     package func schedule(channel: GuideChannel, programme: GuideProgramme, guideEnd: Double? = nil, before: Int?, after: Int?,
+                   gameId: String? = nil, context: (request: RecordRequest, airing: RecordRequest.Airing)? = nil,
+                   ownsSlot: Bool = false) async -> Bool {
++        let waits = { [self] in
++            context.map { cancellingEarlier($0.request, airing: $0.airing) }
++                ?? cancellingEarlier(gameId: gameId, channel: channel, start: programme.startTime, end: guideEnd ?? programme.endTime)
++        }
++        if !ownsSlot, mutationBusy, !waits() {
++            await waitForMutation()
++            guard !isRetired else { return false }
++        }
+         // The request is checked before anything else happens (Codex review of 320: never settle a cancellation for a
+         // request that is then refused).
+         guard programme.end > Date(), programme.end > programme.start else {
+@@ -314,13 +324,10 @@ final package class RecordingsData {
+         }
+         // Mark, 19 Nov 2026: while an earlier recording of this (the same game, or this channel's overlapping airing) is
+         // being cancelled, recording it again is not offered; a path that still gets here is refused, never raced.
+-        let waits = context.map { cancellingEarlier($0.request, airing: $0.airing) }
+-            ?? cancellingEarlier(gameId: gameId, channel: channel, start: programme.startTime, end: guideEnd ?? programme.endTime)
+-        if waits {
++        if waits() {
+             actionError = PageWords.cancellingEarlierText
+             return false
+         }
+-        guard ownsSlot || !mutationBusy else { return false }
+         // #357 (Codex sign-off of 359-364, high): never on a retired session's token.
+         guard !isRetired else { return false }
+         mutationBusy = true
+@@ -412,27 +419,38 @@ final package class RecordingsData {
+         // one held now, or started while its read is out, makes it wait (below), as any other cancel does.
+         let reserved = keepsBooking ? nil : reserveHeldCancel(request, airing: airing)
+         defer { if let reserved { reserved.host.releaseUndo(reserved.reservation) } }
+-        var outcome = await readSchedulesOnce()
+-        guard !isRetired else { return false }
+-        if outcome == .superseded {
+-            outcome = await readSchedulesOnce()
++        // #618: a change already in flight (another booking, a delete) is waited for, never a reason to refuse. The read
++        // comes after it, so it shows what that change made; another one begun while the read was out is waited for too
++        // and the list read again. A cancel of this very recording, already sent, is refused at once below, as before.
++        // The slot is not held across the read: two Records pressed inside one Undo each read (Codex V1).
++        repeat {
++            if mutationBusy, !cancellingEarlier(request, airing: airing, exceptHeld: true) {
++                await waitForMutation()
++                guard !isRetired else { return false }
++            }
++            var outcome = await readSchedulesOnce()
+             guard !isRetired else { return false }
+-        }
+-        guard outcome == .published else {
+-            actionError = PageWords.scheduleCheckFailed
+-            return false
+-        }
+-        // 1.12.0 (item 1, fix 3): this device's own cancel, still held by its open Undo, is dealt with below; anything
+-        // else being cancelled (another device's, or one of this device's already sent) waits, as before.
+-        if cancellingEarlier(request, airing: airing, exceptHeld: true) {
+-            actionError = PageWords.cancellingEarlierText
+-            return false
+-        }
+-        // Codex 1.6.2 round 1 (high): an airing that has ended never replaces a schedule (nor makes one).
+-        guard airing.programme.end > Date() else {
+-            actionError = "This programme has ended. Refresh the guide to choose another programme."
+-            return false
+-        }
++            if outcome == .superseded {
++                outcome = await readSchedulesOnce()
++                guard !isRetired else { return false }
++            }
++            guard outcome == .published else {
++                actionError = PageWords.scheduleCheckFailed
++                return false
++            }
++            // 1.12.0 (item 1, fix 3): this device's own cancel, still held by its open Undo, is dealt with below; anything
++            // else being cancelled (another device's, or one of this device's already sent) waits, as before.
++            if cancellingEarlier(request, airing: airing, exceptHeld: true) {
++                actionError = PageWords.cancellingEarlierText
++                return false
++            }
++            // Codex 1.6.2 round 1 (high): an airing that has ended never replaces a schedule (nor makes one).
++            guard airing.programme.end > Date() else {
++                actionError = "This programme has ended. Refresh the guide to choose another programme."
++                return false
++            }
++        } while mutationBusy
++        // Nothing is awaited from here until the slot is taken: no other change comes between the checks and the write.
+         // 1.6.2 (item 29, #329): the game already set to record on another channel or quality at this time: it moves
+         // there (not started), never "Already set to record on X".
+         // Codex 1.6.2 round 2 (high): a server before 1083 resolves the move by position alone, so a lineup refresh could
+@@ -447,10 +465,8 @@ final package class RecordingsData {
+         // - otherwise: the cancel is committed at once and the Record is sent only once the server has confirmed it; a
+         //   refused or unanswered cancel sends nothing and says why, as when the Undo runs out.
+         // Codex R1 #3 (high): the held cancel and the replacement are ONE operation. The mutation slot is taken (after any
+-        // change already in flight) before the cancel is committed and held across its send, the refresh after it and
+-        // the write, so no other write can come between them and leave the game cancelled with nothing made; what the
+-        // wait may have changed is checked again first (the cancel sent meanwhile, as when the app went to the background:
+-        // it waits; its Undo's own end no longer sends it, Codex R2 #3).
++        // change already in flight: the wait above) before the cancel is committed and held across its send, the refresh
++        // after it and the write, so no other write can come between them and leave the game cancelled with nothing made.
+         if keepsBooking, heldCancel(request, airing: airing) != nil {
+             actionError = PageWords.cancellingEarlierText
+             return false
+@@ -458,14 +474,6 @@ final package class RecordingsData {
+         var cancelled: Int?
+         var holdsSlot = false
+         defer { if holdsSlot { mutationBusy = false } }
+-        if heldCancel(request, airing: airing) != nil {
+-            await waitForMutation()
+-            guard !isRetired else { return false }
+-            if cancellingEarlier(request, airing: airing, exceptHeld: true) {
+-                actionError = PageWords.cancellingEarlierText
+-                return false
+-            }
+-        }
+         if let held = heldCancel(request, airing: airing) {
+             // Codex R2 #4 (high): whether this is the same game on another feed is decided whatever the move capability
+             // (it was only asked with `moves`, so without the server feature or the feed's stable id a running capture
+@@ -496,7 +504,7 @@ final package class RecordingsData {
+             }
+             // Not recording yet and no move available: nothing has been captured, so the cancel goes first and a new
+             // schedule is made (below), as for any other Record after a held cancel.
+-            mutationBusy = true // nothing awaited since the wait above: no other write has taken the slot
++            mutationBusy = true // nothing awaited since the checks above: no other write has taken the slot
+             holdsSlot = true
+             slotHeldFor = PendingRemoval.key(.cancelSchedule, held.id)
+             let confirmed = await commitHeldCancel(held)
+@@ -1628,10 +1636,11 @@ final package class RecordingsData {
+     private var rulesGeneration = 0
+     private var rulesPublished = 0
+ 
+-    /// Adds a rule; the message says how many it scheduled. False on failure.
++    /// Adds a rule; the message says how many it scheduled. False on failure. #618: it waits for a change in flight.
+     @discardableResult
+     package func addRule(_ body: RuleBody) async -> Bool {
+-        guard !mutationBusy else { return false }
++        await waitForMutation()
++        guard !isRetired else { return false }
+         mutationBusy = true
+         actionError = nil
+         actionMessage = nil
+@@ -1716,11 +1725,15 @@ final package class RecordingsData {
+ 
+     /// #234: "Record when it's listed": the game's `game` rule; its id, or nil (actionError says why).
+     package func addGameRule(_ game: SportsGame, before: Int? = nil, after: Int? = nil) async -> Int? {
+-        guard await finishRuleRemoval(of: game.id) else {
+-            actionError = PageWords.recordWhenListedFailed
+-            return nil
+-        }
+-        guard !mutationBusy else { return nil }
++        // #618: a change in flight is waited for; a removal of this game's rule begun meanwhile then goes first too.
++        repeat {
++            await waitForMutation()
++            guard await finishRuleRemoval(of: game.id) else {
++                actionError = PageWords.recordWhenListedFailed
++                return nil
++            }
++            guard !isRetired else { return nil }
++        } while mutationBusy
+         mutationBusy = true
+         actionError = nil
+         defer { mutationBusy = false }
+diff --git a/PigTVTests/RecordWhileSavingTests.swift b/PigTVTests/RecordWhileSavingTests.swift
+new file mode 100644
+index 00000000..72e113ea
+--- /dev/null
++++ b/PigTVTests/RecordWhileSavingTests.swift
+@@ -0,0 +1,148 @@
++import XCTest
++@testable import PigBase
++@testable import PigState
++@testable import RecordingsCore
++@testable import SportCore
++
++/// #618: Record pressed while another change is being saved (a booking, a delete, a rule) waits for it, then books. Before,
++/// it was refused with "The recording could not be scheduled." and no reason, though nothing had been asked of the server.
++@MainActor
++final class RecordWhileSavingTests: XCTestCase {
++    private let start = Int64((Date().timeIntervalSince1970 + 3600) * 1000)
++
++    /// The server's side: each booking is kept by its channel item; the first write is slow.
++    nonisolated private final class DVR: @unchecked Sendable {
++        let start: Int64
++        let booked = Locked<[String]>([])
++        let writeDelay = Locked<TimeInterval>(0.6)
++        let refuses = Locked<String?>(nil) // the channel item whose booking fails
++        init(start: Int64) { self.start = start }
++
++        private func row(_ id: Int, _ item: String) -> String {
++            #"{"id":\#(id),"title":"Show \#(item)","channel_name":"\#(item)","source_id":1,"channel_item_id":"\#(item)","program_start":\#(start),"program_end":\#(start + 3_600_000),"status":"scheduled"}"#
++        }
++
++        func answer(_ request: LocalHTTPServer.Request) -> LocalHTTPServer.Response {
++            switch (request.method, request.path) {
++            case ("GET", "/api/recordings/scheduled"):
++                return .json("[" + booked.value.enumerated().map { row($0.offset + 1, $0.element) }.joined(separator: ",") + "]")
++            case ("GET", "/api/recordings"):
++                return .json("[]")
++            case ("POST", "/api/recordings/schedule"):
++                let body = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any]
++                let item = body?["channelItemId"] as? String ?? ""
++                var answer: LocalHTTPServer.Response
++                if refuses.value == item {
++                    answer = .json(#"{"error":"Internal error"}"#, status: 500)
++                } else {
++                    booked.value.append(item)
++                    answer = .json(row(booked.value.count, item))
++                }
++                answer.delay = writeDelay.value
++                return answer
++            case ("POST", "/api/recordings/rules"):
++                var answer = LocalHTTPServer.Response.json(#"{"id":3,"kind":"series","match":"News","enabled":true,"scheduled":0}"#)
++                answer.delay = writeDelay.value
++                return answer
++            default:
++                return .notFound
++            }
++        }
++    }
++
++    private func rig() throws -> (browse: BrowseModel, dvr: DVR, http: LocalHTTPServer) {
++        let dvr = DVR(start: start)
++        let http = try LocalHTTPServer { dvr.answer($0) }
++        let browse = BrowseModel(client: APIClient(address: try ServerAddress(http.baseURL), token: "fixture", accountID: 1), accountID: 1)
++        browse.removalLog = PendingRemovalLog(defaults: UserDefaults(suiteName: "pigtv.recordbusy.\(UUID().uuidString)")!)
++        return (browse, dvr, http)
++    }
++
++    private func record(_ browse: BrowseModel, _ item: String) throws -> Task<Bool, Never> {
++        let channel = GuideChannel(rawID: item, sourceId: 1, name: item, logo: nil, category: nil, programmes: [])
++        let programme = GuideProgramme(title: "Show \(item)", description: nil,
++                                       startTime: Double(start), endTime: Double(start + 3_600_000))
++        let request = browse.recordRequest(channel: channel, programme: programme)
++        let airing = try XCTUnwrap(request.airings.first)
++        return Task { await browse.record(request, airing: airing, before: nil, after: nil) }
++    }
++
++    private func writes(_ http: LocalHTTPServer) -> [String] { http.requests.filter { $0.method != "GET" }.map { "\($0.method) \($0.path)" } }
++    private func untilSaving(_ browse: BrowseModel, _ http: LocalHTTPServer) async throws {
++        for _ in 0..<1000 where !browse.mutationBusy || writes(http).isEmpty { try await Task.sleep(for: .milliseconds(5)) }
++        XCTAssertTrue(browse.mutationBusy, "the first change is being saved")
++    }
++
++    func testTwoRecordsAtOnceBothEndUpBooked() async throws {
++        let (browse, dvr, http) = try rig()
++        defer { http.stop() }
++        let first = try record(browse, "one")
++        try await untilSaving(browse, http)
++        let second = try record(browse, "two")
++        let made = (await first.value, await second.value)
++        XCTAssertTrue(made.0)
++        XCTAssertTrue(made.1, "\(String(describing: browse.actionError))")
++        XCTAssertEqual(dvr.booked.value, ["one", "two"], "both, one after the other")
++        XCTAssertNil(browse.actionError)
++        XCTAssertFalse(browse.mutationBusy)
++    }
++
++    /// Both pressed in the same moment: both reads are out before either writes.
++    func testTwoRecordsPressedTogetherBothEndUpBooked() async throws {
++        let (browse, dvr, http) = try rig()
++        defer { http.stop() }
++        let tasks = [try record(browse, "one"), try record(browse, "two"), try record(browse, "three")]
++        for task in tasks {
++            let made = await task.value
++            XCTAssertTrue(made, "\(String(describing: browse.actionError))")
++        }
++        XCTAssertEqual(Set(dvr.booked.value), ["one", "two", "three"])
++        XCTAssertEqual(dvr.booked.value.count, 3, "each once")
++    }
++
++    /// The first one failing takes nothing from the second, whose own answer stands.
++    func testARecordAfterAFailedOneIsStillBooked() async throws {
++        let (browse, dvr, http) = try rig()
++        defer { http.stop() }
++        dvr.refuses.value = "one"
++        let first = try record(browse, "one")
++        try await untilSaving(browse, http)
++        let second = try record(browse, "two")
++        let made = (await first.value, await second.value)
++        XCTAssertFalse(made.0)
++        XCTAssertTrue(made.1, "\(String(describing: browse.actionError))")
++        XCTAssertEqual(dvr.booked.value, ["two"])
++    }
++
++    func testARecordWaitsForARuleAndARuleForARecord() async throws {
++        let (browse, dvr, http) = try rig()
++        defer { http.stop() }
++        let rule = RuleBody(kind: "series", match: "News", sourceId: 1, channelId: "a", channelName: "A", newOnly: true)
++        let first = Task { await browse.addRule(rule) }
++        try await untilSaving(browse, http)
++        let second = try record(browse, "one")
++        let third = Task { await browse.addRule(rule) }
++        let made = (await first.value, await second.value, await third.value)
++        XCTAssertTrue(made.0)
++        XCTAssertTrue(made.1, "\(String(describing: browse.actionError))")
++        XCTAssertTrue(made.2, "\(String(describing: browse.actionError))")
++        XCTAssertEqual(dvr.booked.value, ["one"])
++        XCTAssertEqual(writes(http).count, 3)
++    }
++
++    /// Signed out while it waited: nothing is sent on the old session.
++    func testARecordWaitingWhenTheSessionEndsSendsNothing() async throws {
++        let (browse, dvr, http) = try rig()
++        defer { http.stop() }
++        let first = try record(browse, "one")
++        try await untilSaving(browse, http)
++        let second = try record(browse, "two")
++        try await Task.sleep(for: .milliseconds(50))
++        browse.retirePrivateCaches()
++        _ = await first.value
++        let made = await second.value
++        XCTAssertFalse(made)
++        XCTAssertEqual(writes(http).count, 1)
++        XCTAssertFalse(dvr.booked.value.contains("two"))
++    }
++}
+-- 
+2.43.0
+

@@ -1,0 +1,428 @@
+From 8c42ecbc6288e4a51453e74df32fe8838f7453b3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:22:39 +0000
+Subject: [PATCH 4/7] TV Guide: a part that fails to load is fetched again by
+ itself
+
+A page that failed after its three tries left the channels after it missing until
+Try again, or for four hours: the freshness pass saw a guide loaded lately and
+returned. It now carries on from the page that failed, at each minute's pass. A
+guide that has changed since, or that is hours old, is loaded again whole behind
+the channels on screen, as its cursor is a place in the old answer.
+
+A full guide no longer shrinks to its first 500 channels meanwhile: a launch keeps
+its saved guide until the new one is whole, and a jump keeps the channels whose
+page is still to come, without programmes, until it is here.
+
+Refs maroge1990/PigTV#640
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnUVrmxTTnLQB6A5vfL
+---
+ PigKit/Sources/GuideCore/GuideData.swift   |  56 ++++++--
+ PigKit/Sources/GuideUI/GuideGridView.swift |  13 +-
+ PigKit/Sources/GuideUI/GuideView.swift     |   8 +-
+ PigTVTests/GuideHeadingTests.swift         |  11 ++
+ PigTVTests/GuideLoadReviewTests.swift      | 144 ++++++++++++++++++++-
+ docs/ARCHITECTURE.md                       |   4 +-
+ 6 files changed, 219 insertions(+), 17 deletions(-)
+
+diff --git a/PigKit/Sources/GuideCore/GuideData.swift b/PigKit/Sources/GuideCore/GuideData.swift
+index da202dd6..fb1e2b04 100644
+--- a/PigKit/Sources/GuideCore/GuideData.swift
++++ b/PigKit/Sources/GuideCore/GuideData.swift
+@@ -47,6 +47,9 @@ final package class GuideData {
+     // Set during a refresh: the visible guide is kept until the first new page
+     // arrives, then replaced, so a background refresh never blanks the grid.
+     private var replacePending = false
++    /// #640: a jump's day comes in pages: the channels whose page is still to come stay at the foot of `guide`, with no
++    /// programmes, so the Guide never has fewer channels than before (nor when a page fails).
++    private var awaited: [GuideChannel] = []
+     /// #360/#361 (C1): the rows on screen are the small first page (`fetchGuidePreview`), not a guide: the full guide's
+     /// first page replaces them, and they are never saved, never commit a version and never set `guideLoadedUntil`.
+     private(set) package var guideIsPreview = false
+@@ -124,6 +127,7 @@ final package class GuideData {
+             generation = guideGeneration
+             guideCursor = nil
+             loadedGuideIds = []
++            awaited = []
+             replacePending = keepVisible && !guide.isEmpty
+             stagedGuide = swap && replacePending ? [] : nil
+             stagedLoadedAt = nil
+@@ -238,14 +242,20 @@ final package class GuideData {
+                 replacePending = false
+                 // #393 (Codex, high): the asked day, its loaded edge and its rows, together.
+                 let jumped = guideAskedWindow != nil
++                var known: [String: [GuideProgramme]] = [:]
+                 if let day = guideAskedWindow {
+                     guideAskedWindow = nil
++                    if day <= Date(), let today { known = today.programmes } // back on today: what is on now, meanwhile
+                     keepToday(before: day)
+                     window = day
+                     guideLoadedUntil = day.addingTimeInterval(GuideNavigation.loadedDuration)
+                 }
+-                guide = page.channels
+                 loadedGuideIds = Set(page.channels.map(\.id))
++                awaited = jumped && !guideIsPreview && page.nextCursor != nil
++                    ? guide.filter { !loadedGuideIds.contains($0.id) }.map { row in
++                        isGuideHeading(id: row.id) ? row : row.withProgrammes(row.stableId.flatMap { _ in known[row.identityKey] } ?? [])
++                    } : []
++                guide = page.channels + awaited
+                 // Codex round 2 (high): a jump's rows are a new day's programmes even when the channels (count, ids) are
+                 // the same, so the Guide is told, in the same change as the day and its edge.
+                 if jumped && !guideIsPreview { guideProgrammesVersion += 1 }
+@@ -257,9 +267,16 @@ final package class GuideData {
+                 // id set, instead of rebuilding `Set(guide.map(\.id))` (and
+                 // re-filtering into a fresh array) on every page.
+                 let additions = page.channels.filter { loadedGuideIds.insert($0.id).inserted }
+-                // In place on the store: through the forwarding property it would
+-                // copy the whole array for every page.
+-                guideStore.guide.append(contentsOf: additions)
++                if awaited.isEmpty {
++                    // In place on the store: through the forwarding property it would
++                    // copy the whole array for every page.
++                    guideStore.guide.append(contentsOf: additions)
++                } else {
++                    let here = guide.dropLast(awaited.count) + additions
++                    awaited = page.nextCursor == nil ? [] : awaited.filter { !loadedGuideIds.contains($0.id) }
++                    guide = here + awaited
++                    guideProgrammesVersion += 1 // often the same channels: told, as a jump's first page is
++                }
+             }
+             if guideError != nil { guideError = nil }
+             if !staged { guideAskedWindow = nil } // the asked day's first page is here
+@@ -462,7 +479,8 @@ final package class GuideData {
+                 if !self.fromCache {
+                     self.window = GuideNavigation.rounded(Date()).addingTimeInterval(-GuideNavigation.leadIn)
+                 }
+-                await self.loadGuide(reset: true, keepVisible: self.fromCache, preview: true)
++                // #640: the saved guide stays whole until the new one is (a page that fails never leaves 500 channels).
++                await self.loadGuide(reset: true, keepVisible: self.fromCache, preview: true, swap: self.fromCache)
+             }
+         }
+         initialGuideLoad = task
+@@ -555,12 +573,15 @@ final package class GuideData {
+     }
+ 
+     private func refreshShownGuide(maxAge: TimeInterval) async {
+-        let loaded = guideLoadedAt ?? .distantPast
+-        guard fromCache || Date().timeIntervalSince(loaded) > maxAge, !guideBusy, !guidePaging else { return }
+-        if stagedGuide != nil, guideHasMore {
+-            await loadGuide(reset: false)
++        guard !guideBusy, !guidePaging else { return }
++        if guideHasMore {
++            await resumeStoppedGuide()
+             return
+         }
++        let loaded = guideLoadedAt ?? .distantPast
++        // A reload of rows that are not every channel's failed before its first page: due whatever their age.
++        let cut = guideError != nil && !rowsWhole
++        guard fromCache || cut || Date().timeIntervalSince(loaded) > maxAge else { return }
+         // Codex round 2 (medium): a jump whose first page failed still owns the day asked for: the pass asks for that day
+         // (the old day on screen is stale too), never today's, so Try again keeps its target.
+         if let asked = guideAskedWindow, !guide.isEmpty {
+@@ -570,12 +591,27 @@ final package class GuideData {
+         // Review of 386 (medium): a load started while the version answer was awaited (Jump to…'s day) is newer than this
+         // pass: its paging is never cancelled for the day this pass was about.
+         let generation = guideGeneration
+-        if await tryMarkFreshByVersion() { return }
++        if !cut, await tryMarkFreshByVersion() { return }
+         guard generation == guideGeneration, !guideBusy, !guidePaging else { return }
+         await loadGuide(reset: true, keepVisible: true, swap: true,
+                         day: GuideNavigation.rounded(Date()).addingTimeInterval(-GuideNavigation.leadIn))
+     }
+ 
++    /// #640: a load that stopped part-way carries on from the page that failed. Its cursor is a place in one answer, so rows
++    /// from a guide that has changed since, or from hours ago, are loaded again whole, behind the ones on screen.
++    private func resumeStoppedGuide() async {
++        let generation = guideGeneration
++        let version = try? await client.guideVersion()
++        guard generation == guideGeneration, !guideBusy, !guidePaging, guideHasMore else { return }
++        let age = Date().timeIntervalSince(stagedLoadedAt ?? guideLoadedAt ?? .distantPast)
++        if version == nil ? age < 3600 : version == loadingVersion && age < Self.staleAfter {
++            await loadGuide(reset: false)
++        } else {
++            await loadGuide(reset: true, keepVisible: true, swap: true,
++                              day: window > Date() ? window : GuideNavigation.rounded(Date()).addingTimeInterval(-GuideNavigation.leadIn))
++        }
++    }
++
+     package func guideChannel(id: String) -> GuideChannel? {
+         guideStore.channel(id: id)
+     }
+diff --git a/PigKit/Sources/GuideUI/GuideGridView.swift b/PigKit/Sources/GuideUI/GuideGridView.swift
+index c8b36761..21f13ad7 100644
+--- a/PigKit/Sources/GuideUI/GuideGridView.swift
++++ b/PigKit/Sources/GuideUI/GuideGridView.swift
+@@ -391,6 +391,13 @@ final class GuideGridViewController: UIViewController, UICollectionViewDataSourc
+         return store.indexPath(section: section, start: programme.startTime) ?? IndexPath(item: 0, section: section)
+     }
+ 
++    /// Where focus goes after new rows: the same programme or tile. #640: a row that had no programmes (its page was still
++    /// to come) has them now: the one under the anchor, not the tile.
++    func refocusTarget(in section: Int, start: Double?) -> IndexPath {
++        store.indexPath(section: section, start: start)
++            ?? ((start ?? 0) < 0 ? target(in: section, at: anchor) : IndexPath(item: 0, section: section))
++    }
++
+     /// After the player or a details cover closes: back to the last focused
+     /// programme or tile (or, if that programme has finished meanwhile, to
+     /// what is on now in its row).
+@@ -398,7 +405,7 @@ final class GuideGridViewController: UIViewController, UICollectionViewDataSourc
+         guard let identity = focusIdentity,
+               let row = store.rows.firstIndex(where: { $0.id == identity.channel }),
+               let section = store.geometry.nearestChannel(to: row, count: store.rows.count) else { return } // #372
+-        var target = store.indexPath(section: section, start: identity.start) ?? IndexPath(item: 0, section: section)
++        var target = refocusTarget(in: section, start: identity.start)
+         if let programme = store.programme(at: target), programme.end <= Date() {
+             target = self.target(in: section, at: Date())
+         }
+@@ -563,7 +570,7 @@ final class GuideGridViewController: UIViewController, UICollectionViewDataSourc
+             }
+             if refocus, let identity = focusIdentity,
+                let section = rows.firstIndex(where: { $0.id == identity.channel }) {
+-                requestFocus(store.indexPath(section: section, start: identity.start) ?? IndexPath(item: 0, section: section))
++                requestFocus(refocusTarget(in: section, start: identity.start))
+             }
+             return
+         }
+@@ -582,7 +589,7 @@ final class GuideGridViewController: UIViewController, UICollectionViewDataSourc
+            let section = store.geometry.nearestChannel(to: row, count: rows.count) {
+             // A channel that became a heading hands focus to the nearest channel, under the same time.
+             let target = section == row
+-                ? store.indexPath(section: section, start: identity.start) ?? IndexPath(item: 0, section: section)
++                ? refocusTarget(in: section, start: identity.start)
+                 : target(in: section, at: anchor)
+             requestFocus(target)
+         }
+diff --git a/PigKit/Sources/GuideUI/GuideView.swift b/PigKit/Sources/GuideUI/GuideView.swift
+index b3f2f10d..9351fa76 100644
+--- a/PigKit/Sources/GuideUI/GuideView.swift
++++ b/PigKit/Sources/GuideUI/GuideView.swift
+@@ -297,7 +297,12 @@ package struct GuideView: View {
+                 scheduleRowsRefresh(after: .milliseconds(250))
+             }
+             // Build 33: a forward extension merged more programmes in place.
+-            .onChange(of: model.guideProgrammesVersion) { refreshRows() }
++            .onChange(of: model.guideProgrammesVersion) {
++                // #640: a jump's later pages, coalesced as the count's are; its first brings the day and is shown at once.
++                if model.guidePaging, rowsWindow == model.window, !rows.isEmpty {
++                    if rowsRefresh == nil { scheduleRowsRefresh(after: .milliseconds(400)) }
++                } else { refreshRows() }
++            }
+             .onChange(of: !app.hasPlayback) { _, closed in
+                 if closed, usesGridView { gridFocusRestore += 1; claimGridFocus() }
+             }
+@@ -855,6 +860,7 @@ package struct GuideView: View {
+             rows = filtered
+             rowsWindow = window
+             rowsVersion += 1
++            if rowsInput != input { scheduleRowsRefresh(after: .milliseconds(400)) } // a page that came meanwhile
+         }
+     }
+     /// `focusGrid`: Now moves focus into the new guide's grid;
+diff --git a/PigTVTests/GuideHeadingTests.swift b/PigTVTests/GuideHeadingTests.swift
+index 6fe99b3e..798facfe 100644
+--- a/PigTVTests/GuideHeadingTests.swift
++++ b/PigTVTests/GuideHeadingTests.swift
+@@ -57,6 +57,17 @@ final class GuideHeadingTests: XCTestCase {
+          divider("h2", "=== KIDS ==="), divider("h3", "••• JUNIOR •••"), ordinary("c"), divider("h4", "▼▼ RADIO ▼▼")]
+     }
+ 
++    /// #640: a jump's later page fills a row the viewer is on: focus went to the channel's tile.
++    func testARowWhoseProgrammesArriveKeepsTheFocusOnAProgramme() {
++        let (controller, window) = hostGrid([channel("a", "A", []), ordinary("b")])
++        defer { window.isHidden = true }
++        XCTAssertEqual(controller.refocusTarget(in: 0, start: -1).item, 1, "the placeholder")
++        controller.applyForTesting(rows: [ordinary("a"), ordinary("b")], revision: GuideGridRevision(programmes: 2, loadedAt: nil))
++        XCTAssertGreaterThan(controller.refocusTarget(in: 0, start: -1).item, 0)
++        XCTAssertEqual(controller.refocusTarget(in: 0, start: nil).item, 0, "the tile stays the tile")
++        XCTAssertEqual(controller.refocusTarget(in: 0, start: 1).item, 0, "a programme that has gone")
++    }
++
+     func testHeadingsAreSlimBandsAcrossTheGridThatNeverTakeFocus() throws {
+         let (controller, window) = hostGrid(headed)
+         defer { window.isHidden = true }
+diff --git a/PigTVTests/GuideLoadReviewTests.swift b/PigTVTests/GuideLoadReviewTests.swift
+index 537b7914..9b074d21 100644
+--- a/PigTVTests/GuideLoadReviewTests.swift
++++ b/PigTVTests/GuideLoadReviewTests.swift
+@@ -534,11 +534,11 @@ final class GuideLoadReviewTests: XCTestCase {
+             ReviewServer.failsVersion = !answers
+             let asked = ReviewServer.guideRequests
+             await m.refreshGuideIfStale()
+-            try await eventually { ReviewServer.guideRequests == asked + 3 }
++            try await eventually { ReviewServer.guideRequests == asked + 4 }
+             try await Task.sleep(for: .milliseconds(300))
+             await m.refreshGuideIfStale()
+             try await Task.sleep(for: .milliseconds(300))
+-            XCTAssertEqual(ReviewServer.guideRequests, asked + 3, "today's three pages, once")
++            XCTAssertEqual(ReviewServer.guideRequests, asked + 5, "today's three pages, once; the later day's stopped page at each pass")
+         }
+     }
+ 
+@@ -558,6 +558,146 @@ final class GuideLoadReviewTests: XCTestCase {
+         XCTAssertEqual(next.window, today)
+     }
+ 
++    // MARK: #640: a page that fails part-way
++
++    /// The channels after it stayed missing until Try again, or for four hours.
++    func testALoadThatStoppedCarriesOnAtTheNextPass() async throws {
++        BrowseModel.guidePageRetryDelaysOverride = []
++        let m = try model()
++        m.window = today
++        ReviewServer.failCursor = "500"
++        await m.loadGuide()
++        try await eventually { !m.guidePagingActive }
++        XCTAssertEqual(m.guide.count, 500)
++        ReviewServer.failCursor = nil
++        let asked = ReviewServer.guideRequests
++        await m.refreshGuideIfStale()
++        try await eventually { !m.guidePagingActive && !m.guideHasMore }
++        XCTAssertEqual(m.guide.count, 1250)
++        XCTAssertNil(m.guideError)
++        XCTAssertEqual(ReviewServer.guideRequests, asked + 2, "from the page that failed")
++        await m.refreshGuideIfStale()
++        XCTAssertEqual(ReviewServer.guideRequests, asked + 2, "whole: nothing more to ask")
++    }
++
++    /// Its cursor is a place in the guide it came from: a changed one is loaded again, behind the channels on screen.
++    func testAStoppedLoadOfAGuideThatChangedIsLoadedAgainWhole() async throws {
++        BrowseModel.guidePageRetryDelaysOverride = []
++        let m = try model()
++        m.window = today
++        ReviewServer.failCursor = "500"
++        await m.loadGuide()
++        try await eventually { !m.guidePagingActive }
++        ReviewServer.version = "review-2"
++        let asked = ReviewServer.guideRequests
++        await m.refreshGuideIfStale()
++        try await eventually { !m.guidePagingActive }
++        XCTAssertEqual(m.guide.count, 500, "the second stopped too: what was here stays")
++        ReviewServer.failCursor = nil
++        await m.refreshGuideIfStale()
++        try await eventually { !m.guidePagingActive && !m.guideHasMore }
++        XCTAssertEqual(ReviewServer.guideRequests, asked + 4, "two of the new guide's, the second failing; then its last two")
++        XCTAssertEqual(m.guide.count, 1250)
++        XCTAssertEqual(m.guideCacheVersion, "review-2")
++    }
++
++    /// Its reload can fail on the first page: still due at the next pass, not in four hours. So is a staged one's.
++    func testAReloadThatFailsAtOnceIsAskedForAgainAtTheNextPass() async throws {
++        BrowseModel.guidePageRetryDelaysOverride = []
++        let m = try model()
++        m.window = today
++        ReviewServer.failCursor = "500"
++        await m.loadGuide()
++        try await eventually { !m.guidePagingActive }
++        ReviewServer.version = "review-2"
++        ReviewServer.failFullPages = true
++        await m.refreshGuideIfStale()
++        try await eventually { !m.guidePagingActive }
++        XCTAssertEqual(m.guide.count, 500)
++        XCTAssertFalse(m.guideHasMore)
++        ReviewServer.failFullPages = false // page 1 comes, page 2 not; then the guide changes again
++        await m.refreshGuideIfStale()
++        try await eventually { !m.guidePagingActive }
++        XCTAssertTrue(m.guideHasMore)
++        ReviewServer.version = "review-3"
++        ReviewServer.failCursor = nil
++        let asked = ReviewServer.guideRequests
++        await m.refreshGuideIfStale()
++        try await eventually { !m.guidePagingActive && !m.guideHasMore }
++        XCTAssertEqual(m.guide.count, 1250)
++        XCTAssertEqual(ReviewServer.guideRequests, asked + 3, "the third guide's, whole: never pages of two")
++        XCTAssertEqual(m.guideCacheVersion, "review-3")
++    }
++
++    /// Back on today, a channel whose page is still to come keeps what is on now.
++    func testAJumpBackToTodayKnowsWhatIsOnNowBeforeEveryPageIsHere() async throws {
++        BrowseModel.guidePageRetryDelaysOverride = []
++        let m = try model()
++        m.window = today
++        await m.loadGuide()
++        try await eventually { !m.guidePagingActive && !m.guideHasMore }
++        let channel = m.asChannel(m.guide[1249])
++        try await jump(m, to: today.addingTimeInterval(27 * 3600))
++        ReviewServer.failCursor = "500"
++        await m.loadGuide(keepVisible: true, day: today)
++        try await eventually { !m.guidePagingActive }
++        XCTAssertNotNil(GuideNavigation.programme(in: m.programmes(for: channel), at: Date()))
++    }
++
++    /// A jump left the first page's 500 channels, and for good when the second failed.
++    func testAJumpNeverHasFewerChannelsThanBefore() async throws {
++        BrowseModel.guidePageRetryDelaysOverride = []
++        let m = try model()
++        m.window = today
++        await m.loadGuide()
++        try await eventually { !m.guidePagingActive && !m.guideHasMore }
++        let ids = m.guide.map(\.id), tomorrow = today.addingTimeInterval(27 * 3600)
++        ReviewServer.failCursor = "500"
++        await m.loadGuide(keepVisible: true, day: tomorrow)
++        XCTAssertEqual(m.guide.map(\.id), ids, "after its first page")
++        try await eventually { !m.guidePagingActive }
++        XCTAssertNotNil(m.guideError)
++        XCTAssertEqual(m.window, tomorrow)
++        XCTAssertEqual(m.guide.map(\.id), ids)
++        XCTAssertEqual(m.guide.last?.programmes, [], "never the old day's under the new one")
++        ReviewServer.failCursor = "1000"
++        await m.refreshGuideIfStale()
++        try await eventually { !m.guidePagingActive }
++        XCTAssertEqual(m.guide.map(\.id), ids, "the second page in its place")
++        XCTAssertEqual(m.guide.dropFirst(999).first?.programmes.isEmpty, false)
++        ReviewServer.failCursor = nil
++        let told = m.guideProgrammesVersion
++        await m.refreshGuideIfStale()
++        try await eventually { !m.guidePagingActive && !m.guideHasMore }
++        XCTAssertEqual(m.guide.map(\.id), ids)
++        XCTAssertEqual(m.guide.last?.programmes, ProductionGuideFixture.channels(count: 1250, window: tomorrow)[1249].programmes)
++        XCTAssertGreaterThan(m.guideProgrammesVersion, told, "the same channels: the Guide is told")
++    }
++
++    /// The saved guide a launch opens with stays whole until the new one is.
++    func testALaunchWithASavedGuideNeverHasFewerChannels() async throws {
++        BrowseModel.guidePageRetryDelaysOverride = []
++        let first = try model()
++        first.window = today
++        await first.loadGuide()
++        try await eventually { !first.guidePagingActive && !first.guideHasMore }
++        try await eventually(60) { !((try? FileManager.default.contentsOfDirectory(at: self.cacheDirectory, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }.isEmpty }
++        ReviewServer.version = "review-2"
++        ReviewServer.failCursor = "500"
++        let m = try model()
++        await m.loadInitialGuide()
++        XCTAssertEqual(m.guide.count, 1250)
++        try await eventually { !m.guidePagingActive }
++        XCTAssertNotNil(m.guideError)
++        XCTAssertEqual(m.guide.count, 1250, "the new guide's second page failed")
++        ReviewServer.failCursor = nil
++        await m.refreshGuideIfStale()
++        try await eventually { !m.guidePagingActive && !m.guideHasMore }
++        XCTAssertEqual(m.guide.count, 1250)
++        XCTAssertFalse(m.fromCache)
++        XCTAssertEqual(m.guideCacheVersion, "review-2")
++    }
++
+     /// The Top Shelf's card logos during the launch's small first page: a favourite with a different logo from its preview
+     /// row draws its own (the snapshot already uses its own slots). Fails on 386 (the preview row's logo).
+     func testTopShelfLogosNeverComeFromTheSmallFirstPage() async throws {
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 14aa8148..3dcfa9cf 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -269,7 +269,9 @@ controls are not used for live play.
+   memoisation would otherwise never notice. A failed guide page (initial load or an extension) is retried with backoff
+   (`GuideNavigation.guidePageRetryDelays`, 8 s then 12 s — 3 attempts across ~20 s) before it surfaces; the error banner's
+   Retry (`BrowseModel.retryGuide`) resumes from `guideCursor` — wherever paging stopped — instead of
+-  restarting the whole guide. The on-disk guide cache is unchanged (`saveCache` still runs once, right when the initial
++  restarting the whole guide; so does the app's next freshness pass (#640; a guide that changed since is loaded again whole).
++  A jump keeps the channels still to come at the foot, empty, and a launch keeps its saved guide until the new one is whole.
++  The on-disk guide cache is unchanged (`saveCache` still runs once, right when the initial
+   load's paging finishes, before any extension, so it stays about one day; never for a later day). While the rows are a
+   later day's (a jump), `GuideData` keeps today's programmes apart and reads them again when they age (#639): the player and its Record ask `programmes(for:)`
+   or `programmesNow(on:of:)`, never a row's own list. Measured on 1 000 channels (offline fixture,
+-- 
+2.43.0
+
