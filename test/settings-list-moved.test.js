@@ -53,6 +53,7 @@ beforeEach(async () => {
     await syncWith(BASE);
     const d = sqlite.getDb();
     d.prepare('UPDATE playlist_items SET is_hidden = 0').run();
+    d.prepare('UPDATE categories SET is_hidden = 0').run();
     d.prepare('DELETE FROM hidden_channels').run();
 });
 after(() => {
@@ -151,6 +152,8 @@ test('Manage content: a line that is gone is never taken for the one left at its
         await manager.saveContentChanges();
         assert.deepEqual(hidden(), []);
         assert.match(context.toasts.at(-1)[0], /changed its channel list/);
+        await manager.saveContentChanges();
+        assert.deepEqual(hidden(), [], 'nor by a second press');
     }
 });
 
@@ -361,4 +364,21 @@ test('Undo after a save that was declined, or refused for a changed list, on its
     await refused.manager.saveContentChanges();
     await refused.manager.undoLastSave();
     assert.deepEqual(hidden(), NAMES);
+});
+
+test('Undo does nothing while the list could not be read, and works once it is', async () => {
+    const { context, manager, tick } = await manageContent();
+    tick('Delta', false);
+    await manager.saveContentChanges();
+    tick('Delta', true);
+    tick('Bravo', false);
+    failOnce(context.API.channels, 'bulkHide', Object.assign(new Error('changed'), { status: 409, code: 'channel-list-changed' }));
+    failOnce(context.API.sources, 'catalogue', new TypeError('Failed to fetch'));
+    await manager.saveContentChanges(); // Delta was shown, Bravo refused, and the list not read
+    await manager.undoLastSave();
+    assert.deepEqual(hidden(), []);
+    await manager.saveContentChanges();
+    assert.deepEqual(hidden(), ['Bravo']);
+    await manager.undoLastSave();
+    assert.deepEqual(hidden(), ['Delta']);
 });
