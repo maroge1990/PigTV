@@ -494,3 +494,53 @@ test('late in a game, a home channel listed for the build-up alone is not taken 
     sportsEvents.reset();
     assert.equal((await onPage({ id: G(64), league: 'EPL', start: at, status: 'live', competitors: [side('Arsenal'), side('Sunderland')] }))[0], 'Mystery Event 4K');
 });
+
+test('a channel in another language than its country\'s own is no home broadcast, to watch or to record', async () => {
+    fresh();
+    const now = Date.now(), at = now + 3 * H, id = 'espn:football/nfl:70';
+    prefs.setFollows(user.id, { sports: [{ sport: 'American football', leagues: ['NFL'], teams: [] }] });
+    channel(20, 'US: FOX DEPORTES HD', 'FoxDeportes.us');
+    channel(21, 'US: FOX', 'fox.us');
+    const show = (tvg, from) => d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES (?, ?, ?, ?, 'NFL: Los Angeles Rams at Seattle Seahawks', '["Sport","American Football"]', 8, null)`)
+        .run(tvg, source.id, from, at + 4 * H);
+    game(70, at, 'Seattle Seahawks', 'Los Angeles Rams', 'NFL', 'football/nfl');
+    d.prepare("INSERT INTO recording_rules (kind, match, enabled, created_by, created_at) VALUES ('sport', 'NFL', 1, ?, 1)").run(user.id);
+    show('FoxDeportes.us', at - 30 * M);
+    show('skysportsmainevent.uk', at); // nearest kick-off, so what a rule books first
+    await pass();
+    assert.deepEqual(booked(id), ['Sky Sports Main Event UHD'], 'Spanish only: no preference');
+    const order = async () => { sportsEvents.reset(); return (await sportsEvents.eventsFor({ reach: true, now })).events.find(e => /Seahawks/.test(e.title)).channels.map(c => c.name); };
+    assert.equal((await order())[0], 'Sky Sports Main Event UHD');
+    show('fox.us', at - 20 * M);
+    await pass();
+    assert.deepEqual(booked(id), ['US: FOX'], 'the English one is the home broadcast');
+    assert.equal((await order())[0], 'US: FOX');
+});
+
+test('a rule\'s booking made on a Spanish channel before that was read keeps its place when it leaves it', async () => {
+    channel(22, 'FOX DEPORTES 2 HD', 'foxdeportes2', 'us'); // its country from its group alone
+    for (const [n, tvg, name, host, guest] of [[71, 'FoxDeportes.us', 'US: FOX DEPORTES HD', 'Chicago Bears', 'Green Bay Packers'],
+        [72, 'foxdeportes2', 'FOX DEPORTES 2 HD', 'Dallas Cowboys', 'New York Giants']]) {
+        fresh();
+        const at = KICK + (n - 11) * H, id = `espn:football/nfl:${n}`;
+        game(n, at, host, guest, 'NFL', 'football/nfl');
+        const show = (tvg, from) => d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES (?, ?, ?, ?, ?, '["Sport","Football"]', 8, null)`)
+            .run(tvg, source.id, from, at + 4 * H, `NFL: ${guest} at ${host}`);
+        show(tvg, at - 30 * M);
+        await pass();
+        assert.deepEqual(booked(id), [name], 'all there is');
+        const was = scheduled.listUpcoming().find(s => s.sport_game_id === id);
+        film(at + H, at + 4 * H, was.created_at + 1);
+        show('skysportsmainevent.uk', at); // nearest kick-off: what the rule wants without a home broadcast
+        await pass();
+        const is = scheduled.listUpcoming().find(s => s.sport_game_id === id);
+        assert.deepEqual([is.channel_name, is.id, is.created_at, lost()], ['Sky Sports Main Event UHD', was.id, was.created_at, ['A film']]);
+    }
+});
+
+test('which names and guide ids say another language', () => {
+    for (const [name, tvg] of [['US: Telemundo 47', null], ['US| NBC UNIVERSO', null], ['US: Univisión', null], ['UniMás HD', null], ['TUDN', 'tudn.us'], ['CBS Sports en Español', null], ['US: FOX', 'FoxDeportes.us'],
+        ['beIN Sports Ñ', null], ['ESPNÑ', null], ['US: FOX SAP', null], ['US: FOX [ES]', null], ['TUDNxtra', null], ['US: Azteca America', null], ['US: AZTECA 54', null], ['US: ESPN (ESP)', null], ['MLB Network [Spanish]', null], ['CA: RDS 2', null], ['CA: TVA Sports', null], ['BBC ALBA', null]]) assert.equal(home.otherLanguage(name, tvg), true, name);
+    for (const [name, tvg] of [['US: FOX', 'fox.us'], ['NCAA Aztec Athletics', null], ['US: ESPN HD', 'espn.us'], ['US: ESPNU', null], ['Universal Sports', null], ['Sky Sports Main Event', 'skysportsmainevent.uk'], ['CA: TSN 1', null], ['US: NFL Network', null], ['Platinum Sports', null], ['ESPN 2', '']])
+        assert.equal(home.otherLanguage(name, tvg), false, name);
+});

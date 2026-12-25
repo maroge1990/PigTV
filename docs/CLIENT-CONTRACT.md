@@ -352,7 +352,7 @@ work is in `docs/architecture/sports.md` › Recognition; the shape the client r
   - `live`: on now. `quality`: `"UHD"` | `"FHD"` | `"HD"` | `"SD"` | null from the channel name (C-X's rule; `"FHD"` since
     #265, an older client reads it as no label).
   - `channels`: best first (quality UHD, FHD, HD, untagged, SD; health ok, favourite, guide order). `channels[0]` plays through the ordinary resolve.
-    Since D-101 a home broadcast in HD or better comes before all of these: a channel of the country the competition is played in, where
+    Since D-101 a home broadcast in HD or better comes before all of these: a channel of the country the competition is played in and in its language, where
     both are known (order only, no new field), listed at most 45 min after the event's first and past the middle of the longest. Cards and pages (C-O/C-R, C-Q, C-S, C-T) join a
     game's listings and put its home broadcast first by the game's own start, as rules do; while the game is on air, a channel that
     has it goes before one still to begin, and a listing that has ended goes last. Clients keep the server's order.
