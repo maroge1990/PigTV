@@ -486,6 +486,8 @@ router.get('/:key', async (req, res) => {
 
         const on = req.query.on;
         if (on !== undefined && on !== 'light') return res.status(400).json({ error: 'on must be light' });
+        // An address blanked by relistLogos (db/sqlite.mts) may be a dark logo: say so rather than answer it as the light one.
+        if (on === 'light' && !row.url) return res.status(502).json({ error: 'Could not fetch logo' });
         const light = on === 'light' ? logoCache.lightLogoUrl(row.url) : null;
         if (light) {
             logoCache.registerLogo(light);
