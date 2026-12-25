@@ -99,7 +99,8 @@ export function keysByRow(db: Db, sourceId: number): Map<string, string> {
  *
  * Lines of one group can share an address (heading lines with a made-up one), and only their order tells their keys apart.
  * So the `name` the page shows decides among them. Only the page knows what it saw at that address: another name at the key
- * is a rename when it saw one line there (`lines`), and a name found elsewhere is the line when it saw one so named (`copies`).
+ * is a rename when it saw one line there (`lines`), and a name found elsewhere is the line when it saw one so named (`copies`);
+ * of several copies one is taken only while all are there.
  */
 export function finder(db: Db): (sourceId: number, categoryId: unknown, key: string, seen?: { name?: unknown; lines?: unknown; copies?: unknown }) => string | null {
     const at = (category: unknown, key: string) => `${category ?? ''}\u0000${key}`;
@@ -115,10 +116,11 @@ export function finder(db: Db): (sourceId: number, categoryId: unknown, key: str
             }
         }
         const row = list.byKey.get(at(categoryId, key));
-        if (row && (typeof name !== 'string' || row.name === name)) return row.item_id;
+        if (row && (typeof name !== 'string' || (row.name === name && copies === 1))) return row.item_id;
         const rows = list.sharing.get(at(categoryId, row ? row.identity : key.replace(/#\d+$/, ''))) ?? [];
         const named = rows.filter(r => r.name === name);
-        if (named[0] && named.length === 1 && copies === 1) return named[0].item_id;
+        if (typeof copies === 'number' && copies > 1) return row && row.name === name && named.length >= copies ? row.item_id : null; // which copy went is not known
+        if (named[0] && named.length === 1) return named[0].item_id;
         return row && rows.length === 1 && lines === 1 ? row.item_id : null;
     };
 }

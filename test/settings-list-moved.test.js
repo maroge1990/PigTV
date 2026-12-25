@@ -92,7 +92,7 @@ async function manageContent() {
     return { ...p, manager, tick };
 }
 const hidden = () => sqlite.getDb().prepare(`SELECT name FROM playlist_items WHERE source_id = ? AND is_hidden = 1 ORDER BY sort_order`).all(source.id).map(r => r.name);
-const pending = (manager) => [...manager.unsavedTicks()].length;
+const pending = (manager) => manager.treeData.groups.flatMap(g => g.items).filter(i => manager.hiddenSet.has(`channel:${i.id}`) !== manager.originalHiddenSet.has(`channel:${i.id}`)).length;
 
 test('Manage content hides the channel that was unticked, wherever the list has it now, and Undo shows it again', async () => {
     const { manager, tick } = await manageContent();
@@ -142,6 +142,7 @@ test('Manage content: of the headings that share an address, the one that was un
 test('Manage content: a line that is gone is never taken for the one left at its address, nor for its last copy', async () => {
     for (const [list, left, name, nth] of [
         [[['## ONE ##', 'News', null], ['## TWO ##', 'News', null]], 1, '## ONE ##', 0],
+        [[['Alpha', 'News', 101], ['Alpha', 'News', 101]], 1, 'Alpha', 0],
         [[['Alpha', 'News', 101], ['Alpha', 'News', 101]], 1, 'Alpha', 1]]) {
         await syncWith([...list, ['Bravo', 'News', 102]]);
         const { context, manager, tick } = await manageContent();
@@ -309,4 +310,55 @@ test('EPG matching and Channel numbers take a channel whose id is the providerâ€
     assert.equal(listedNow(db, { sourceId: 1, id: 'x-9', name: 'Old name' }), 'x-9');
     row.item_id = 'pos_9';
     assert.equal(listedNow(db, { sourceId: 1, id: 'pos_9', name: 'Old name' }), null);
+});
+
+test('a refused save keeps the tick of a heading that has its address to itself now, and of one that shares it now', async () => {
+    const heading = (name) => [name, 'News', null];
+    await syncWith([heading('## ONE ##'), heading('## TWO ##'), ...BASE]);
+    const { manager, tick } = await manageContent();
+    await syncWith([heading('## TWO ##'), ...BASE]);
+    for (const name of ['## ONE ##', '## TWO ##', 'Echo']) tick(name, false);
+    await manager.saveContentChanges();
+    assert.deepEqual(hidden(), []);
+    await manager.saveContentChanges();
+    assert.deepEqual(hidden(), ['## TWO ##', 'Echo']);
+    tick('## TWO ##', true);
+    tick('Alpha', false);
+    await syncWith([heading('## NEW ##'), heading('## TWO ##'), ...BASE.slice(1)]);
+    await manager.saveContentChanges(); // Alpha is gone
+    await manager.saveContentChanges();
+    assert.equal(hidden().includes('## TWO ##'), false);
+});
+
+// Undo of a save finished later goes back to before it began, by whatever way it was finished, and leaves what came since.
+const failOnce = (api, name, error) => { const real = api[name]; api[name] = async () => { api[name] = real; throw error; }; };
+
+test('Undo leaves a group the provider added since the save as it is: hidden', async () => {
+    const { manager } = await halfSaved((api) => failOnce(api, 'bulkHide', new TypeError('Failed to fetch')));
+    await syncWith([...BASE, ['Brand New', 'Extra', 300]]);
+    assert.deepEqual(hidden(), ['Brand New']);
+    await manager.saveContentChanges();
+    await manager.undoLastSave();
+    assert.deepEqual(hidden(), [...NAMES, 'Brand New']);
+});
+
+test('Undo after a save that was declined, or refused for a changed list, on its second go', async () => {
+    const declined = await halfSaved((api) => failOnce(api, 'bulkHide', new TypeError('Failed to fetch')));
+    const { manager, context } = declined;
+    const counts = manager.pendingCounts;
+    manager.pendingCounts = function () { return { ...counts.call(this), hide: 51 }; };
+    context.confirm = () => false;
+    await manager.saveContentChanges();
+    assert.deepEqual(hidden(), []);
+    context.confirm = () => true;
+    await manager.saveContentChanges();
+    assert.deepEqual(hidden(), ['Alpha', 'Charlie', 'Delta', 'Echo']);
+    await manager.undoLastSave();
+    assert.deepEqual(hidden(), NAMES);
+
+    sqlite.getDb().prepare('UPDATE playlist_items SET is_hidden = 0').run();
+    const refused = await halfSaved((api) => failOnce(api, 'bulkHide', Object.assign(new Error('changed'), { status: 409, code: 'channel-list-changed' })));
+    await refused.manager.saveContentChanges();
+    await refused.manager.undoLastSave();
+    assert.deepEqual(hidden(), NAMES);
 });
