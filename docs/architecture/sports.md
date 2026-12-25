@@ -39,7 +39,8 @@ no game) > `event` (a match-up "A v/vs/at/@/x B", or a session: practice 1–3, 
 same kind + canonical league + overlapping times + the same game: teams in either order (one name's words within the other's,
 single letters as initials, "FRE"/"BRL" by their letters in order), or the same session and a compatible grand prix location;
 a teamless session ("AFL Grand Final 2026") joins the one overlapping match-up of its league; a plain broadcast title ("AFL
-Premiership Football") adds its channel only when exactly one event of that league/kind overlaps (not its times);
+Premiership Football") adds its title only when exactly one event of that league/kind overlaps (not its times, and since #482 its
+channel not to a match: `general`, for the Guide's live marks alone); two Grands Prix at once stay two, though one is named by its country (#483);
 several candidates make a show (0297). With none, category/sport-channel recognition remains an event, while
 keyword-only recognition becomes a show (0301). MLB broadcasts include `World Series`, `Game N`, `Postseason` and bare `MLB` (0294);
 "World Series" alone is not a league alias, and recaps such as "World Series in 30" stay shows. French `c.` is also a

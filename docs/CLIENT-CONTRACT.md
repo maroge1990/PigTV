@@ -388,6 +388,8 @@ work is in `docs/architecture/sports.md` › Recognition; the shape the client r
     stay shows. Since 0301, with no overlapping named event, generic titles recognised by an EPG sport category
     or sport-marked channel retain event status; keyword-only titles still become shows. Multiple overlapping
     candidates still make a show. Recaps stay shows. Shape unchanged.
+  - Since 4.31.0 (#482) `channels` leaves out one whose own listing names neither team of a match, only the broadcast
+    ("Big Bash League"): its title stays in `aliases`, it is no way to watch or record the match.
   - Since 0293, Cricket format titles and match-ups on Cricket channels are recognised when Cricket is followed.
     Since 0296, day-one and later-day Test blocks are live when overlapping the inferred daily playing window
     (first ball minus 30 min pre-play grace through first ball +8 h), or with the guide's live flag during the
