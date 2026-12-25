@@ -242,19 +242,22 @@ async function unplayed(parts: Part[], mp4: string, signal: Signal = null, { ali
     const found: string[] = [];
     const first = parts.find(p => p.video)?.video;
     const until = Date.now() + limits.allMs;
-    for (const part of parts) {
-        const where = `from ${clock(part.startSec)} to ${clock(part.startSec + part.seconds)}`;
+    // ffmpeg plays AC-3 and E-AC-3, or other channels, from one track; a player that goes by the track's description may not.
+    // The description is that of the first sound there is, which need not be the first part's.
+    const described = parts.find(p => p.audio);
+    const other = (part: Part): boolean => !alike && media.isDolby(described?.audio ?? null) && media.isDolby(part.audio) && part.sound !== described!.sound;
+    const span = (part: Part): string => `from ${clock(part.startSec)} to ${clock(part.startSec + part.seconds)}`;
+    for (const [i, part] of parts.entries()) {
         const lost: Kind[] = [], unsure: Kind[] = [];
         for (const kind of ['picture', 'sound'] as const) {
             const answer = await plays(part, kind, mp4, signal, until, part.video !== first);
-            if (answer === 'out of time') return [...found, `not checked from ${clock(part.startSec)} on`].join('; ');
-            // ffmpeg plays AC-3 and E-AC-3, or other channels, from one track; a player that goes by the track's description may not.
-            const other = !alike && kind === 'sound' && media.isDolby(parts[0]!.audio) && media.isDolby(part.audio) && part.sound !== parts[0]!.sound;
+            // What the formats alone say is said of the parts not checked too.
+            if (answer === 'out of time') return [...found, ...parts.slice(i).filter(other).map(p => `perhaps no sound ${span(p)}`), `not checked from ${clock(part.startSec)} on`].join('; ');
             if (answer === 'lost') lost.push(kind);
-            else if (answer === 'unsure' || other) unsure.push(kind);
+            else if (answer === 'unsure' || (kind === 'sound' && other(part))) unsure.push(kind);
         }
-        if (lost.length) found.push(`no ${lost.join(' or ')} ${where}`);
-        if (unsure.length) found.push(`perhaps no ${unsure.join(' or ')} ${where}`);
+        if (lost.length) found.push(`no ${lost.join(' or ')} ${span(part)}`);
+        if (unsure.length) found.push(`perhaps no ${unsure.join(' or ')} ${span(part)}`);
     }
     return found.length ? found.join('; ') : null;
 }

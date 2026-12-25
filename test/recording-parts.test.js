@@ -576,6 +576,22 @@ test('Dolby with other channels that could not be put in one format: the row say
     await engine.deleteRecording(id);
 });
 
+test('the warning about Dolby sound with other channels stays when the checks run out of time, and when the first part has no sound', { skip }, async () => {
+    const p = (startSec, channels) => ({ list: 'unused', startSec, seconds: 12, video: 'h264', audio: channels && 'ac3', sound: channels ? `ac3 ${channels} channels 48000 Hz` : '' });
+    const was = parts.limits.allMs;
+    try {
+        parts.limits.allMs = 0;
+        assert.equal(await parts.unplayed([p(0, 6), p(12, 2)], 'unused'), 'perhaps no sound from 0:00:12 to 0:00:24; not checked from 0:00:00 on');
+        assert.equal(await parts.unplayed([p(0, 0), p(12, 6), p(24, 2)], 'unused'), 'perhaps no sound from 0:00:24 to 0:00:36; not checked from 0:00:00 on');
+    } finally { parts.limits.allMs = was; }
+    // An MP4 that plays sound all through: only the formats say that the later Dolby may be missing elsewhere.
+    const { id, workDir } = captured([source('h264'), source('h264+ac3'), source('h264+ac3', { channels: 2 })]);
+    const mp4 = path.join(workDir, 'made.mp4');
+    ff(['-i', segments.stitchArchive(workDir).file, '-f', 'lavfi', '-i', 'sine=frequency=500:sample_rate=48000', '-t', '36', '-map', '0:v:0', '-map', '1:a', '-c:v', 'copy', '-c:a', 'ac3', '-ac', '6', mp4]);
+    assert.equal(await parts.unplayed(await parts.partsOf(workDir), mp4), 'perhaps no sound from 0:00:24 to 0:00:36');
+    await engine.deleteRecording(id);
+});
+
 test('#555: a .ts is not given a name whose MP4s would be another recording\'s', { skip }, async () => {
     const real = media.nativeTools.duration;
     try {
