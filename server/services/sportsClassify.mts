@@ -980,9 +980,6 @@ function espnWhen(ms: number, tz?: string): string {
 
 /** Does any of a fixture team's alias "sides" (parseSide of its displayName/shortDisplayName/…) match this airing side? */
 const aliasHit = (aliases: Side[], side: Side) => aliases.some(alias => teamMatch(side, alias) || clubNameMatch(side, alias));
-/** The fixture's two teams (each already an array of alias-sides) against the airing's pair, either order. */
-const fixtureTeamsMatch = (aliasesA: Side[], aliasesB: Side[], teams: Pair) =>
-    (aliasHit(aliasesA, teams[0]) && aliasHit(aliasesB, teams[1])) || (aliasHit(aliasesA, teams[1]) && aliasHit(aliasesB, teams[0]));
 /** #22: the same name, word for word (in any order): "South Africa" is ESPN's "South Africa", "RSA" its alias "RSA". */
 const sortedWords = new WeakMap<string[], string>(); // a league's names are asked again for every airing; a side's words never change
 function sideWords(side: Side): string {
@@ -1086,12 +1083,16 @@ function fixtureVerdict(a: Airing, leagueData: LeagueFixtures | null | undefined
         const known = p.teams.map(side => roster.filter(t => aliasExact(t.aliases, side))).filter(teams => teams.length);
         const plays = (f: Fixture, teams: typeof roster) => f.teamsAliases!.some((side, i) => teams.some(t => (t.id !== null && t.id === f.teamIds?.[i])
             || t.aliases.some(alias => aliasExact(side, alias))));
-        const candidates = (leagueData.fixtures || []).filter(f => f.teamsAliases && fixtureTeamsMatch(f.teamsAliases[0]!, f.teamsAliases[1]!, p.teams!)
-            && known.every(teams => plays(f, teams)));
+        // #504: and whatever the fixture calls it, when the two names have no word in common
+        const isTeam = (f: Fixture, i: number, side: Side): boolean => typeof f.teamIds?.[i] === 'string'
+            && roster.some(t => t.id === f.teamIds![i] && aliasExact(t.aliases, side));
+        const pairs = (f: Fixture, hit: (aliases: Side[], side: Side) => boolean): boolean => [p.teams!, [p.teams![1], p.teams![0]]].some(teams =>
+            f.teamsAliases!.every((aliases, i) => hit(aliases, teams[i]!) || isTeam(f, i, teams[i]!)));
+        const candidates = (leagueData.fixtures || []).filter(f => f.teamsAliases && pairs(f, aliasHit) && known.every(teams => plays(f, teams)));
         if (candidates.length) {
             // #22: a fixture naming both teams exactly beats a nearer one that only matches loosely (an abbreviation by
             // its letters, a name inside a longer one: South Australia v Western Australia for South Africa v Australia).
-            const exact = candidates.filter(f => fixtureTeamsExact(f.teamsAliases![0]!, f.teamsAliases![1]!, p.teams!));
+            const exact = candidates.filter(f => pairs(f, aliasExact));
             const pool = exact.length ? exact : candidates;
             const best = pool.reduce((b, c) => (Math.abs(c.start - a.start) < Math.abs(b.start - a.start) ? c : b));
             return fixtureLiveVerdict(a, best, 'game');

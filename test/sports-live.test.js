@@ -557,3 +557,15 @@ test('a club the roster and the fixture name differently is one team by its ESPN
     assert.deepEqual([read(data('167')).live, read(data('167')).absence], [false, undefined], 'the game two days ago: a repeat, whatever the flag');
     assert.equal(read(data('999')).absence, true, 'another club: not that game');
 });
+
+// #504
+test('a club ESPN\'s fixture gives a name with no word of the guide\'s is that team by its id; another club\'s fixture is not', () => {
+    const side = (...names) => names.map(n => classify.parseSide(n)), at = Date.parse('2026-12-22T20:00Z');
+    const data = id => ({ fixtures: [{ start: at - 48 * H, end: null, teamIds: ['160', id], teamsAliases: [side('Paris Saint-Germain'), side('Internazionale')] }],
+        teamsAliases: [side('Milan Nerazzurri', 'Nerazzurri'), side('Paris Saint-Germain')], teamIds: ['110', '160'], coverage: { from: at - 72 * H, to: at + 72 * H, at } });
+    const read = (id, title = 'Nerazzurri v Paris Saint-Germain') => classify.fixtureVerdict(airing(title, at, { league: 'Champions League', flags: FLAGS.LIVE }), data(id), at);
+    assert.deepEqual([read('110').live, read('110').absence], [false, undefined], 'the game two days ago: a repeat, whatever the flag');
+    assert.equal(read('999').absence, true, 'another club\'s');
+    assert.equal(read(null).absence, true, 'no id to go by');
+    assert.equal(read('110', 'Nerazzurri v Marseille'), null, 'one side is not the game');
+});
