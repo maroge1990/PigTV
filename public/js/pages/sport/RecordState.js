@@ -22,7 +22,8 @@ Object.assign(SportsPage.prototype, {
             const made = await API.recordings.schedule({ sourceId: Number(c.sourceId), channelItemId: c.id, ...(c.stableId ? { stableId: c.stableId } : {}), channelName: c.name,
                 title: g.title, programStart: ev.start, programEnd: ev.end, gameId: g.id });
             const clash = Array.isArray(made?.conflictsWith) && made.conflictsWith.length;
-            UI.toast(SportsPage.already(made) || (clash ? `Set to record. It clashes with ${made.conflictsWith.map(x => x.title || x).join(', ')}.` : `Set to record: ${g.title}.`));
+            const said = SportsPage.already(made) || (clash ? `Set to record. It clashes with ${made.conflictsWith.map(x => x.title || x).join(', ')}.` : '');
+            if (said) UI.toast(said); // #682: a plain success says nothing
             await this.refresh(); // then the game says so itself
         } catch (err) {
             // #347 (C-M): refused as still being cancelled: said so, and the card's next answer shows Cancelling…
@@ -43,7 +44,7 @@ Object.assign(SportsPage.prototype, {
         const g = this.game(id);
         if (!g) return;
         try {
-            if (cancel) { await API.recordings.deleteRule(g.recordWhenListed.ruleId); UI.toast(`${g.title} won’t be recorded.`); }
+            if (cancel) { await API.recordings.deleteRule(g.recordWhenListed.ruleId); }
             else { await API.recordings.addRule({ kind: 'game', gameId: g.id }); UI.toast(`${g.title} records when the TV Guide lists it.`); }
             this.refresh();
             this.loadWaiting();

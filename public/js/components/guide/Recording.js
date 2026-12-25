@@ -126,10 +126,7 @@ Object.assign(EpgGuide.prototype, {
 
             // #12: a clash is said now, not discovered when a recording waits or is missed.
             const clashes = Array.isArray(made?.conflictsWith) ? made.conflictsWith.length : 0;
-            const message = clashes
-                ? `Recording scheduled: ${data.title}. It clashes with ${clashes} other recording${clashes === 1 ? '' : 's'} (see Recordings): one will wait or be missed.`
-                : `Recording scheduled: ${data.title}`;
-            UI.toast(message);
+            if (clashes) UI.toast(`Recording scheduled: ${data.title}. It clashes with ${clashes} other recording${clashes === 1 ? '' : 's'} (see Recordings): one will wait or be missed.`);
             return true;
         } catch (err) {
             console.error('Failed to schedule recording:', err);

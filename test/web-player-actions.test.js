@@ -97,7 +97,7 @@ test('the Favourite button shows the channel\'s state when it starts playing', a
     assert.equal(h.$('btn-favourite').getAttribute('aria-pressed'), 'true');
 });
 
-test('Record schedules the programme on air now with the Guide\'s call (default buffers), and says so', async () => {
+test('Record schedules the programme on air now with the Guide\'s call (default buffers), and says nothing', async () => {
     const now = Date.now();
     const footy = { title: 'Footy', description: 'Round 1', startMs: now - 600000, stopMs: now + 3000000 };
     const h = await harness({ programme: footy });
@@ -109,7 +109,7 @@ test('Record schedules the programme on air now with the Guide\'s call (default 
         sourceId: 1, channelItemId: '7', stableId: 's7', channelName: 'Seven News', channelLogo: 'https://logos.example/7.png',
         title: 'Footy', description: 'Round 1', programStart: footy.startMs, programEnd: footy.stopMs
     });
-    assert.equal(h.notice().textContent, 'Recording scheduled: Footy');
+    assert.equal(h.notice()?.textContent || '', '', '#682: a plain success says nothing');
 });
 
 test('Record says a clash at once, an error in the server\'s words, and that there is nothing to record with no guide', async () => {
@@ -355,4 +355,19 @@ test('rewound into the programme before, Record is off and says why (Mark, 22 De
     h.$('btn-record').click();
     await h.clock.flush();
     assert.equal(h.scheduled[0].title, 'Footy');
+});
+
+test('#682: a Record that works after one that failed leaves no failure line behind', async () => {
+    const now = Date.now();
+    const footy = { title: 'Footy', startMs: now - 1000, stopMs: now + 1000000 };
+    let fail = true;
+    const h = await harness({ programme: footy, schedule: () => { if (fail) throw Object.assign(new Error('The recordings folder is full.'), { status: 400 }); return { id: 3 }; } });
+    await h.player.play(SEVEN, null);
+    h.$('btn-record').click();
+    await h.clock.flush();
+    assert.equal(h.notice().classList.contains('hidden'), false);
+    fail = false;
+    h.$('btn-record').click();
+    await h.clock.flush();
+    assert.equal(h.notice().classList.contains('hidden'), true);
 });

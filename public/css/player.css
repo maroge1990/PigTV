@@ -930,7 +930,7 @@ button.pl-pill:hover {
   }
 }
 
-/* What a player action did ("Added to favourites", "Recording scheduled: …"): inside the player, so it shows in
+/* What a player action did ("Added to favourites", "Could not schedule the recording."): inside the player, so it shows in
    fullscreen too, above the bottom controls. */
 .player-notice {
   position: absolute;
