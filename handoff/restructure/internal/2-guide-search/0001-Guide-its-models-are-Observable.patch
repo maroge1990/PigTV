@@ -1,0 +1,260 @@
+From b2d4af0d5151687f98677a9e8b300fb9a0c17c50 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:30:17 +0000
+Subject: [PATCH 1/4] Guide: its models are @Observable
+
+The categories' model, the grid's focus and the Guide's clock move from ObservableObject to @Observable. Nothing on screen
+changes.
+
+The page never followed the focus or the clock (#360): now that any body reading them would, only the panel reads the focus
+(a test holds that), the grid reports it without reading it back, and the time is read inside the clock's readers alone.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTpmYCJLvrmHtSpA3m
+---
+ .../GuideCore/GuideCategories+GuideCore.swift | 26 +++++------
+ PigKit/Sources/GuideUI/GuideCategories.swift  |  4 +-
+ PigKit/Sources/GuideUI/GuidePadViews.swift    |  4 +-
+ PigKit/Sources/GuideUI/GuideView.swift        | 44 ++++++++++++-------
+ PigTVTests/GuideDayStripTests.swift           | 11 +++++
+ PigTVTests/SourceShapeTests.swift             |  3 --
+ 6 files changed, 55 insertions(+), 37 deletions(-)
+
+diff --git a/PigKit/Sources/GuideCore/GuideCategories+GuideCore.swift b/PigKit/Sources/GuideCore/GuideCategories+GuideCore.swift
+index 15068d92..452e8eaf 100644
+--- a/PigKit/Sources/GuideCore/GuideCategories+GuideCore.swift
++++ b/PigKit/Sources/GuideCore/GuideCategories+GuideCore.swift
+@@ -1,4 +1,4 @@
+-import Combine
++import Observation
+ import SwiftUI
+ import PigBase
+ import SportCore
+@@ -69,28 +69,28 @@ nonisolated package struct GuideCategoriesBody: Encodable, Equatable, Sendable {
+ 
+ /// Settings › TV Guide › Categories: the account's categories (`library/categories?all=1`), changed at once and saved in
+ /// the order made (each save the whole list). A failed save puts back the list the server last confirmed, then reads it.
+-@MainActor
+-final package class GuideCategoriesModel: ObservableObject {
++@MainActor @Observable
++final package class GuideCategoriesModel {
+     /// Every category, shown ones first; nil until the first answer.
+-    @Published private(set) package var categories: [PigBase.Category]?
++    private(set) package var categories: [PigBase.Category]?
+     /// The page's read failed (the list may be out of date: it is not edited).
+-    @Published private(set) package var failed: PageFailure?
++    private(set) package var failed: PageFailure?
+     /// The list was read since the page opened, so an edit never sends an older list over another device's change
+     /// (Codex round 2 on 1.2.0).
+-    @Published private(set) package var fresh = false
++    private(set) package var fresh = false
+     package let client: APIClient
+     /// Every category (shown first, then hidden) after every change, at once (`confirmed` false) and again with the
+     /// server's answer (`confirmed` true): the Guide's list and its All follow; its stored filter falls back to All only on
+     /// a confirmed list (Codex round 1 on 1.2.0).
+-    package var onChanged: (([PigBase.Category], _ confirmed: Bool) -> Void)?
+-    private var saving: Task<Void, Never>?
+-    private var latest: GuideCategoriesBody?
++    @ObservationIgnored package var onChanged: (([PigBase.Category], _ confirmed: Bool) -> Void)?
++    @ObservationIgnored private var saving: Task<Void, Never>?
++    @ObservationIgnored private var latest: GuideCategoriesBody?
+     /// The list the server last confirmed (read, saved, or the app's own read), put back when a save fails.
+-    private var confirmed: [PigBase.Category]?
++    @ObservationIgnored private var confirmed: [PigBase.Category]?
+     /// Moves on every change made here, so a read that started before one never lands after it (Codex round 1 on 1.2.0).
+-    private var generation = 0
++    @ObservationIgnored private var generation = 0
+     /// The page's own read is under way (`refresh`).
+-    private var refreshing = false
++    @ObservationIgnored private var refreshing = false
+ 
+     package init(client: APIClient) { self.client = client }
+ 
+@@ -165,7 +165,7 @@ final package class GuideCategoriesModel: ObservableObject {
+         failed = nil
+         fresh = true
+     }
+-    package var isFixture = false
++    @ObservationIgnored package var isFixture = false
+     #endif
+ 
+     private func apply(_ next: [PigBase.Category]) {
+diff --git a/PigKit/Sources/GuideUI/GuideCategories.swift b/PigKit/Sources/GuideUI/GuideCategories.swift
+index f4201127..d9911247 100644
+--- a/PigKit/Sources/GuideUI/GuideCategories.swift
++++ b/PigKit/Sources/GuideUI/GuideCategories.swift
+@@ -197,7 +197,7 @@ private struct GuideCategoryRowStyle: ButtonStyle {
+ /// or hides; hold Select lifts a shown row (D14: rose ring, shadow, 1.03), Up/Down moves it, Select drops and saves, Menu
+ /// puts it back. Hidden rows sit at the end, dimmed, without a number. No hint, count or footer (C9).
+ package struct GuideCategoriesSettingsPage: View {
+-    @ObservedObject package var model: GuideCategoriesModel
++    package let model: GuideCategoriesModel
+     @State private var reorder: SportReorder?
+     @FocusState private var focusedRow: String?
+     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+@@ -315,7 +315,7 @@ package struct GuideCategoriesSettingsPage: View {
+     }
+ 
+     package init(model: GuideCategoriesModel) {
+-        _model = ObservedObject(wrappedValue: model)
++        self.model = model
+     }
+ }
+ #endif
+diff --git a/PigKit/Sources/GuideUI/GuidePadViews.swift b/PigKit/Sources/GuideUI/GuidePadViews.swift
+index 0e37f0d7..35f945b1 100644
+--- a/PigKit/Sources/GuideUI/GuidePadViews.swift
++++ b/PigKit/Sources/GuideUI/GuidePadViews.swift
+@@ -193,7 +193,7 @@ struct GuidePadCategoryList: View {
+ /// show or hide it. Hidden ones sit at the end, dimmed, without a ≡. No hint, count or footer (C9). The model is the TV
+ /// page's (`GuideCategoriesModel`), so each change saves the whole list as there (a drag saves once, at its drop).
+ package struct GuideCategoriesTouchPage: View {
+-    @ObservedObject package var model: GuideCategoriesModel
++    package let model: GuideCategoriesModel
+     /// The iPhone's: one list the page's width (`iphone-design/9-settings`); the iPad splits it in two.
+     package let oneColumn: Bool
+     /// The ≡ drag under way: the dragged category and the order previewed (saved at the drop, cleared at any other end).
+@@ -339,7 +339,7 @@ package struct GuideCategoriesTouchPage: View {
+     }
+ 
+     package init(model: GuideCategoriesModel, oneColumn: Bool = false) {
+-        _model = ObservedObject(wrappedValue: model)
++        self.model = model
+         self.oneColumn = oneColumn
+     }
+ }
+diff --git a/PigKit/Sources/GuideUI/GuideView.swift b/PigKit/Sources/GuideUI/GuideView.swift
+index 72c9c58e..5a585b6f 100644
+--- a/PigKit/Sources/GuideUI/GuideView.swift
++++ b/PigKit/Sources/GuideUI/GuideView.swift
+@@ -27,34 +27,44 @@ private struct GuideFocus: Hashable {
+ }
+ 
+ /// maroge1990/PigTV#360 (G1): what changes on every press in the grid, held where GuideView.body does not observe it.
+-/// GuideView keeps this in `@State` (a reference: SwiftUI does not subscribe to it there), so a focus move or a sideways
+-/// scroll re-evaluates nothing of the page. Only the Apple TV's panel observes `focus` (`GuideFocusedPanel`).
+-@MainActor private final class GuideMoment: ObservableObject {
+-    /// The UIKit grid's focus (it reports it; nothing here assigns it).
+-    @Published var focus: GuideFocus?
+-    /// The committed half-hour the grid shows (not published: read when it is needed).
+-    var viewport = GuideNavigation.rounded(Date())
++/// GuideView holds it and never reads `focus` in its body, so a focus move or a sideways scroll re-evaluates nothing of
++/// the page. Only the Apple TV's panel reads `focus` (`GuideFocusedPanel`).
++@MainActor @Observable private final class GuideMoment {
++    /// The UIKit grid's focus (it reports it, through `report`). Only the panel may read it: a body that does is
++    /// re-evaluated by every focus move.
++    private(set) var focus: GuideFocus?
++    /// The last one reported, for comparing: the grid may report while SwiftUI updates it, and reading `focus` there would
++    /// make the whole grid follow the focus.
++    @ObservationIgnored private var reported: GuideFocus?
++    /// The committed half-hour the grid shows (not observed: read when it is needed).
++    @ObservationIgnored var viewport = GuideNavigation.rounded(Date())
+     /// maroge1990/PigTV#393: the time the grid shows at its left edge, as the grid reports it (`shownChanged`): the
+     /// committed viewport once the grid is there, short of it while a move waits for data that is slow or failed. The day
+     /// chips read this, never `viewport`, which loading keeps reading.
+-    var shown = GuideNavigation.rounded(Date())
++    @ObservationIgnored var shown = GuideNavigation.rounded(Date())
+     /// When the Guide was last on screen (#642).
+-    var seen = Date()
++    @ObservationIgnored var seen = Date()
+     /// 1.11.1 (item 11): the live left edge of touch's day buttons while the grid scrolls (not the committed viewport: that is written
+     /// only by the commit path). Cleared by the commit.
+-    var stripEdge: Date?
++    @ObservationIgnored var stripEdge: Date?
++
++    func report(_ value: GuideFocus?) {
++        guard value != reported else { return }
++        reported = value
++        focus = value
++    }
+ }
+ 
+ /// #360 (G5): the Guide's clock, ticked every 30 s while it is on screen. GuideView holds it without observing it, so a
+ /// tick re-evaluates only what draws the time: the grid's update (`GuideClockReader`, then only the cells whose drawing
+ /// changed), the focus strip and the iPhone's On now list.
+-@MainActor private final class GuideClock: ObservableObject {
+-    @Published var now = Date()
++@MainActor @Observable private final class GuideClock {
++    var now = Date()
+ }
+ 
+ /// Reads the clock for `content`, so its tick re-evaluates `content` alone.
+ private struct GuideClockReader<Content: View>: View {
+-    @ObservedObject var clock: GuideClock
++    let clock: GuideClock
+     @ViewBuilder let content: (Date) -> Content
+     var body: some View { content(clock.now) }
+ }
+@@ -306,7 +316,7 @@ package struct GuideView: View {
+             // reappeared. Coalesced (R18); the grid returns to the top row and
+             // the live baseline once taps settle.
+             .onChange(of: filter) {
+-                moment.focus = nil
++                moment.report(nil)
+                 filterResetPending = true
+                 scheduleRowsRefresh(after: .milliseconds(250))
+             }
+@@ -479,7 +489,7 @@ package struct GuideView: View {
+                         // #360 (G1): only the strip observes this; the body is not re-evaluated by a move.
+                         focusChanged: { channel, start in
+                             let value = GuideFocus(channel: channel, start: start)
+-                            if moment.focus != value { moment.focus = value }
++                            moment.report(value)
+                         },
+                         viewportChanged: { setViewport($0) },
+                         leaveUp: { headerNowFocused = true },
+@@ -1141,11 +1151,11 @@ package struct GuideView: View {
+ /// Round 53, F2 A: the focused programme's panel, observing the focus alone (as GuideFocusedStrip, #360 G1). Display
+ /// only: no button, never a focus stop.
+ private struct GuideFocusedPanel: View {
+-    @ObservedObject var moment: GuideMoment
++    let moment: GuideMoment
+     let guideStore: GuideStore
+     let marks: ScheduleMarks
+     let model: BrowseModel
+-    @ObservedObject var clock: GuideClock
++    let clock: GuideClock
+ 
+     var body: some View {
+         let channel = moment.focus.flatMap { model.guideChannel(id: $0.channel) }
+diff --git a/PigTVTests/GuideDayStripTests.swift b/PigTVTests/GuideDayStripTests.swift
+index f71526a0..9ef36365 100644
+--- a/PigTVTests/GuideDayStripTests.swift
++++ b/PigTVTests/GuideDayStripTests.swift
+@@ -293,6 +293,17 @@ final class GuideDayStripTests: XCTestCase {
+     }
+     #endif
+ 
++    /// #360 (G1), PigTV#469: the focus is observable, so whatever body reads it is re-evaluated by every press in the grid:
++    /// only the panel may (it is the last type in the file), and the page reports it without reading it.
++    func testOnlyThePanelReadsTheGridsFocus() throws {
++        let view = try SourceFiles.text("GuideView.swift")
++        let parts = view.components(separatedBy: "private struct GuideFocusedPanel: View {")
++        XCTAssertEqual(parts.count, 2)
++        let page = parts[0].components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
++        XCTAssertEqual(page.filter { $0.contains("moment.focus") }, [])
++        XCTAssertTrue(parts[1].contains("moment.focus"))
++    }
++
+     /// The wiring: the TV's chosen chip, the lit chip on the iPad and the iPhone sideways read what the grid reports.
+     func testTheStripsReadWhatTheGridShows() throws {
+         let view = try SourceFiles.text("GuideView.swift")
+diff --git a/PigTVTests/SourceShapeTests.swift b/PigTVTests/SourceShapeTests.swift
+index ec753257..0f0b76f7 100644
+--- a/PigTVTests/SourceShapeTests.swift
++++ b/PigTVTests/SourceShapeTests.swift
+@@ -39,9 +39,6 @@ final class SourceShapeTests: XCTestCase {
+     /// maroge1990/PigTV#469: the models still on `ObservableObject`. They move to `@Observable` an area at a time, and each
+     /// move takes its name out. A new model is `@Observable`: never add a name here.
+     nonisolated static let stillObservableObjects: Set<String> = [
+-        "GuideCategoriesModel",
+-        "GuideClock",
+-        "GuideMoment",
+         "LibrarySearchRunner",
+         "PiPHandle",
+         "PlaybackModel",
+-- 
+2.43.0
+

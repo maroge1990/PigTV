@@ -1,0 +1,109 @@
+From df4632e1063ef6c776acc1604850821d61669179 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:30:17 +0000
+Subject: [PATCH 3/4] Recordings: the tab's place is @Observable
+
+RecordingsNavigation moves from ObservableObject to @Observable. Nothing on screen changes.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTpmYCJLvrmHtSpA3m
+---
+ .../RecordingsView+RecordingsCore.swift             | 13 ++++++-------
+ PigKit/Sources/RecordingsUI/RecordedPage.swift      |  4 ++--
+ PigKit/Sources/RecordingsUI/RecordingsView.swift    |  4 ++--
+ PigTVTests/SourceShapeTests.swift                   |  1 -
+ 4 files changed, 10 insertions(+), 12 deletions(-)
+
+diff --git a/PigKit/Sources/RecordingsCore/RecordingsView+RecordingsCore.swift b/PigKit/Sources/RecordingsCore/RecordingsView+RecordingsCore.swift
+index 50ebfaf7..c1c27e45 100644
+--- a/PigKit/Sources/RecordingsCore/RecordingsView+RecordingsCore.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingsView+RecordingsCore.swift
+@@ -1,21 +1,20 @@
+-import Combine
+ import SwiftUI
+ import PigBase
+ import SportCore
+ 
+ /// 1.12.0 (fix 4): the Recordings tab's way back to its home page, as `SportNavigation.showFront()` is Sport's. The page's path and
+ /// filter are its own @State (they survived a tab switch), so the tab bar (`LibraryView.tabSelected`) bumps a counter and
+-/// the page, which observes it, resets itself. A counter, not a flag: a second request while on the home page still fires.
+-@MainActor
+-final package class RecordingsNavigation: ObservableObject {
+-    @Published private(set) package var homeRequests = 0
++/// the page, which reads it, resets itself. A counter, not a flag: a second request while on the home page still fires.
++@MainActor @Observable
++final package class RecordingsNavigation {
++    private(set) package var homeRequests = 0
+     package func showHome() { homeRequests += 1 }
+     /// 1.17.0 (Mock 16, brief default): Recorded's filter lasts for the app's session (a relaunch resets it); the tab's
+     /// home request keeps it.
+-    @Published package var recordedFilter = RecordedRules.Filter()
++    package var recordedFilter = RecordedRules.Filter()
+     /// 1.18.0 (item 5): the section the strip has chosen (Recorded, Scheduled, Recurring) on the Apple TV and iPad; the
+     /// tab's home request goes back to Recorded.
+-    @Published package var section: RecordedRules.Section = RecordingsNavigation.initialSection
++    package var section: RecordedRules.Section = RecordingsNavigation.initialSection
+ 
+     /// The offline fixture can open on Scheduled or Recurring (PIGTV_UI_TEST_RECORDINGS_SECTION, DEBUG only).
+     private static var initialSection: RecordedRules.Section {
+diff --git a/PigKit/Sources/RecordingsUI/RecordedPage.swift b/PigKit/Sources/RecordingsUI/RecordedPage.swift
+index bf4c987a..b6d7299e 100644
+--- a/PigKit/Sources/RecordingsUI/RecordedPage.swift
++++ b/PigKit/Sources/RecordingsUI/RecordedPage.swift
+@@ -184,7 +184,7 @@ struct RecordedPage<Other: View>: View {
+     let phone: Bool
+     @ViewBuilder let other: () -> Other
+ 
+-    @ObservedObject private var navigation: RecordingsNavigation
++    private let navigation: RecordingsNavigation
+     /// The Sport data the cards and the filter read (Codex R1: loaded here too, so the iPad has it without Sport first).
+     private let sport: SportFrontModel
+     @State private var panel: RecordedPanel?
+@@ -229,7 +229,7 @@ struct RecordedPage<Other: View>: View {
+         self.openDownloads = openDownloads
+         self.phone = phone
+         self.other = other
+-        _navigation = ObservedObject(wrappedValue: model.recordingsNavigation)
++        navigation = model.recordingsNavigation
+         sport = model.sportFront
+     }
+ 
+diff --git a/PigKit/Sources/RecordingsUI/RecordingsView.swift b/PigKit/Sources/RecordingsUI/RecordingsView.swift
+index 00a232c7..51d0359c 100644
+--- a/PigKit/Sources/RecordingsUI/RecordingsView.swift
++++ b/PigKit/Sources/RecordingsUI/RecordingsView.swift
+@@ -57,7 +57,7 @@ package struct RecordingsView: View {
+     private let store: RecordingsStore
+     private let actions: ActionState
+     /// 1.12.0 (fix 4): the tab bar's request to show the home page.
+-    @ObservedObject private var navigation: RecordingsNavigation
++    private let navigation: RecordingsNavigation
+     @State private var path: [RecordingsRoute] = []
+     @State private var playing: RecordingPlay?
+     /// 1.5.0 (R4): the Watch card on a recording partly watched.
+@@ -78,7 +78,7 @@ package struct RecordingsView: View {
+         self.openGuide = openGuide
+         self.store = model.recordingStore
+         self.actions = model.actions
+-        _navigation = ObservedObject(wrappedValue: model.recordingsNavigation)
++        navigation = model.recordingsNavigation
+     }
+ 
+     private var shelf: [Recording] { RecordingsHome.shelf(model.recordings, hidden: store.pendingRemovals) }
+diff --git a/PigTVTests/SourceShapeTests.swift b/PigTVTests/SourceShapeTests.swift
+index 9031798b..afc73e16 100644
+--- a/PigTVTests/SourceShapeTests.swift
++++ b/PigTVTests/SourceShapeTests.swift
+@@ -43,7 +43,6 @@ final class SourceShapeTests: XCTestCase {
+         "PlaybackModel",
+         "PlayerThumbnailStore",
+         "RecordingPlayerModel",
+-        "RecordingsNavigation",
+     ]
+ 
+     /// The classes a source makes an `ObservableObject`, in the class or an extension; `//` comments do not count.
+-- 
+2.43.0
+

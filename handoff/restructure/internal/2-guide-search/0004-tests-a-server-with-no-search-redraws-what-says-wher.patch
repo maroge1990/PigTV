@@ -1,0 +1,43 @@
+From d69b79dae7f54bea4260f530e498f6114ca45187 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:31:39 +0000
+Subject: [PATCH 4/4] tests: a server with no search redraws what says where
+ Search looks
+
+Test-only: it passes before the runner's move too.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTpmYCJLvrmHtSpA3m
+---
+ PigTVTests/LibrarySearchTests.swift | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/PigTVTests/LibrarySearchTests.swift b/PigTVTests/LibrarySearchTests.swift
+index 841a0640..f5b0a14e 100644
+--- a/PigTVTests/LibrarySearchTests.swift
++++ b/PigTVTests/LibrarySearchTests.swift
+@@ -416,6 +416,19 @@ final class LibrarySearchTests: XCTestCase {
+         XCTAssertEqual(runner.results?.source, .guide)
+     }
+ 
++    /// The field's words and the page's state are made from `usesGuide`: a server found to have no search redraws them.
++    func testAnOlderServerRedrawsWhatSaysWhereTheSearchLooks() async throws {
++        let runner = LibrarySearchRunner(fetch: { _ in throw PigTVError.http(404) },
++                                         fallback: { text, failed in self.guideResults(text, failed: failed) }, debounce: .milliseconds(1))
++        XCTAssertFalse(runner.usesGuide)
++        let redraws = await Invalidations.during(observing: [runner], reads: { _ = runner.usesGuide }) {
++            runner.update("news")
++            for _ in 0..<500 where runner.results == nil { try? await Task.sleep(for: .milliseconds(10)) }
++        }
++        XCTAssertTrue(runner.usesGuide)
++        XCTAssertGreaterThan(redraws, 0)
++    }
++
+     func testOnlyA404IsAnOlderServer() {
+         XCTAssertTrue(LibrarySearchRunner.isOlderServer(PigTVError.http(404)))
+         XCTAssertFalse(LibrarySearchRunner.isOlderServer(PigTVError.http(400)))
+-- 
+2.43.0
+

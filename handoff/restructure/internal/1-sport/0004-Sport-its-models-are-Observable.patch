@@ -1,0 +1,938 @@
+From b4e8c57f7f79dd7b4ef01d606f45c1dd3113a500 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:29:03 +0000
+Subject: [PATCH 4/7] Sport: its models are @Observable
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The front page, Hide scores, Settings › Sport, the score delay, the name search and the two presenters move from
+ObservableObject to @Observable: a view now follows the values it draws, not the whole model. Nothing on screen changes.
+
+What was published stays tracked. What was not is @ObservationIgnored, except the values a view draws that used to be seen
+only because something beside them was published (when the front page's answer arrived; the fixtures' flags). The four places
+that listened to a publisher listen to the value (now and as it changes); the Sport home's does it in a modifier of its own,
+so Choose quality opening does not redraw the page.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTpmYCJLvrmHtSpA3m
+---
+ .../PigState/SportPages+PigState.swift        | 28 +++++------
+ PigKit/Sources/PlayerUI/PlayerShared.swift    |  6 +--
+ .../Sources/RecordingsUI/RecordedPage.swift   |  4 +-
+ .../RecordingsUI/ScheduledSection.swift       |  4 +-
+ PigKit/Sources/SearchUI/SearchTab.swift       |  8 ++--
+ .../Sources/SearchUI/SearchTouchModel.swift   |  8 +++-
+ PigKit/Sources/SettingsUI/SettingsView.swift  | 16 +++----
+ .../Sources/SportCore/HideScoresModel.swift   | 16 +++----
+ PigKit/Sources/SportCore/SettingsSport.swift  | 16 +++----
+ .../Sources/SportCore/SettingsSportHome.swift | 20 ++++----
+ .../SportCore/SportFollowSettingsModel.swift  | 46 +++++++++----------
+ .../Sources/SportCore/SportFrontModel.swift   | 42 ++++++++---------
+ .../SportUI/SettingsSportHomeView.swift       | 24 +++++-----
+ .../SportUI/SportFollowSettingsView.swift     | 29 ++++++------
+ PigKit/Sources/SportUI/SportHomePage.swift    | 29 +++++++-----
+ PigKit/Sources/SportUI/SportPages.swift       |  6 +--
+ .../Sources/SportUI/SportScheduleViews.swift  |  4 +-
+ PigTVTests/SourceShapeTests.swift             |  7 ---
+ 18 files changed, 156 insertions(+), 157 deletions(-)
+
+diff --git a/PigKit/Sources/PigState/SportPages+PigState.swift b/PigKit/Sources/PigState/SportPages+PigState.swift
+index da0a7e9e..c3130c1b 100644
+--- a/PigKit/Sources/PigState/SportPages+PigState.swift
++++ b/PigKit/Sources/PigState/SportPages+PigState.swift
+@@ -1,5 +1,5 @@
+ import SwiftUI
+-import Combine
++import Observation
+ import PigBase
+ import RecordingsCore
+ import SportCore
+@@ -44,23 +44,23 @@ package struct SportPresentation: Identifiable {
+ /// open page with it. Cards call `open`/`play`; the screen's `sportPages`
+ /// presents. `close(then:)` keeps the old behaviour: the action runs once the
+ /// page has closed, since the player cannot present over a cover.
+-@MainActor
+-final package class SportPresenter: ObservableObject {
++@MainActor @Observable
++final package class SportPresenter {
+     /// #452 (Codex fix check): `generation` moves on with every change (a picker opened, closed or replaced).
+-    @Published package var presented: SportPresentation? { didSet { generation += 1 } }
++    package var presented: SportPresentation? { didSet { generation += 1 } }
+     /// #452 (Codex fix check): moves on each time `presented` is set (opened, closed, replaced), so work started under
+     /// one state of the screen (a hold menu's quick Record) can tell whether it still owns it. Not drawn.
+-    private(set) package var generation = 0
++    @ObservationIgnored private(set) package var generation = 0
+     /// Apple 154 (152 Codex round 1): an answer being saved (no second one meanwhile), a failure to show, and the answers
+     /// saved since the cards were drawn (game id -> its rule id, or nil once removed), so a card changes at once.
+-    @Published private(set) package var futureSaving = false
+-    @Published package var futureError: String?
++    private(set) package var futureSaving = false
++    package var futureError: String?
+     /// 1.4.2 (Codex round 2): a word for the viewer, such as a banner game that can be recorded closer to the day.
+-    @Published package var notice: String?
+-    @Published private(set) package var futureAnswers: [String: SportFutureRecord.Answer] = [:]
+-    private var afterDismiss: (() -> Void)?
++    package var notice: String?
++    private(set) package var futureAnswers: [String: SportFutureRecord.Answer] = [:]
++    @ObservationIgnored private var afterDismiss: (() -> Void)?
+     /// #36 (Apple 401): when the play waiting for the page to close was pressed (ZapClock's clock).
+-    private var afterDismissPressed: TimeInterval?
++    @ObservationIgnored private var afterDismissPressed: TimeInterval?
+     private let app: AppModel
+     /// D-39: the tab the screen belongs to ("sport-front", "tv"), recorded with every play started here.
+     package let origin: String?
+@@ -86,9 +86,9 @@ final package class SportPresenter: ObservableObject {
+     }
+     /// A season game's answer: given here, then read back from the rules (`readRules`), which ends it `plannedKept` later.
+     private enum Planned { case given, confirmed }
+-    private var plannedAnswers: [String: Planned] = [:]
++    @ObservationIgnored private var plannedAnswers: [String: Planned] = [:]
+     /// Long enough for a card of the game drawn before the answer (it came near meanwhile) to be read again.
+-    package var plannedKept: Duration = .seconds(120)
++    @ObservationIgnored package var plannedKept: Duration = .seconds(120)
+ 
+     /// #540 (Codex R1, R2): one read of the recording rules, then the answers it has caught up with go: at once any
+     /// whose rule will not record any more (deleted or switched off on another device), and a season game's soon after (the
+@@ -151,7 +151,7 @@ final package class SportPresenter: ObservableObject {
+ 
+     /// #452 (1.20.1, Apple TV): the full list's cover presenting the pages over itself while it is up
+     /// (`sportPagesOver`): a cover cannot present over another from under it. Nil: the screen's (`sportPages`).
+-    @Published private(set) package var popUpLayer: UUID?
++    private(set) package var popUpLayer: UUID?
+ 
+     package func claimPopUps(_ layer: UUID) { popUpLayer = layer }
+ 
+diff --git a/PigKit/Sources/PlayerUI/PlayerShared.swift b/PigKit/Sources/PlayerUI/PlayerShared.swift
+index db784de4..22bb6a17 100644
+--- a/PigKit/Sources/PlayerUI/PlayerShared.swift
++++ b/PigKit/Sources/PlayerUI/PlayerShared.swift
+@@ -531,10 +531,10 @@ struct PlayerRowPanel: ViewModifier {
+ }
+ 
+ /// #334: reads the live games for the player's list from the Sport front page's model and the account's preference,
+-/// observing both (a refreshed answer or a changed Hide scores redraws the rows).
++/// for this view alone (a refreshed answer or a changed Hide scores redraws the rows, not the whole player).
+ struct PlayerGamesReader<Content: View>: View {
+-    @ObservedObject var front: SportFrontModel
+-    @ObservedObject var preferences: HideScoresModel
++    let front: SportFrontModel
++    let preferences: HideScoresModel
+     @ViewBuilder let content: ([PlayerGame]) -> Content
+ 
+     var body: some View { content(PlayerGames.current(front: front, preferences: preferences)) }
+diff --git a/PigKit/Sources/RecordingsUI/RecordedPage.swift b/PigKit/Sources/RecordingsUI/RecordedPage.swift
+index 977c3b1a..bf4c987a 100644
+--- a/PigKit/Sources/RecordingsUI/RecordedPage.swift
++++ b/PigKit/Sources/RecordingsUI/RecordedPage.swift
+@@ -186,7 +186,7 @@ struct RecordedPage<Other: View>: View {
+ 
+     @ObservedObject private var navigation: RecordingsNavigation
+     /// The Sport data the cards and the filter read (Codex R1: loaded here too, so the iPad has it without Sport first).
+-    @ObservedObject private var sport: SportFrontModel
++    private let sport: SportFrontModel
+     @State private var panel: RecordedPanel?
+     @State private var choice: RecordedChoiceRequest?
+     @State private var hold: RecordedHoldRequest?
+@@ -230,7 +230,7 @@ struct RecordedPage<Other: View>: View {
+         self.phone = phone
+         self.other = other
+         _navigation = ObservedObject(wrappedValue: model.recordingsNavigation)
+-        _sport = ObservedObject(wrappedValue: model.sportFront)
++        sport = model.sportFront
+     }
+ 
+     // MARK: What the page reads
+diff --git a/PigKit/Sources/RecordingsUI/ScheduledSection.swift b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+index 54e1126b..4768f85a 100644
+--- a/PigKit/Sources/RecordingsUI/ScheduledSection.swift
++++ b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+@@ -119,7 +119,7 @@ struct RuleRequest: Identifiable {
+ struct RecordingsScheduledSection: View {
+     let model: BrowseModel
+     let presenter: AppPresenter
+-    @ObservedObject var sport: SportFrontModel
++    let sport: SportFrontModel
+     /// The bookings, as the strip counts them (RecordedPage).
+     let bookings: [ScheduledRecording]
+     /// The iPhone's rows: two lines and the time, no columns.
+@@ -575,7 +575,7 @@ private struct ChooseInsteadCard: View {
+ struct RecordingsRecurringSection: View {
+     let model: BrowseModel
+     let presenter: AppPresenter
+-    @ObservedObject var sport: SportFrontModel
++    let sport: SportFrontModel
+     var phone = false
+     @State private var request: RuleRequest?
+     @State private var after = PigPopUpDeferredChoice<@MainActor () -> Void>()
+diff --git a/PigKit/Sources/SearchUI/SearchTab.swift b/PigKit/Sources/SearchUI/SearchTab.swift
+index 0a853b7f..3d0bcb69 100644
+--- a/PigKit/Sources/SearchUI/SearchTab.swift
++++ b/PigKit/Sources/SearchUI/SearchTab.swift
+@@ -234,7 +234,7 @@ package struct SearchTabPage: View {
+     /// The catalogue: the sport of a team whose league the account does not follow yet.
+     @State private var catalog = SportCatalog()
+     /// Unfollowing a team with "Record every game" on asks whether to keep it (as Settings › Sport does).
+-    @StateObject private var questions = SportQuestionPresenter()
++    @State private var questions = SportQuestionPresenter()
+     /// Why the last Follow or Unfollow pressed here was not saved (shown over the list until the next press).
+     @State private var followNotes = SearchFollowNotes()
+ 
+@@ -272,8 +272,8 @@ package struct SearchTabPage: View {
+             catalog = browse.sportFollows.catalog
+         }
+         // 1.3.1: every change to the follows (a save from here or Settings, a load) redraws the stars at once.
+-        .onReceive(browse.sportFollows.$follows) { if browse.sportFollowsEnabled { follows = $0 } }
+-        .onReceive(browse.sportFollows.$catalog) { if browse.sportFollowsEnabled { catalog = $0 } }
++        .onChange(of: browse.sportFollows.follows, initial: true) { _, now in if browse.sportFollowsEnabled { follows = now } }
++        .onChange(of: browse.sportFollows.catalog, initial: true) { _, now in if browse.sportFollowsEnabled { catalog = now } }
+         .sportQuestions(questions)
+         .onChange(of: query) {
+             if trimmed.count < LibrarySearchRunner.minimumLength { filter = .all }
+@@ -605,7 +605,7 @@ package struct SearchTabPage: View {
+     }
+ 
+     /// Follows or unfollows the team through Settings › Sport's model (its one queued whole-list save); the stars follow
+-    /// its `follows` (`onReceive`). Decided from the row as shown at the press.
++    /// its `follows` (`onChange`). Decided from the row as shown at the press.
+     private func toggleFollow(_ team: LibrarySearchTeam) {
+         let item = SearchTabItem.team(team)
+         let key = item.ownID
+diff --git a/PigKit/Sources/SearchUI/SearchTouchModel.swift b/PigKit/Sources/SearchUI/SearchTouchModel.swift
+index 8047c484..1405dd78 100644
+--- a/PigKit/Sources/SearchUI/SearchTouchModel.swift
++++ b/PigKit/Sources/SearchUI/SearchTouchModel.swift
+@@ -211,8 +211,12 @@ private struct SearchTouchUpkeep: ViewModifier {
+                 search.follows = browse.sportFollows.follows
+                 search.catalog = browse.sportFollows.catalog
+             }
+-            .onReceive(browse.sportFollows.$follows) { if browse.sportFollowsEnabled { search.follows = $0 } }
+-            .onReceive(browse.sportFollows.$catalog) { if browse.sportFollowsEnabled { search.catalog = $0 } }
++            .onChange(of: browse.sportFollows.follows, initial: true) { _, now in
++                if browse.sportFollowsEnabled { search.follows = now }
++            }
++            .onChange(of: browse.sportFollows.catalog, initial: true) { _, now in
++                if browse.sportFollowsEnabled { search.catalog = now }
++            }
+             .sportQuestions(search.questions)
+             .onChange(of: search.query) { runner.update(search.query) }
+             .onChange(of: browse.guideState.showsContent) { _, ready in
+diff --git a/PigKit/Sources/SettingsUI/SettingsView.swift b/PigKit/Sources/SettingsUI/SettingsView.swift
+index 0b54febc..aebdf214 100644
+--- a/PigKit/Sources/SettingsUI/SettingsView.swift
++++ b/PigKit/Sources/SettingsUI/SettingsView.swift
+@@ -1,5 +1,4 @@
+ import SwiftUI
+-import Combine
+ import GuideCore
+ import GuideUI
+ import PigBase
+@@ -169,7 +168,7 @@ package struct LibrarySettings: View {
+     @AppStorage(Labs.streamInfo) private var streamInfo = false
+     @State private var page: SettingsPage?
+     @State private var opened = false
+-    /// #368: the follows the Sport row's sub text is built from; filled by the model's own answers (`.onReceive` below),
++    /// #368: the follows the Sport row's sub text is built from; filled by the model's own answers (`.onChange` below),
+     /// so the menu shows them without the Sport page having been opened.
+     @State private var sportFollows: SportFollows?
+     /// Round 53, F5 A: the account's score delay for the TV summary, read from `sports/preferences` when Settings opens
+@@ -213,11 +212,9 @@ package struct LibrarySettings: View {
+ 
+     #if os(tvOS)
+     /// The Sport model's score delay as the summary shows it: its seconds, nil until read or when the server keeps none.
+-    private var scoreDelayAnswers: AnyPublisher<Int?, Never> {
+-        guard let delay = model.browse?.sportFollows.scoreDelay else { return Empty().eraseToAnyPublisher() }
+-        return delay.$preferences.combineLatest(delay.$shown)
+-            .map { preferences, shown in shown ? preferences?.scoreDelaySeconds : nil }
+-            .eraseToAnyPublisher()
++    private var modelScoreDelay: Int? {
++        guard let delay = model.browse?.sportFollows.scoreDelay, delay.shown else { return nil }
++        return delay.preferences?.scoreDelaySeconds
+     }
+     #endif
+ 
+@@ -233,9 +230,10 @@ package struct LibrarySettings: View {
+                 #endif
+                 await follows.loadFollowsIfNeeded()
+             }
+-            .onReceive(model.browse?.sportFollows.$follows.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()) { sportFollows = $0 }
++            // Signed out: what was shown stays, as nothing answers any more.
++            .onChange(of: model.browse?.sportFollows.follows, initial: true) { _, now in if model.browse != nil { sportFollows = now } }
+             #if os(tvOS)
+-            .onReceive(scoreDelayAnswers) { scoreDelay = $0 }
++            .onChange(of: modelScoreDelay, initial: true) { _, now in if model.browse != nil { scoreDelay = now } }
+             #endif
+             .onChange(of: pages) { _, now in if let page, !now.contains(page) { self.page = SettingsMenu.opening(now, compact: compact) } }
+             // R9: the iPad's right side follows the chosen page, from its top.
+diff --git a/PigKit/Sources/SportCore/HideScoresModel.swift b/PigKit/Sources/SportCore/HideScoresModel.swift
+index 81c69ab9..ad17b421 100644
+--- a/PigKit/Sources/SportCore/HideScoresModel.swift
++++ b/PigKit/Sources/SportCore/HideScoresModel.swift
+@@ -1,21 +1,21 @@
+ import Foundation
+-import Combine
++import Observation
+ import PigBase
+ 
+ /// The account's Hide scores choice, with the sport preferences it comes in (`sports/pages/preferences`), read only (#278:
+ /// Hide scores is written only by Settings › Sport's model). One per signed-in session, owned by BrowseModel; read by the
+ /// Sport home, the players, Search and the Top Shelf.
+-@MainActor
+-final package class HideScoresModel: ObservableObject {
+-    @Published private(set) package var preferences = SportPagePreferences()
++@MainActor @Observable
++final package class HideScoresModel {
++    private(set) package var preferences = SportPagePreferences()
+     /// #162: false until the account's choice is known (a read answered).
+-    @Published private(set) package var preferencesKnown = false
++    private(set) package var preferencesKnown = false
+     /// What the screens hide: spoiler-free, or not knowing yet whether it is on.
+     package var hidesSpoilers: Bool { !preferencesKnown || preferences.spoilerFree }
+-    package var isFixture = false
++    @ObservationIgnored package var isFixture = false
+     package let client: APIClient
+     /// Apple 90 (Codex round 2, high): moves on every preferences read and every invalidation; only the latest read applies.
+-    private var readGeneration = 0
++    @ObservationIgnored private var readGeneration = 0
+     /// #278 (F5): the preferences read in flight. Two askers (the Sport home's poller and a player's) may ask at once;
+     /// the later asker awaits this read instead of sending its own, while it is still fresh for it: no invalidation or
+     /// newer read since it began (`read`). Otherwise a new read is sent, and this one's answer is superseded. `waiters`
+@@ -25,7 +25,7 @@ final package class HideScoresModel: ObservableObject {
+         let task: Task<PreferencesRead, Never>
+         var waiters = 0
+     }
+-    private var sharedRead: SharedRead?
++    @ObservationIgnored private var sharedRead: SharedRead?
+ 
+     package init(client: APIClient) {
+         self.client = client
+diff --git a/PigKit/Sources/SportCore/SettingsSport.swift b/PigKit/Sources/SportCore/SettingsSport.swift
+index 27fecf3c..a50c1008 100644
+--- a/PigKit/Sources/SportCore/SettingsSport.swift
++++ b/PigKit/Sources/SportCore/SettingsSport.swift
+@@ -1,5 +1,5 @@
+ import Foundation
+-import Combine
++import Observation
+ import PigBase
+ 
+ // Settings › Sport (D-44 batch 6, R5-SetSport-*): Score delay and the logos beside your sports. The rest of the page
+@@ -21,15 +21,15 @@ nonisolated package enum ScoreDelay {
+ /// revision}`; the front page applies the delay).
+ /// A save sends the revision it read; a refused one (409: changed on another device, or any failure) reads the value
+ /// again and says so.
+-@MainActor
+-final package class ScoreDelaySetting: ObservableObject {
+-    @Published private(set) package var preferences: SportsPreferences?
+-    @Published private(set) package var saving = false
+-    @Published private(set) package var message = ""
++@MainActor @Observable
++final package class ScoreDelaySetting {
++    private(set) package var preferences: SportsPreferences?
++    private(set) package var saving = false
++    private(set) package var message = ""
+     /// False once the server answered 404: it keeps no score delay (its score collector is off), so there is no row.
+-    @Published private(set) package var shown = true
++    private(set) package var shown = true
+     package let client: APIClient
+-    @Published private var fixture = false
++    private var fixture = false
+ 
+     package init(client: APIClient, fixture: Bool = false) {
+         self.client = client
+diff --git a/PigKit/Sources/SportCore/SettingsSportHome.swift b/PigKit/Sources/SportCore/SettingsSportHome.swift
+index 3cd04181..714e6951 100644
+--- a/PigKit/Sources/SportCore/SettingsSportHome.swift
++++ b/PigKit/Sources/SportCore/SettingsSportHome.swift
+@@ -1,5 +1,5 @@
+ import Foundation
+-import Combine
++import Observation
+ import PigBase
+ 
+ // 1.16.0 (SPEC-sport-home.md › Settings › Sport, Mock 8; Team pop-up, Mock 9; Choose competitions, Mock 10; Add favourite,
+@@ -772,25 +772,25 @@ nonisolated package enum SettingsSportHome {
+ /// 1.16.0 (Add favourite): the search under the field. A query is asked once it has rested `debounce` (300 ms) and has 2
+ /// to 60 characters; only the latest query's answer is shown (an older one arriving late is dropped), and a shorter query
+ /// clears the list. `fetch` is the model's `searchNames` (tests give their own).
+-@MainActor
+-final package class SportNameSearchModel: ObservableObject {
++@MainActor @Observable
++final package class SportNameSearchModel {
+     package typealias Fetch = @MainActor (String) async throws -> [SportNameSearch.Result]
+ 
+-    @Published private(set) package var results: [SportNameSearch.Result] = []
++    private(set) package var results: [SportNameSearch.Result] = []
+     /// The latest query's search failed (its words: `failedWords`).
+-    @Published private(set) package var failed = false
++    private(set) package var failed = false
+     /// A query is waiting or being asked.
+-    @Published private(set) package var searching = false
++    private(set) package var searching = false
+     /// The query whose answer `results` is ("" before any).
+-    @Published private(set) package var answered = ""
++    private(set) package var answered = ""
+ 
+     package static let failedWords = "Search isn't working right now. Try again."
+     package static let noneWords = "No matches"
+ 
+-    package var debounce: Duration = .milliseconds(300)
++    @ObservationIgnored package var debounce: Duration = .milliseconds(300)
+     private let fetch: Fetch
+-    private var generation = 0
+-    private var task: Task<Void, Never>?
++    @ObservationIgnored private var generation = 0
++    @ObservationIgnored private var task: Task<Void, Never>?
+ 
+     package init(fetch: @escaping Fetch) { self.fetch = fetch }
+ 
+diff --git a/PigKit/Sources/SportCore/SportFollowSettingsModel.swift b/PigKit/Sources/SportCore/SportFollowSettingsModel.swift
+index 4363a6b8..9b76d216 100644
+--- a/PigKit/Sources/SportCore/SportFollowSettingsModel.swift
++++ b/PigKit/Sources/SportCore/SportFollowSettingsModel.swift
+@@ -1,5 +1,5 @@
+ import Foundation
+-import Combine
++import Observation
+ import PigBase
+ 
+ /// Settings › Sport (#200, C-U, D-41): what this account follows, synced through the server. One per signed-in session,
+@@ -8,25 +8,25 @@ import PigBase
+ /// built from the state its turn finds (so two quick changes never build on the same old list), and the server's answer
+ /// is what is shown. "Record every game" is a C-M rule of kind `team`; #278: those rules have one owner, `BrowseModel`
+ /// and its `RecordingsStore` (what Scheduled lists), which this model reads and changes through `ruleOwner`.
+-@MainActor
+-final package class SportFollowSettingsModel: ObservableObject {
++@MainActor @Observable
++final package class SportFollowSettingsModel {
+     /// Asks a question (an alert) and answers with the choice; injectable so tests choose.
+     package typealias Ask = @MainActor (SportQuestion) async -> Bool
+ 
+     /// What the account follows: the server's last answer, or (offline) the last copy kept on this device.
+-    @Published private(set) package var follows: SportFollows?
+-    @Published private(set) package var catalog = SportCatalog()
++    private(set) package var follows: SportFollows?
++    private(set) package var catalog = SportCatalog()
+     /// League -> its names (absent: not asked yet).
+-    @Published private(set) package var names: [String: [String]] = [:]
++    private(set) package var names: [String: [String]] = [:]
+     /// League -> `team` or `person`.
+-    @Published private(set) package var kinds: [String: String] = [:]
+-    @Published private(set) package var suggestions: [SportSuggestions.Suggestion] = []
++    private(set) package var kinds: [String: String] = [:]
++    private(set) package var suggestions: [SportSuggestions.Suggestion] = []
+     /// The line under the controls: what the last change did, or why it was not saved.
+-    @Published package var message = ""
++    package var message = ""
+     /// #250: how long a "what the change did" line stays ("Removed NFL."). The model lives as long as the app, so it
+     /// stayed until the next save or a relaunch. A "Not saved" line stays until the next change. Tests shorten it.
+-    package var doneLingers: Duration = .seconds(6)
+-    private var doneExpiry: Task<Void, Never>?
++    @ObservationIgnored package var doneLingers: Duration = .seconds(6)
++    @ObservationIgnored private var doneExpiry: Task<Void, Never>?
+ 
+     /// A line saying what a change did, cleared after `doneLingers` unless something else has replaced it.
+     package func showDone(_ text: String) {
+@@ -41,16 +41,16 @@ final package class SportFollowSettingsModel: ObservableObject {
+         }
+     }
+     /// The follows could not be read: `follows` is this device's last copy, and nothing can be changed.
+-    @Published private(set) package var offline = false
++    private(set) package var offline = false
+     /// The follows could not be read and there is no copy.
+-    @Published private(set) package var loadFailed = false
++    private(set) package var loadFailed = false
+     /// Changes waiting for their turn or their answer.
+-    @Published private(set) package var pending = 0
++    private(set) package var pending = 0
+     /// Rules being switched (sport|name), so a second press waits for the first.
+-    @Published private(set) package var ruleBusy: Set<String> = []
++    private(set) package var ruleBusy: Set<String> = []
+     /// #431 (1.19.0): the logos of the Add favourite results followed on this device (`SettingsSportHome.keptLogoKey`),
+     /// so a new favourite's card shows its badge at once, before (or without) the follows carrying it.
+-    @Published private(set) package var keptLogos: [String: String] = [:]
++    private(set) package var keptLogos: [String: String] = [:]
+ 
+     package var canEdit: Bool { follows != nil && !offline }
+ 
+@@ -64,7 +64,7 @@ final package class SportFollowSettingsModel: ObservableObject {
+     /// "Record every game" is offered (C-M recording rules; a fixture says whether).
+     package var rulesAvailable: Bool { isFixture ? fixtureRules : ruleOwner != nil }
+     /// #278: the one owner of the recording rules (set by `BrowseModel` when it makes this model).
+-    weak package var ruleOwner: (any RecordingRuleOwner)?
++    @ObservationIgnored weak package var ruleOwner: (any RecordingRuleOwner)?
+     /// Where the rules are kept: the page observes it, so a change made in Scheduled redraws the switches.
+     package var ruleStore: RecordingsStore { ruleOwner?.recordingStore ?? Self.noRules }
+     private static let noRules = RecordingsStore()
+@@ -85,20 +85,20 @@ final package class SportFollowSettingsModel: ObservableObject {
+         return ruleStore.pendingRemovals.contains(key) || ruleStore.tombstones[key] != nil
+     }
+     /// After a save that changed the spoiler-free switch: the sport pages forget their copy of it.
+-    package var onSpoilerFreeChange: (@MainActor () -> Void)?
++    @ObservationIgnored package var onSpoilerFreeChange: (@MainActor () -> Void)?
+ 
+     package let client: APIClient
+     /// Codex review of 478 (finding B): the account's score delay, one model for Settings › Sport's editor and the TV
+     /// summary beside the menu, so a change made in the editor is what the summary shows on Back.
+-    private(set) lazy package var scoreDelay = ScoreDelaySetting(client: client, fixture: isFixture)
++    @ObservationIgnored private(set) lazy package var scoreDelay = ScoreDelaySetting(client: client, fixture: isFixture)
+     private let defaults: UserDefaults
+     private(set) package var isFixture = false
+     private var fixtureRules = false
+-    private var queue: Task<Bool, Never>?
++    @ObservationIgnored private var queue: Task<Bool, Never>?
+     /// Moves on every load; only the latest one applies its follows.
+-    private var loadGeneration = 0
++    @ObservationIgnored private var loadGeneration = 0
+     /// Moves on every save answer (or its re-read): a load that began before one does not overwrite it.
+-    private var answers = 0
++    @ObservationIgnored private var answers = 0
+ 
+     package init(client: APIClient, defaults: UserDefaults = .standard) {
+         self.client = client
+@@ -867,7 +867,7 @@ final package class SportFollowSettingsModel: ObservableObject {
+     /// 1.19.0 Codex R1 (medium): the sports stopped whose Undo is open, by sport (`SettingsSportUndo.stoppedFollowing`
+     /// keeps one until its toast ends, its Undo is pressed or the sport is back), so the tile's press restores the entry
+     /// (`followingSport`).
+-    private(set) package var stoppedSports: [String: SettingsSportHome.RemovedSport] = [:]
++    @ObservationIgnored private(set) package var stoppedSports: [String: SettingsSportHome.RemovedSport] = [:]
+ 
+     package func keepStopped(_ removed: SettingsSportHome.RemovedSport) { stoppedSports[removed.entry.sport] = removed }
+ 
+diff --git a/PigKit/Sources/SportCore/SportFrontModel.swift b/PigKit/Sources/SportCore/SportFrontModel.swift
+index 734e6830..b2ae1bdb 100644
+--- a/PigKit/Sources/SportCore/SportFrontModel.swift
++++ b/PigKit/Sources/SportCore/SportFrontModel.swift
+@@ -1,33 +1,33 @@
+ import Foundation
+-import Combine
++import Observation
+ import PigBase
+ 
+ /// C-R (#21, D-39): the Sport front page's data and its hero (the Sport tab). One per signed-in session, owned by
+ /// BrowseModel. Loaded when the page opens, then every 20 s while a game is under way or
+ /// within an hour of its start (#261) and every 60 s otherwise, while the page is on screen.
+-@MainActor
+-final package class SportFrontModel: ObservableObject {
++@MainActor @Observable
++final package class SportFrontModel {
+     package static let refreshInterval: Duration = .seconds(60)
+     package static let liveRefreshInterval: Duration = .seconds(20)
+ 
+-    @Published private(set) package var front: SportFront?
+-    @Published private(set) package var loaded = false
+-    @Published private(set) package var error: String?
++    private(set) package var front: SportFront?
++    private(set) package var loaded = false
++    private(set) package var error: String?
+     /// The last refresh failed: what is shown is an older answer (`updatedAt`).
+-    @Published private(set) package var stale = false
++    private(set) package var stale = false
+     /// When the answer shown was received.
+-    @Published private(set) package var updatedAt: Date?
++    private(set) package var updatedAt: Date?
+     /// 1.15.0 (Codex fix check, medium): when that answer arrived from the server, before the preferences it was
+     /// published with: a scheduled list asked for after this is newer than its recording marks (Upcoming's
+     /// Cancelling…). Nil for a fixture.
+     private(set) package var receivedAt: Date?
+     /// #280: the polling's next request, for a failed page's countdown (one retry clock).
+-    @Published private(set) package var schedule: RefreshSchedule?
++    private(set) package var schedule: RefreshSchedule?
+     /// The game the hero band shows (`SportFrontHero`).
+-    @Published private(set) package var heroID: String?
++    private(set) package var heroID: String?
+     /// The follow the viewer flipped the hero to, by key (league and name), so a list reordered on another device keeps
+     /// it (nil: the server's hero, kept while it is on).
+-    @Published private(set) package var selectedFollowKey: String?
++    private(set) package var selectedFollowKey: String?
+     /// Its index in the current answer.
+     package var selectedFollow: Int? {
+         guard let selectedFollowKey else { return nil }
+@@ -35,17 +35,17 @@ final package class SportFrontModel: ObservableObject {
+     }
+     /// Codex round 1 (medium): the game the Top Shelf asked for (`requestHero`), once the answer on screen has it for the
+     /// Sport home to show. The page clears it once shown (`revealed()`).
+-    @Published private(set) package var reveal: SportsGame.ID?
++    private(set) package var reveal: SportsGame.ID?
+     /// A game asked for that the answer on screen did not have: looked for again in the next answer, then dropped.
+-    private var revealPending: SportsGame.ID?
++    @ObservationIgnored private var revealPending: SportsGame.ID?
+     /// A card the viewer made the hero with a long press; it wins while it is on the page.
+-    @Published private(set) package var pinned: SportsGame.ID?
++    private(set) package var pinned: SportsGame.ID?
+     /// D-43: the catalogue's league labels ("EPL" → "Premier League"), read once per session with `sportFollows`.
+-    @Published private(set) package var labels: [String: String] = [:]
+-    private var labelsLoaded = false
+-    package var isFixture = false
++    private(set) package var labels: [String: String] = [:]
++    @ObservationIgnored private var labelsLoaded = false
++    @ObservationIgnored package var isFixture = false
+     package let client: APIClient
+-    private var inFlight: Task<Void, Never>?
++    @ObservationIgnored private var inFlight: Task<Void, Never>?
+ 
+     package init(client: APIClient) { self.client = client }
+ 
+@@ -109,7 +109,7 @@ final package class SportFrontModel: ObservableObject {
+     }
+ 
+     /// #232: a game asked for from outside the page (the Top Shelf's game button) before the answer that has it.
+-    private(set) package var requestedHero: SportsGame.ID?
++    @ObservationIgnored private(set) package var requestedHero: SportsGame.ID?
+ 
+     /// #232: makes `id` the hero, as a long press would: now when the answer has it, else when the next answer does (an
+     /// answer without it drops the request).
+@@ -200,7 +200,7 @@ final package class SportFrontModel: ObservableObject {
+     }
+ 
+     /// 1.4.2 (TestFlight 1.4.1 item 14): the reloads asked for by a change to the schedules or rules (tests read it).
+-    private(set) package var changeReloads = 0
++    @ObservationIgnored private(set) package var changeReloads = 0
+ 
+     /// A schedule or recording rule was made, changed or cancelled (the Record page, the Guide, Recordings, a card):
+     /// the cards' record marks come from this answer, which was reloaded only on appearing and on its
+@@ -269,7 +269,7 @@ final package class SportFrontModel: ObservableObject {
+ 
+     #if DEBUG
+     /// #280: a fixture that stays loading (`PIGTV_UI_TEST_SPORT_STATE=loading`).
+-    private var holdsLoading = false
++    @ObservationIgnored private var holdsLoading = false
+ 
+     package func setLabels(_ labels: [String: String]) { self.labels = labels }
+ 
+diff --git a/PigKit/Sources/SportUI/SettingsSportHomeView.swift b/PigKit/Sources/SportUI/SettingsSportHomeView.swift
+index accd0a7a..3afa5981 100644
+--- a/PigKit/Sources/SportUI/SettingsSportHomeView.swift
++++ b/PigKit/Sources/SportUI/SettingsSportHomeView.swift
+@@ -285,8 +285,8 @@ package struct SettingsSportHomePage: View {
+     package let frontFollows: [SportFront.Follow]
+     package let frontGames: [SportsGame]
+     private let look: SettingsSportLook
+-    @ObservedObject private var model: SportFollowSettingsModel
+-    @ObservedObject private var delay: ScoreDelaySetting
++    private let model: SportFollowSettingsModel
++    private let delay: ScoreDelaySetting
+     @State private var popUp: SettingsSportPopUp?
+     /// What runs once the pop-up has gone (an action that offers Undo).
+     @State private var afterClose: (@MainActor () -> Void)?
+@@ -337,8 +337,8 @@ package struct SettingsSportHomePage: View {
+         self.frontFollows = frontFollows
+         self.frontGames = frontGames
+         let model = browse.sportFollows
+-        _model = ObservedObject(wrappedValue: model)
+-        _delay = ObservedObject(wrappedValue: model.scoreDelay)
++        self.model = model
++        delay = model.scoreDelay
+     }
+ 
+     package var body: some View {
+@@ -380,7 +380,7 @@ package struct SettingsSportHomePage: View {
+                 afterClose = nil
+                 popUp = nil
+             }
+-            .onReceive(model.$follows) { follows in
++            .onChange(of: model.follows, initial: true) { _, follows in
+                 // The offline fixtures apply theirs after the page has appeared.
+                 if model.isFixture { delay.useFixture() }
+                 closeIfGone(follows)
+@@ -979,7 +979,7 @@ package struct SettingsSportHomePage: View {
+         guard model.isFixture, !fixtureLifted, let sport = ProcessInfo.processInfo.environment["PIGTV_UI_TEST_SPORT_LIFTED"],
+               follows?.entry(sport) != nil else { return }
+         fixtureLifted = true
+-        // `$follows` publishes before the model holds the new value: lift once it does.
++        // After the redraw that showed the follows, never during it.
+         Task { @MainActor in lift(sport) }
+     }
+     #endif
+@@ -1289,7 +1289,7 @@ extension View {
+ /// booked (none: no section). Favourite off unfollows at once with Undo (Q4, no question); Record all games on adds or
+ /// turns on the team rule (with its ESPN id where the server keeps them), off removes it with Undo.
+ struct SettingsTeamPopUp: View {
+-    @ObservedObject var model: SportFollowSettingsModel
++    let model: SportFollowSettingsModel
+     let browse: BrowseModel
+     let sport: String
+     let name: String
+@@ -1415,7 +1415,7 @@ struct SettingsTeamPopUp: View {
+ /// each with its switch, saved at once. The sport's last competition can't be switched off here (a sport keeps at least
+ /// one, the server's rule): Following stops the sport. No search (D1).
+ struct SettingsCompetitionsPopUp: View {
+-    @ObservedObject var model: SportFollowSettingsModel
++    let model: SportFollowSettingsModel
+     let sport: String
+     /// This account.
+     let me: String?
+@@ -1517,19 +1517,19 @@ struct SettingsCompetitionsPopUp: View {
+ /// Search across sports (`GET sports/names/search`): rows of badge, name (S4 star when followed), competition and the
+ /// Favourite switch, saved at once. Only with the server's `sportTeamIds` (an older server's is the sport's name picker).
+ struct SettingsAddFavouritePopUp: View {
+-    @ObservedObject var model: SportFollowSettingsModel
++    let model: SportFollowSettingsModel
+     let presenter: AppPresenter
+     let closeThen: @MainActor (@escaping @MainActor () -> Void) -> Void
+-    @StateObject private var search: SportNameSearchModel
++    @State private var search: SportNameSearchModel
+     @State private var text = ""
+     @FocusState private var searchFocused: Bool
+ 
+     init(model: SportFollowSettingsModel, presenter: AppPresenter,
+          closeThen: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void) {
+-        _model = ObservedObject(wrappedValue: model)
++        self.model = model
+         self.presenter = presenter
+         self.closeThen = closeThen
+-        _search = StateObject(wrappedValue: SportNameSearchModel(fetch: { [model] query in try await model.searchNames(query) }))
++        _search = State(initialValue: SportNameSearchModel(fetch: { [model] query in try await model.searchNames(query) }))
+     }
+ 
+     var body: some View {
+diff --git a/PigKit/Sources/SportUI/SportFollowSettingsView.swift b/PigKit/Sources/SportUI/SportFollowSettingsView.swift
+index 1cdaf965..2a22dd30 100644
+--- a/PigKit/Sources/SportUI/SportFollowSettingsView.swift
++++ b/PigKit/Sources/SportUI/SportFollowSettingsView.swift
+@@ -1,5 +1,4 @@
+ import SwiftUI
+-import Combine
+ import PigBase
+ import PigState
+ import PlayerCore
+@@ -12,13 +11,13 @@ import SportCore
+ // MARK: Questions
+ 
+ /// Asks one SportQuestion at a time as an alert on the screen that owns it, and hands the answer back to the model.
+-@MainActor
+-final package class SportQuestionPresenter: ObservableObject {
+-    @Published private(set) package var current: SportQuestion?
+-    private var continuation: CheckedContinuation<Bool, Never>?
++@MainActor @Observable
++final package class SportQuestionPresenter {
++    private(set) package var current: SportQuestion?
++    @ObservationIgnored private var continuation: CheckedContinuation<Bool, Never>?
+ 
+     /// The screen that shows the questions has closed: one asked from now on answers itself, as when it is dismissed.
+-    package var closed = false {
++    @ObservationIgnored package var closed = false {
+         didSet { if closed { dismiss() } }
+     }
+ 
+@@ -48,7 +47,7 @@ final package class SportQuestionPresenter: ObservableObject {
+ }
+ 
+ private struct SportQuestionAlert: ViewModifier {
+-    @ObservedObject var presenter: SportQuestionPresenter
++    let presenter: SportQuestionPresenter
+     func body(content: Content) -> some View {
+         let q = presenter.current
+         content
+@@ -114,7 +113,7 @@ package enum SportSettingsRoute: Identifiable, Hashable {
+ 
+ /// Score delay: −10, the delay, +10 (C-O; only where the server keeps it). #280: one level down from Settings › Sport.
+ struct SportScoreDelayRow: View {
+-    @ObservedObject var delay: ScoreDelaySetting
++    let delay: ScoreDelaySetting
+     /// The iPhone's: the row's own words, no fill behind the two presses (`iphone-design/9-settings/A2`).
+     var plain = false
+ 
+@@ -182,7 +181,7 @@ struct SportScoreDelayRow: View {
+ 
+ /// #280: Score delay's own page, one level down from Settings › Sport.
+ struct SportScoreDelayScreen: View {
+-    @ObservedObject var delay: ScoreDelaySetting
++    let delay: ScoreDelaySetting
+ 
+     var body: some View {
+         #if os(tvOS)
+@@ -278,7 +277,7 @@ nonisolated enum SettingsSportType {
+ /// set in Settings › Sport: dragged on iPhone and iPad, held and moved on the Apple TV's numbered rows (build 2 D10/D14).
+ /// No Move up / Move down on this page (#317).
+ package struct SportFollowScreen: View {
+-    @ObservedObject package var model: SportFollowSettingsModel
++    package let model: SportFollowSettingsModel
+     /// #278: the recording rules' store (Scheduled's too), so a rule changed or removed there redraws the switches.
+     private let ruleStore: RecordingsStore
+     package let sport: String
+@@ -291,7 +290,7 @@ package struct SportFollowScreen: View {
+         self.me = me
+         self.frontFollows = frontFollows
+     }
+-    @StateObject private var questions = SportQuestionPresenter()
++    @State private var questions = SportQuestionPresenter()
+     @Environment(\.dismiss) private var dismiss
+     @Environment(\.colorScheme) private var scheme
+     /// Follow a team…'s search (a cover on the TV, pushed on iOS from outside the Form, which is in edit mode).
+@@ -593,7 +592,7 @@ package struct SportFollowScreen: View {
+ 
+ /// The catalogue's sports not followed yet; choosing one follows it (with its first league) and closes the list.
+ package struct SportAddSportScreen: View {
+-    @ObservedObject package var model: SportFollowSettingsModel
++    package let model: SportFollowSettingsModel
+     /// The sport just followed (nil: none).
+     package let done: (String?) -> Void
+     @Environment(\.dismiss) private var dismiss
+@@ -649,7 +648,7 @@ package struct SportAddSportScreen: View {
+     }
+ 
+     package init(model: SportFollowSettingsModel, done: @escaping (String?) -> Void) {
+-        _model = ObservedObject(wrappedValue: model)
++        self.model = model
+         self.done = done
+     }
+ }
+@@ -658,7 +657,7 @@ package struct SportAddSportScreen: View {
+ 
+ /// A search over the names the sport's followed leagues offer (deduped, any case, not followed already, up to 30).
+ package struct SportNameSearchScreen: View {
+-    @ObservedObject package var model: SportFollowSettingsModel
++    package let model: SportFollowSettingsModel
+     package let sport: String
+     @State private var query = ""
+     @Environment(\.dismiss) private var dismiss
+@@ -730,7 +729,7 @@ package struct SportNameSearchScreen: View {
+     }
+ 
+     package init(model: SportFollowSettingsModel, sport: String) {
+-        _model = ObservedObject(wrappedValue: model)
++        self.model = model
+         self.sport = sport
+     }
+ }
+diff --git a/PigKit/Sources/SportUI/SportHomePage.swift b/PigKit/Sources/SportUI/SportHomePage.swift
+index d2906736..7a54353a 100644
+--- a/PigKit/Sources/SportUI/SportHomePage.swift
++++ b/PigKit/Sources/SportUI/SportHomePage.swift
+@@ -264,11 +264,22 @@ struct SportLaneCards: Layout {
+     }
+ }
+ 
++/// #452 (Codex R2, high): hears whether the sport presenter has a page up (Choose quality), now and as it changes. A
++/// modifier of its own, so a page that comes or goes redraws this and not the Sport home.
++private struct SportPageWatch: ViewModifier {
++    let presenter: SportPresenter?
++    let changed: (Bool) -> Void
++
++    func body(content: Content) -> some View {
++        content.onChange(of: presenter?.presented != nil, initial: true) { _, up in changed(up) }
++    }
++}
++
+ struct SportHomePage: View {
+     let app: AppModel
+     let browse: BrowseModel
+-    @ObservedObject private var model: SportFrontModel
+-    @ObservedObject private var hideScores: HideScoresModel
++    private let model: SportFrontModel
++    private let hideScores: HideScoresModel
+     @StateObject private var flow = SportRecordFlow()
+     @State private var list: SportHomeListRequest?
+     /// The list's filters (Mock 5 B: All sports, Following first).
+@@ -316,8 +327,8 @@ struct SportHomePage: View {
+     init(app: AppModel, browse: BrowseModel) {
+         self.app = app
+         self.browse = browse
+-        _model = ObservedObject(wrappedValue: browse.sportFront)
+-        _hideScores = ObservedObject(wrappedValue: browse.hideScores)
++        model = browse.sportFront
++        hideScores = browse.hideScores
+     }
+ 
+     /// Scores hidden when the answer or the account's preference says so (#278), as every Sport page decides it.
+@@ -420,9 +431,9 @@ struct SportHomePage: View {
+         .onChange(of: app.presenter.idle) { _, idle in
+             if idle { listUncovered(sportPageUp: presenter?.presented != nil) }
+         }
+-        .onReceive(sportPageChanges) { up in
++        .modifier(SportPageWatch(presenter: presenter) { up in
+             if !up { listUncovered(sportPageUp: false) }
+-        }
++        })
+         .onReceive(NotificationCenter.default.publisher(for: .pigCloseCovers)) { _ in
+             chosen = nil
+             pendingMenu = nil
+@@ -437,12 +448,6 @@ struct SportHomePage: View {
+         !app.presenter.idle || sportPageUp
+     }
+ 
+-    /// #452 (Codex R2, high): whether the sport presenter has a page up (Choose quality), as it changes.
+-    private var sportPageChanges: AnyPublisher<Bool, Never> {
+-        guard let presenter else { return Just(false).eraseToAnyPublisher() }
+-        return presenter.$presented.map { $0 != nil }.removeDuplicates().eraseToAnyPublisher()
+-    }
+-
+     /// #452 (Codex R2, high): nothing is over the list now: All live games, emptied by a refresh while something was,
+     /// closes if it is still empty (a later refresh may have brought games back).
+     private func listUncovered(sportPageUp: Bool) {
+diff --git a/PigKit/Sources/SportUI/SportPages.swift b/PigKit/Sources/SportUI/SportPages.swift
+index ce76325c..0ca50367 100644
+--- a/PigKit/Sources/SportUI/SportPages.swift
++++ b/PigKit/Sources/SportUI/SportPages.swift
+@@ -21,13 +21,13 @@ private struct SportPages: ViewModifier {
+     let app: AppModel
+     let browse: BrowseModel
+     let clock: Date
+-    @StateObject private var presenter: SportPresenter
++    @State private var presenter: SportPresenter
+ 
+     init(app: AppModel, browse: BrowseModel, clock: Date, origin: String?) {
+         self.app = app
+         self.browse = browse
+         self.clock = clock
+-        _presenter = StateObject(wrappedValue: SportPresenter(app: app, origin: origin))
++        _presenter = State(initialValue: SportPresenter(app: app, origin: origin))
+     }
+ 
+     func body(content: Content) -> some View {
+@@ -132,7 +132,7 @@ extension View {
+ /// #452 (1.20.1): `sportPagesOver`: claims the presenter's pages while it is in the window, and draws them as
+ /// `SportPages.page` does on the Apple TV.
+ private struct SportPagesLayer: ViewModifier {
+-    @ObservedObject var presenter: SportPresenter
++    let presenter: SportPresenter
+     let app: AppModel
+     let browse: BrowseModel
+     let dismissed: () -> Void
+diff --git a/PigKit/Sources/SportUI/SportScheduleViews.swift b/PigKit/Sources/SportUI/SportScheduleViews.swift
+index 9032a1d7..bed89e6b 100644
+--- a/PigKit/Sources/SportUI/SportScheduleViews.swift
++++ b/PigKit/Sources/SportUI/SportScheduleViews.swift
+@@ -834,9 +834,9 @@ private struct PlannedNotice {
+     let words: String
+ }
+ 
+-/// #540: hears this device's Record when it's listed answers (`SportPresenter` is not observed by the list itself).
++/// #540: hears this device's Record when it's listed answers (apart from the list's own redraw).
+ private struct SportAnswersReader: View {
+-    @ObservedObject var presenter: SportPresenter
++    let presenter: SportPresenter
+     let changed: () -> Void
+ 
+     var body: some View {
+diff --git a/PigTVTests/SourceShapeTests.swift b/PigTVTests/SourceShapeTests.swift
+index 04b88bfa..4c930641 100644
+--- a/PigTVTests/SourceShapeTests.swift
++++ b/PigTVTests/SourceShapeTests.swift
+@@ -42,20 +42,13 @@ final class SourceShapeTests: XCTestCase {
+         "GuideCategoriesModel",
+         "GuideClock",
+         "GuideMoment",
+-        "HideScoresModel",
+         "LibrarySearchRunner",
+         "PiPHandle",
+         "PlaybackModel",
+         "PlayerThumbnailStore",
+         "RecordingPlayerModel",
+         "RecordingsNavigation",
+-        "ScoreDelaySetting",
+-        "SportFollowSettingsModel",
+-        "SportFrontModel",
+         "SportModel",
+-        "SportNameSearchModel",
+-        "SportPresenter",
+-        "SportQuestionPresenter",
+         "SportRecordFlow",
+         "SportUpcomingLoader",
+     ]
+-- 
+2.43.0
+

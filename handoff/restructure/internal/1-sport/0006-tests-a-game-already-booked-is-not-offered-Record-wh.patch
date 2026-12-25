@@ -1,0 +1,41 @@
+From 92eeec6ba88496714f031d54cdbcff47bbac3135 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:34:09 +0000
+Subject: [PATCH 6/7] tests: a game already booked is not offered Record when
+ it's listed
+
+The check PigTV#623 added sat in a test of the old banners' models, which go with them: it now asks the same of a game's card.
+
+Refs maroge1990/PigTV#624
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTpmYCJLvrmHtSpA3m
+---
+ PigTVTests/SportStartGapTests.swift | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/PigTVTests/SportStartGapTests.swift b/PigTVTests/SportStartGapTests.swift
+index 5cc1e6a3..2e0f5ccd 100644
+--- a/PigTVTests/SportStartGapTests.swift
++++ b/PigTVTests/SportStartGapTests.swift
+@@ -77,6 +77,17 @@ final class SportStartGapTests: XCTestCase {
+         XCTAssertFalse(try says(front("finished", started: 200, channel: false)), "its recording")
+     }
+ 
++    /// PigTV#623: a game to come that has a recording already is never offered Record when it's listed, though the guide no
++    /// longer lists a channel for it.
++    func testABookedGameWithNoChannelIsNotOfferedAgain() throws {
++        let front = try front("scheduled", started: -9, channel: false), now = SportFrontText.date(front.now)
++        var game = try XCTUnwrap(front.games.first)
++        game.recording = nil
++        XCTAssertEqual(SportFutureRecord.offer(game, now: now), .record)
++        game.recording = SportsGame.RecordingMark(scheduleId: 9, status: "scheduled")
++        XCTAssertNil(SportFutureRecord.offer(game, now: now))
++    }
++
+     /// PigTV#652: with ESPN out, a game from hours ago does not lead Coming up; one just started still does.
+     func testAnOverdueGameGoesAfterThoseToCome() throws {
+         func order(_ minutes: Double) throws -> [String] {
+-- 
+2.43.0
+

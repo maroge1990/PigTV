@@ -1,0 +1,198 @@
+From 7c320f02fe83b31d3ea90d48f7ee7344da02b9fc Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:30:17 +0000
+Subject: [PATCH 2/4] Search: its runner is @Observable
+
+Whether the server has no search is tracked too: the field's words and the page's state are made from it, and were redrawn only
+because the answer beside it was published.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTpmYCJLvrmHtSpA3m
+---
+ PigKit/Sources/GuideUI/GuideSheets.swift      |  4 ++--
+ PigKit/Sources/SearchCore/LibrarySearch.swift | 18 +++++++++---------
+ PigKit/Sources/SearchUI/SearchPhone.swift     |  5 +++--
+ PigKit/Sources/SearchUI/SearchTab.swift       |  5 +++--
+ PigKit/Sources/SearchUI/SearchTabPad.swift    |  5 +++--
+ PigTVTests/SourceShapeTests.swift             |  1 -
+ 6 files changed, 20 insertions(+), 18 deletions(-)
+
+diff --git a/PigKit/Sources/GuideUI/GuideSheets.swift b/PigKit/Sources/GuideUI/GuideSheets.swift
+index 93f72b4b..4cf96c27 100644
+--- a/PigKit/Sources/GuideUI/GuideSheets.swift
++++ b/PigKit/Sources/GuideUI/GuideSheets.swift
+@@ -73,7 +73,7 @@ package struct GuideSearchPage: View {
+ 
+     @State private var query = ""
+     /// #57: the server's search (debounced, stale answers dropped), or the loaded guide's on an older server.
+-    @StateObject private var runner: LibrarySearchRunner
++    @State private var runner: LibrarySearchRunner
+     /// Sections showing every row ("Show all").
+     @State private var expanded: Set<LibrarySearchSection> = []
+     @State private var recent: [String] = []
+@@ -96,7 +96,7 @@ package struct GuideSearchPage: View {
+         self.openProgramme = openProgramme
+         self.pushedFrom = pushedFrom
+         self.actions = actions
+-        _runner = StateObject(wrappedValue: Self.runner(for: model))
++        _runner = State(initialValue: Self.runner(for: model))
+     }
+ 
+     #if DEBUG
+diff --git a/PigKit/Sources/SearchCore/LibrarySearch.swift b/PigKit/Sources/SearchCore/LibrarySearch.swift
+index f733eab4..0188f8af 100644
+--- a/PigKit/Sources/SearchCore/LibrarySearch.swift
++++ b/PigKit/Sources/SearchCore/LibrarySearch.swift
+@@ -1,5 +1,5 @@
+ import Foundation
+-import Combine
++import Observation
+ import PigBase
+ import SportCore
+ 
+@@ -156,8 +156,8 @@ extension APIClient {
+ /// Runs Search as the viewer types: 300 ms after the last change, one request at a time (a newer query cancels the one
+ /// before, and an answer for an older query is never shown). A 404 (an older server) switches to the loaded guide's
+ /// search for the rest of the page's life; any other failure shows the guide's results for that query, marked.
+-@MainActor
+-final package class LibrarySearchRunner: ObservableObject {
++@MainActor @Observable
++final package class LibrarySearchRunner {
+     package static let minimumLength = 2
+     nonisolated package static let serverLimit = 20
+ 
+@@ -165,11 +165,11 @@ final package class LibrarySearchRunner: ObservableObject {
+     package typealias Fallback = @MainActor (String, _ serverFailed: Bool) async -> LibrarySearchResults
+ 
+     /// The results shown (for `searched`); nil before the first search, and after the query is cleared.
+-    @Published private(set) package var results: LibrarySearchResults?
++    private(set) package var results: LibrarySearchResults?
+     /// The query the results are for (trimmed).
+-    @Published private(set) package var searched: String?
++    private(set) package var searched: String?
+     /// A search is waiting or running for the current query.
+-    @Published private(set) package var busy = false
++    private(set) package var busy = false
+     /// The server answered 404: it has no search endpoint, so the guide is searched instead.
+     private(set) package var serverMissing = false
+     /// Searches go through the loaded guide (no server search, or an older server).
+@@ -178,9 +178,9 @@ final package class LibrarySearchRunner: ObservableObject {
+     private let fetch: Fetch?
+     private let fallback: Fallback
+     private let debounce: Duration
+-    private var task: Task<Void, Never>?
+-    private var generation = 0
+-    private var answeredAt = Date.distantPast
++    @ObservationIgnored private var task: Task<Void, Never>?
++    @ObservationIgnored private var generation = 0
++    @ObservationIgnored private var answeredAt = Date.distantPast
+     package static let staleAfter: TimeInterval = 60
+ 
+     /// `fetch` nil: no server search at all (the offline fixtures).
+diff --git a/PigKit/Sources/SearchUI/SearchPhone.swift b/PigKit/Sources/SearchUI/SearchPhone.swift
+index 1a7f4ce6..3dfbce4d 100644
+--- a/PigKit/Sources/SearchUI/SearchPhone.swift
++++ b/PigKit/Sources/SearchUI/SearchPhone.swift
+@@ -126,7 +126,7 @@ nonisolated enum SearchPhoneRules {
+ #if os(iOS)
+ package struct SearchPhonePage: View {
+     @State private var search: SearchTouchModel
+-    @StateObject private var runner: LibrarySearchRunner
++    @State private var runner: LibrarySearchRunner
+     @State private var expanded: Set<LibrarySearchSection> = []
+     @State private var team: SearchPhoneTeam?
+     @FocusState private var typing: Bool
+@@ -141,7 +141,7 @@ package struct SearchPhonePage: View {
+ 
+     init(_ search: SearchTouchModel, close: @escaping () -> Void) {
+         _search = State(initialValue: search)
+-        _runner = StateObject(wrappedValue: search.runner)
++        _runner = State(initialValue: search.runner)
+         self.close = close
+     }
+ 
+@@ -225,6 +225,7 @@ package struct SearchPhonePage: View {
+ 
+     @ViewBuilder
+     private var page: some View {
++        let _ = runner.busy // a press on an ended row checks again: redrawn at once, and also when that fails
+         let results = runner.results(for: search.query)
+         let state = PageState.search(query: search.query, searched: results?.query, found: results.map { !$0.isEmpty } ?? false,
+                                      guide: runner.usesGuide ? browse.guideState : .content,
+diff --git a/PigKit/Sources/SearchUI/SearchTab.swift b/PigKit/Sources/SearchUI/SearchTab.swift
+index 3d0bcb69..a970387c 100644
+--- a/PigKit/Sources/SearchUI/SearchTab.swift
++++ b/PigKit/Sources/SearchUI/SearchTab.swift
+@@ -225,7 +225,7 @@ package struct SearchTabPage: View {
+     @State private var query = ""
+     @State private var filter: SearchTabFilter = .all
+     /// The server's search (debounced, stale answers dropped), or the loaded guide's on an older server.
+-    @StateObject private var runner: LibrarySearchRunner
++    @State private var runner: LibrarySearchRunner
+     @State private var recent: [String] = []
+     @State private var followBusy: Set<String> = []
+     /// What the account follows (Settings › Sport's model, kept in step with it): a team row's star, and what Select does.
+@@ -241,7 +241,7 @@ package struct SearchTabPage: View {
+     package init(app: AppModel, browse: BrowseModel) {
+         self.app = app
+         self.browse = browse
+-        _runner = StateObject(wrappedValue: GuideSearchPage.runner(for: browse))
++        _runner = State(initialValue: GuideSearchPage.runner(for: browse))
+     }
+ 
+     package var body: some View {
+@@ -291,6 +291,7 @@ package struct SearchTabPage: View {
+ 
+     @ViewBuilder
+     private var page: some View {
++        let _ = runner.busy // a press on an ended row checks again: redrawn at once, and also when that fails
+         // Only the answer for the query on screen: an earlier query's rows are never shown under a newer one.
+         let results = runner.results(for: query)
+         let state = PageState.search(query: query, searched: results?.query, found: results.map { !$0.isEmpty } ?? false,
+diff --git a/PigKit/Sources/SearchUI/SearchTabPad.swift b/PigKit/Sources/SearchUI/SearchTabPad.swift
+index 36f9266a..cdcf2f8f 100644
+--- a/PigKit/Sources/SearchUI/SearchTabPad.swift
++++ b/PigKit/Sources/SearchUI/SearchTabPad.swift
+@@ -127,7 +127,7 @@ package struct SearchTabPad: View {
+ 
+     @State private var search: SearchTouchModel
+     @State private var filter: SearchTabFilter = .all
+-    @StateObject private var runner: LibrarySearchRunner
++    @State private var runner: LibrarySearchRunner
+     @FocusState private var fieldFocused: Bool
+     /// The keyboard's end frame in the screen's coordinates (nil when hidden), and the window this page is in, so the
+     /// page measures how far the keyboard covers that window (a Stage Manager window need not reach the screen's foot).
+@@ -139,7 +139,7 @@ package struct SearchTabPad: View {
+         self.browse = browse
+         let search = SearchTouchModel(app: app, browse: browse)
+         _search = State(initialValue: search)
+-        _runner = StateObject(wrappedValue: search.runner)
++        _runner = State(initialValue: search.runner)
+     }
+ 
+     package var body: some View {
+@@ -236,6 +236,7 @@ package struct SearchTabPad: View {
+     /// Under the field: the recent searches before typing, else the search's state, else the pills and the list.
+     @ViewBuilder
+     private func below(_ layout: SearchPadLayout) -> some View {
++        let _ = runner.busy // a press on an ended row checks again: redrawn at once, and also when that fails
+         let results = runner.results(for: search.query)
+         let state = PageState.search(query: search.query, searched: results?.query, found: results.map { !$0.isEmpty } ?? false,
+                                      guide: runner.usesGuide ? browse.guideState : .content,
+diff --git a/PigTVTests/SourceShapeTests.swift b/PigTVTests/SourceShapeTests.swift
+index 0f0b76f7..9031798b 100644
+--- a/PigTVTests/SourceShapeTests.swift
++++ b/PigTVTests/SourceShapeTests.swift
+@@ -39,7 +39,6 @@ final class SourceShapeTests: XCTestCase {
+     /// maroge1990/PigTV#469: the models still on `ObservableObject`. They move to `@Observable` an area at a time, and each
+     /// move takes its name out. A new model is `@Observable`: never add a name here.
+     nonisolated static let stillObservableObjects: Set<String> = [
+-        "LibrarySearchRunner",
+         "PiPHandle",
+         "PlaybackModel",
+         "PlayerThumbnailStore",
+-- 
+2.43.0
+

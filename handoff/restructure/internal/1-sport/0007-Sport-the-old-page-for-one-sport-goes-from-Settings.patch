@@ -1,0 +1,1345 @@
+From 054109b1d187cb584d2fb8f1d8728d37eedff45d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:45:37 +0000
+Subject: [PATCH 7/7] Sport: the old page for one sport goes from Settings
+
+Nothing has opened a sport's own page or "Add a sport" since the sports became tiles with a pop-up; only tests did. The two pages go, with
+the team row, the removals and questions only they used (one of them deleted a recording rule before the unfollow was saved). "Follow a
+team" on an older server stays.
+
+Refs maroge1990/PigTV#624
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTpmYCJLvrmHtSpA3m
+---
+ PigKit/Sources/SettingsUI/SettingsPad.swift   |   6 +-
+ PigKit/Sources/SettingsUI/SettingsView.swift  |   6 +-
+ .../Sources/SportCore/SportFollowModels.swift |  14 +-
+ .../SportCore/SportFollowSettingsModel.swift  |  81 ---
+ PigKit/Sources/SportCore/SportTeamRow.swift   |  65 ---
+ .../Sources/SportUI/SettingsPad+SportUI.swift |  25 +-
+ .../SportUI/SettingsSportHomeView.swift       |   1 -
+ .../SportUI/SportFollowSettingsView.swift     | 522 +-----------------
+ PigTVTests/PolishTests.swift                  |   2 +-
+ PigTVTests/SettingsPadTests.swift             |  63 +--
+ PigTVTests/SportFollowTests.swift             |  58 +-
+ PigTVTests/SportRuleOwnerTests.swift          |  25 +-
+ PigTVTests/SportTeamRowTests.swift            |  78 ---
+ docs/ARCHITECTURE.md                          |  12 +-
+ 14 files changed, 73 insertions(+), 885 deletions(-)
+ delete mode 100644 PigKit/Sources/SportCore/SportTeamRow.swift
+ delete mode 100644 PigTVTests/SportTeamRowTests.swift
+
+diff --git a/PigKit/Sources/SettingsUI/SettingsPad.swift b/PigKit/Sources/SettingsUI/SettingsPad.swift
+index c7c51261..b45606a2 100644
+--- a/PigKit/Sources/SettingsUI/SettingsPad.swift
++++ b/PigKit/Sources/SettingsUI/SettingsPad.swift
+@@ -6,8 +6,8 @@ import PlayerCore
+ import SportCore
+ import SportUI
+ 
+-// 1.11.0 R9 (iPad): Settings' right side is the live page, edited in place. A deeper step (a sport's page, Add a sport,
+-// a sport's Follow search) replaces the right side, with "‹ <where it goes back to>" above it (rose, 14 pt semibold,
++// 1.11.0 R9 (iPad): Settings' right side is the live page, edited in place. A deeper step (a
++// sport's Follow search) replaces the right side, with "‹ <where it goes back to>" above it (rose, 14 pt semibold,
+ // as 1.8.0 A5's "‹ Sport"); the tab bar stays on every step (nothing is pushed). The menu rows each carry a value line.
+ // The Apple TV has its own Settings; the iPhone's menu is `SettingsPhone`.
+ 
+@@ -107,7 +107,7 @@ nonisolated struct SettingsPadDetail: Equatable, Sendable {
+         if !opened.isEmpty { opened.removeLast() }
+     }
+ 
+-    /// Codex r1: a step finishing (a sport no longer followed, a sport added, a name followed) closes only itself, and
++    /// Codex r1: a step finishing (a name followed) closes only itself, and
+     /// only while it is the one shown. A slow save that completes after its step was left (and another opened, even the
+     /// same step again) changes nothing, and closing the same step twice goes back once.
+     mutating func close(_ id: StepID) {
+diff --git a/PigKit/Sources/SettingsUI/SettingsView.swift b/PigKit/Sources/SettingsUI/SettingsView.swift
+index aebdf214..02c77a6a 100644
+--- a/PigKit/Sources/SettingsUI/SettingsView.swift
++++ b/PigKit/Sources/SettingsUI/SettingsView.swift
+@@ -444,7 +444,7 @@ package struct LibrarySettings: View {
+         }
+     }
+ 
+-    /// A step's heading: the sport, "Add a sport", or the sport's "Follow a team…".
++    /// A step's heading: the sport's "Follow a team…".
+     private func stepTitle(_ step: SettingsPadStep) -> String {
+         guard case .follow(let sport) = step, let follows = model.browse?.sportFollows, let entry = follows.entry(sport) else {
+             return step.title
+@@ -456,10 +456,6 @@ package struct LibrarySettings: View {
+     private func stepView(_ step: SettingsPadStep) -> some View {
+         if let follows = model.browse?.sportFollows {
+             switch step {
+-            // 1.12.0 (Codex R2 #1): the iPad split view's sport page gets the cached logos too.
+-            case .sport(let sport): SportFollowScreen(model: follows, sport: sport, me: model.user?.username,
+-                                                      frontFollows: model.browse?.sportFront.front?.follows ?? [])
+-            case .addSport: SportAddSportScreen(model: follows) { _ in }
+             case .follow(let sport): SportNameSearchScreen(model: follows, sport: sport)
+             }
+         }
+diff --git a/PigKit/Sources/SportCore/SportFollowModels.swift b/PigKit/Sources/SportCore/SportFollowModels.swift
+index b1591041..28415a61 100644
+--- a/PigKit/Sources/SportCore/SportFollowModels.swift
++++ b/PigKit/Sources/SportCore/SportFollowModels.swift
+@@ -614,7 +614,7 @@ nonisolated package enum SportFollowLogic {
+         "\(s.label) has \(s.team) games too (the first \(day(s.start, calendar: calendar)))."
+     }
+ 
+-    /// What `forgetRules` left behind: rules that could not be stopped, or the rules could not be read at all.
++    /// What an unfollow left behind: rules that could not be stopped, or the rules could not be read at all.
+     nonisolated package struct Leftover: Equatable, Sendable {
+         package var failed: [String] = []
+         package var unknown = false
+@@ -631,18 +631,6 @@ nonisolated package enum SportFollowLogic {
+ 
+     // MARK: Questions (the web's confirm texts)
+ 
+-    package static func stopFollowingQuestion(_ entry: SportFollows.Entry) -> SportQuestion {
+-        SportQuestion(title: "Stop following \(entry.sport)\(entry.teams.isEmpty ? "" : " and \(entry.teams.joined(separator: ", "))")?",
+-                      message: nil, confirm: "Stop following", cancel: "Cancel", confirmIsDestructive: true, dismissAnswer: false)
+-    }
+-
+-    package static func removeLeagueQuestion(orphans: [String], sport: String, label: String) -> SportQuestion {
+-        let one = orphans.count == 1
+-        return SportQuestion(title: "Remove \(label)?",
+-                             message: "\(orphans.joined(separator: ", ")) \(one ? "plays" : "play") in no other league you follow in \(sport), so \(one ? "it" : "they") will be unfollowed too.",
+-                             confirm: "Remove", cancel: "Cancel", confirmIsDestructive: true, dismissAnswer: false)
+-    }
+-
+     /// Unfollowing a name with "Record every game" on: kept unless "Stop recording" is chosen (Menu keeps it).
+     package static func keepRecordingQuestion(_ name: String) -> SportQuestion {
+         SportQuestion(title: "Keep recording every \(name) game?", message: "Recordings already made stay.",
+diff --git a/PigKit/Sources/SportCore/SportFollowSettingsModel.swift b/PigKit/Sources/SportCore/SportFollowSettingsModel.swift
+index 9b76d216..42f69f58 100644
+--- a/PigKit/Sources/SportCore/SportFollowSettingsModel.swift
++++ b/PigKit/Sources/SportCore/SportFollowSettingsModel.swift
+@@ -136,10 +136,6 @@ final package class SportFollowSettingsModel {
+     package func ruleIsBusy(_ sport: String, _ name: String) -> Bool {
+         !rulesKnown || ruleBusy.contains("\(sport)|\(name)") || ruleRemovalPending(sport, name)
+     }
+-    /// The catalogue sports not followed yet, in its order.
+-    package var unfollowedSports: [SportCatalog.Sport] { catalog.sports.filter { s in follows?.entry(s.sport) == nil } }
+-    /// A sport the catalogue has one league for: added with it, and no league editing.
+-    package func isOneLeague(_ sport: String) -> Bool { (catalog.sport(sport)?.leagues.count ?? 0) <= 1 }
+ 
+     // MARK: Loading
+ 
+@@ -387,54 +383,11 @@ final package class SportFollowSettingsModel {
+         await save({ SportFollowLogic.orderSports($0, order) }, order: order)
+     }
+ 
+-    /// A league dragged to a new place on its sport's page (iPhone, iPad; always on, saved at the drop).
+-    package func moveLeagues(_ sport: String, from source: IndexSet, to destination: Int) async {
+-        guard let shown = follows?.entry(sport)?.leagues else { return }
+-        let order = SportFollowLogic.moved(shown, from: source, to: destination)
+-        await save { SportFollowLogic.orderLeagues($0, sport, order) }
+-    }
+-
+-    /// Follows a sport with its first league. -> whether it is followed now.
+-    @discardableResult
+-    package func addSport(_ sport: String) async -> Bool {
+-        let one = isOneLeague(sport)
+-        await save({ [catalog] in SportFollowLogic.addSport($0, sport, catalog: catalog) },
+-                   done: { one ? "Following \(sport)." : "Following \(sport). Open it to choose its leagues." })
+-        let followed = follows?.entry(sport) != nil
+-        if followed { PigHaptic.play(.follow) }
+-        return followed
+-    }
+-
+     package func addLeague(_ sport: String, _ league: String) async {
+         let label = label(league)
+         await save({ SportFollowLogic.addLeague($0, sport, league) }, done: { "Added \(label)." })
+     }
+ 
+-    package func removeLeague(_ sport: String, _ league: String, ask: Ask) async {
+-        guard let follows else { return }
+-        let label = label(league)
+-        let (_, orphans, error) = SportFollowLogic.removeLeague(follows, sport, league, namesOf: namesOf)
+-        if let error { message = error; return }
+-        if !orphans.isEmpty, !(await ask(SportFollowLogic.removeLeagueQuestion(orphans: orphans, sport: sport, label: label))) { return }
+-        settleRemovedRules(sport, orphans)
+-        let left = await forgetRules(sport, orphans, ask: ask)
+-        await save({ s in
+-            let removed = SportFollowLogic.removeLeague(s, sport, league)
+-            return removed.error == nil ? SportFollowLogic.removeNames(removed.state, sport, orphans) : nil
+-        }, done: { SportFollowLogic.after("Removed \(label).", left) })
+-    }
+-
+-    /// -> whether the sport was stopped.
+-    @discardableResult
+-    package func removeSport(_ sport: String, ask: Ask) async -> Bool {
+-        guard let entry = entry(sport) else { return false }
+-        guard await ask(SportFollowLogic.stopFollowingQuestion(entry)) else { return false }
+-        settleRemovedRules(sport, entry.teams)
+-        let left = await forgetRules(sport, entry.teams, ask: ask)
+-        await save({ SportFollowLogic.removeSport($0, sport) }, done: { SportFollowLogic.after("Stopped following \(sport).", left) })
+-        return self.entry(sport) == nil
+-    }
+-
+     /// Follows one of the names the sport's leagues offer (or, before any are known, the name as typed). -> whether it is
+     /// followed now.
+     @discardableResult
+@@ -569,12 +522,6 @@ final package class SportFollowSettingsModel {
+         return Unfollowed(done: true, warning: left == SportFollowLogic.Leftover() ? nil : said)
+     }
+ 
+-    package func unfollow(_ sport: String, _ name: String, ask: Ask) async {
+-        settleRemovedRules(sport, [name])
+-        let left = await forgetRules(sport, [name], ask: ask)
+-        await save({ SportFollowLogic.removeNames($0, sport, [name]) }, done: { SportFollowLogic.after("Unfollowed \(name).", left) })
+-    }
+-
+     package func accept(_ suggestion: SportSuggestions.Suggestion) async {
+         await save({ SportFollowLogic.addLeague($0, suggestion.sport, suggestion.league) }, done: { "Added \(suggestion.label)." })
+     }
+@@ -607,23 +554,6 @@ final package class SportFollowSettingsModel {
+         }
+     }
+ 
+-    /// D-41 point 11: unfollowing a team asks whether to keep its "Record every game"; not kept, it is deleted. -> the
+-    /// names whose rule could not be stopped, or that the rules could not be read (said, never hidden behind "Unfollowed").
+-    package func forgetRules(_ sport: String, _ names: [String], ask: Ask) async -> SportFollowLogic.Leftover {
+-        var left = SportFollowLogic.Leftover()
+-        guard !names.isEmpty, rulesAvailable, !isFixture else { return left }
+-        await loadRules() // what is set now, not when the section opened
+-        guard rulesKnown else { left.unknown = true; return left }
+-        for name in names {
+-            guard let rule = rule(sport, name), rule.isOn else { continue }
+-            if await ask(SportFollowLogic.keepRecordingQuestion(name)) { continue }
+-            do {
+-                if try await deleteRule(sport, name, asked: rule.id) == .rulesUnknown { left.unknown = true }
+-            } catch { left.failed.append(name) }
+-        }
+-        return left
+-    }
+-
+     /// What a change through the rules' owner came to.
+     private enum RuleOutcome { case sent, unchanged, rulesUnknown }
+ 
+@@ -640,17 +570,6 @@ final package class SportFollowSettingsModel {
+         return sent ? .sent : unknown ? .rulesUnknown : .unchanged
+     }
+ 
+-    /// #278: deletes the rule the user was asked about, through the owner once its turn comes, unless it has gone or
+-    /// been removed in Recordings meanwhile (never a second DELETE). The owner reloads the rules after it.
+-    @discardableResult
+-    private func deleteRule(_ sport: String, _ name: String, asked id: Int) async throws -> RuleOutcome {
+-        guard let ruleOwner else { return .unchanged }
+-        return try await changeRule(ruleOwner) { [self] in
+-            guard let now = rule(sport, name), now.id == id else { return nil }
+-            return .delete(id: id)
+-        }
+-    }
+-
+     /// 1.3.1: the same for the very rule asked about, whatever its spelling.
+     private func deleteRule(asked id: Int) async throws -> RuleOutcome {
+         guard let ruleOwner else { return .unchanged }
+diff --git a/PigKit/Sources/SportCore/SportTeamRow.swift b/PigKit/Sources/SportCore/SportTeamRow.swift
+deleted file mode 100644
+index 13127051..00000000
+--- a/PigKit/Sources/SportCore/SportTeamRow.swift
++++ /dev/null
+@@ -1,65 +0,0 @@
+-import Foundation
+-import PigBase
+-
+-/// 1.12.0 (item 12, Q5 A + Q5b C): a followed team's row in Settings › Sport is the switch for "record every game".
+-/// Disc and name, then the rose recording mark (filled = records every game, ring = not). Select (a tap on iPad) toggles
+-/// it; Unfollow is hold Select (touch and hold, a swipe, or the context menu on iPad). No buttons on the row and no ★
+-/// (the page is already the followed-teams list). Pure, so the rules are tested without SwiftUI (SportTeamRowTests).
+-nonisolated package struct SportTeamRow: Equatable, Sendable {
+-    package let name: String
+-    /// The rules can be read and written for this sport (not people, not offline fixtures without rules).
+-    package let records: Bool
+-    /// "Record every game" is on for the team.
+-    package let on: Bool
+-    /// The account can change follows.
+-    package let canEdit: Bool
+-    /// A rule change for this team is in flight.
+-    package let busy: Bool
+-    /// "(set by Name)" when another person set the rule, else "".
+-    package let by: String
+-
+-    /// What a press of the row does.
+-    package enum Action: Equatable, Sendable {
+-        /// Send the existing team-rule change: On (`.enable`/`.add`) or Off (asks first, then deletes).
+-        case setRecording(on: Bool)
+-        case none
+-    }
+-
+-    /// Select (tap): flips record every game. Nothing while busy, read-only, or where rules do not apply.
+-    package var select: Action { records && canEdit && !busy ? .setRecording(on: !on) : .none }
+-
+-    /// Hold Select (touch and hold, swipe, context menu): whether Unfollow is offered.
+-    package var canUnfollow: Bool { canEdit }
+-
+-    /// The row's controls: it is the control. No buttons on it, no ★.
+-    package static let buttonTitles: [String] = []
+-    package static let showsStar = false
+-
+-    /// The rose mark's shape: filled when it records every game, a ring when not; nil where it does not apply.
+-    package enum Mark: Equatable, Sendable { case filled, ring }
+-    package var mark: Mark? { records ? (on ? .filled : .ring) : nil }
+-
+-    /// VoiceOver: the row is a toggle, valued On / Off, named for what it does.
+-    package var accessibilityLabel: String { records ? "\(name), Records every game\(by)" : name }
+-    package var accessibilityValue: String? { records ? (on ? "On" : "Off") : nil }
+-    package static let unfollowActionName = "Unfollow"
+-
+-    /// Codex R1 #9: where the row is the switch. Q5b C is "Apple TV and iPad"; the iPhone keeps its row from before
+-    /// 1.12.0 (the name with ★ and an Unfollow button, then a Record every game toggle).
+-    package static func isSwitch(isPad: Bool) -> Bool {
+-        #if os(tvOS)
+-        true
+-        #else
+-        isPad
+-        #endif
+-    }
+-
+-    package init(name: String, records: Bool, on: Bool, canEdit: Bool, busy: Bool, by: String) {
+-        self.name = name
+-        self.records = records
+-        self.on = on
+-        self.canEdit = canEdit
+-        self.busy = busy
+-        self.by = by
+-    }
+-}
+diff --git a/PigKit/Sources/SportUI/SettingsPad+SportUI.swift b/PigKit/Sources/SportUI/SettingsPad+SportUI.swift
+index be913195..cfaf10fa 100644
+--- a/PigKit/Sources/SportUI/SettingsPad+SportUI.swift
++++ b/PigKit/Sources/SportUI/SettingsPad+SportUI.swift
+@@ -4,17 +4,12 @@ import PigState
+ 
+ /// R9: a step one or more levels down from a Settings page on the iPad, drawn in place of the right side.
+ nonisolated package enum SettingsPadStep: Hashable, Sendable {
+-    /// A followed sport's page (its leagues and its teams or people).
+-    case sport(String)
+-    case addSport
+     /// A sport's "Follow a team…" search.
+     case follow(String)
+ 
+     /// The step's name: its heading, and the back link's words on the step above it.
+     package var title: String {
+         switch self {
+-        case .sport(let sport): sport
+-        case .addSport: "Add a sport"
+         case .follow(let sport): sport
+         }
+     }
+@@ -66,27 +61,9 @@ extension EnvironmentValues {
+     }
+ }
+ 
+-/// R9: a button's words, with its icon only off the iPad (no icons on the iPad's buttons).
+-struct SettingsPlainLabel: View {
+-    let title: String
+-    let systemImage: String
+-
+-    var body: some View {
+-        if PadIdiom.isPad { Text(title) } else { Label(title, systemImage: systemImage) }
+-    }
+-}
+-
+-extension View {
+-    /// R9: on the iPad, a Settings button of a group, text only and `width` wide; elsewhere as it was.
+-    @ViewBuilder
+-    func settingsPadButton(width: CGFloat? = SettingsPadButtons.pair) -> some View {
+-        if PadIdiom.isPad { buttonStyle(SettingsPadButtonStyle(width: width)) } else { self }
+-    }
+-}
+-
+ /// R9: one width for the buttons of a group (text only, never an icon) on the iPad's Settings pages.
+ nonisolated package enum SettingsPadButtons {
+-    /// A row's own action (Remove, Unfollow).
++    /// A row's own action (Delete the downloads of another account).
+     package static let rowAction: CGFloat = 104
+     /// A pair of actions (Stay signed in / Sign out, Add / No thanks).
+     package static let pair: CGFloat = 180
+diff --git a/PigKit/Sources/SportUI/SettingsSportHomeView.swift b/PigKit/Sources/SportUI/SettingsSportHomeView.swift
+index 3afa5981..f154c18a 100644
+--- a/PigKit/Sources/SportUI/SettingsSportHomeView.swift
++++ b/PigKit/Sources/SportUI/SettingsSportHomeView.swift
+@@ -358,7 +358,6 @@ package struct SettingsSportHomePage: View {
+             .detailCover(item: $route) { route in
+                 switch route {
+                 case .scoreDelay: SportScoreDelayScreen(delay: delay)
+-                case .addSport: SportAddSportScreen(model: model) { _ in self.route = nil }
+                 // Codex R1 (M6): on this page `.sport` is an older server's name picker for the sport (Add favourite).
+                 case .sport(let sport): SportNameSearchScreen(model: model, sport: sport)
+                 }
+diff --git a/PigKit/Sources/SportUI/SportFollowSettingsView.swift b/PigKit/Sources/SportUI/SportFollowSettingsView.swift
+index 2a22dd30..82661e50 100644
+--- a/PigKit/Sources/SportUI/SportFollowSettingsView.swift
++++ b/PigKit/Sources/SportUI/SportFollowSettingsView.swift
+@@ -5,8 +5,8 @@ import PlayerCore
+ import PlayerUI
+ import SportCore
+ 
+-// Settings › Sport (#200, C-U, D-41): Score delay, a sport's names (an older server's Add favourite), and one sport's page
+-// with its leagues and teams. The page itself is `SettingsSportHomeView.swift` on every device.
++// Settings › Sport (#200, C-U, D-41): Score delay, and a sport's names (an older server's Add favourite). The page itself
++// is `SettingsSportHomeView.swift` on every device.
+ 
+ // MARK: Questions
+ 
+@@ -78,14 +78,6 @@ nonisolated enum SportQuestionRole: Equatable, Sendable {
+     }
+ }
+ 
+-nonisolated extension SportFollowLogic {
+-    /// A followed sport's page has nothing left to show: the follows are read and the sport is not among them.
+-    static func pageGone(_ sport: String, follows: SportFollows?) -> Bool {
+-        guard let follows else { return false }
+-        return follows.entry(sport) == nil
+-    }
+-}
+-
+ nonisolated extension SportQuestion {
+     /// The confirm and cancel buttons' roles. The safe choice keeps the cancel role (the alert's default). Codex r1: on the
+     /// iPad nothing is red (red only for live and Recording), so the destructive choice (Stop following, Remove) is plain
+@@ -106,7 +98,6 @@ extension View {
+ /// A page one level down from Settings › Sport: a cover on the TV.
+ package enum SportSettingsRoute: Identifiable, Hashable {
+     case sport(String)
+-    case addSport
+     case scoreDelay
+     package var id: Self { self }
+ }
+@@ -271,388 +262,6 @@ nonisolated enum SettingsSportType {
+     #endif
+ }
+ 
+-// MARK: One sport
+-
+-/// A followed sport: Stop following, its leagues (unless the catalogue has one), and its teams or people. Its order is
+-/// set in Settings › Sport: dragged on iPhone and iPad, held and moved on the Apple TV's numbered rows (build 2 D10/D14).
+-/// No Move up / Move down on this page (#317).
+-package struct SportFollowScreen: View {
+-    package let model: SportFollowSettingsModel
+-    /// #278: the recording rules' store (Scheduled's too), so a rule changed or removed there redraws the switches.
+-    private let ruleStore: RecordingsStore
+-    package let sport: String
+-    package let me: String?
+-
+-    package init(model: SportFollowSettingsModel, sport: String, me: String?, frontFollows: [SportFront.Follow] = []) {
+-        self.model = model
+-        self.ruleStore = model.ruleStore
+-        self.sport = sport
+-        self.me = me
+-        self.frontFollows = frontFollows
+-    }
+-    @State private var questions = SportQuestionPresenter()
+-    @Environment(\.dismiss) private var dismiss
+-    @Environment(\.colorScheme) private var scheme
+-    /// Follow a team…'s search (a cover on the TV, pushed on iOS from outside the Form, which is in edit mode).
+-    @State private var searching = false
+-    /// 1.12.0 (item 12): the team whose Unfollow is being asked (hold Select), and the one whose hold just opened it.
+-    @State private var unfollowing: String?
+-    @State private var held: String?
+-    /// The followed teams' cached logos (the sport list has them; none: the monogram disc).
+-    package var frontFollows: [SportFront.Follow] = []
+-    #if os(iOS)
+-    /// R9 (iPad): this page is a step beside the Settings menu; it opens the search as a step and finishes by going back.
+-    @Environment(\.settingsSteps) private var steps
+-    #endif
+-
+-    package var body: some View {
+-        page
+-            .sportQuestions(questions)
+-            .onAppear {
+-                model.message = ""
+-                // Codex r2: it went while a step above it was shown (its Follow search): Back closes it as well.
+-                if SportFollowLogic.pageGone(sport, follows: model.follows) { close() }
+-            }
+-            // Stopped following here or on another device: nothing left to show.
+-            .onChange(of: SportFollowLogic.pageGone(sport, follows: model.follows)) { _, gone in if gone { close() } }
+-    }
+-
+-    /// Back to Settings › Sport: the iPad's step goes back, a pushed page or a cover is dismissed.
+-    private func close() {
+-        #if os(iOS)
+-        if let steps { steps.close(); return }
+-        #endif
+-        dismiss()
+-    }
+-
+-    private func openSearch() {
+-        #if os(iOS)
+-        if let steps { steps.open(.follow(sport)); return }
+-        #endif
+-        searching = true
+-    }
+-
+-    @ViewBuilder
+-    private var page: some View {
+-        #if os(tvOS)
+-        DetailPage(title: sport) {
+-            VStack(alignment: .leading, spacing: PigSpacing.l) { content }
+-                .frame(maxWidth: 1300, alignment: .leading)
+-                .padding(.horizontal, PigSpacing.section)
+-        }
+-        .accessibilityIdentifier("settings.sport.screen")
+-        .detailCover(isPresented: $searching) { SportNameSearchScreen(model: model, sport: sport) }
+-        #else
+-        Form { content }
+-            .environment(\.editMode, .constant(.active)) // #317: the leagues always show their reorder handles
+-            .navigationDestination(isPresented: $searching) { SportNameSearchScreen(model: model, sport: sport).settingsPushedPage() }
+-            .navigationTitle(sport)
+-            .accessibilityIdentifier("settings.sport.screen")
+-        #endif
+-    }
+-
+-    @ViewBuilder
+-    private var content: some View {
+-        if let entry = model.entry(sport) {
+-            if !model.message.isEmpty {
+-                SportStatusLine(text: model.message).accessibilityIdentifier("settings.sport.message")
+-            }
+-            if model.offline {
+-                SportStatusLine(text: "Can't reach the server: showing your last copy.")
+-            }
+-            Section { stopAction }
+-            if !model.isOneLeague(sport) { leagues(entry) }
+-            names(entry)
+-        }
+-    }
+-
+-    @ViewBuilder
+-    private var stopAction: some View {
+-        #if os(tvOS)
+-        let stop = Button(role: .destructive) {
+-            Task { if await model.removeSport(sport, ask: questions.ask) { close() } }
+-        } label: { Text("Stop following \(sport)") }
+-            .disabled(!model.canEdit)
+-            .accessibilityIdentifier("settings.sport.stop")
+-        DetailActions { stop }
+-        #else
+-        // R9 (iPad): words only, in the text colour (red only for live and Recording).
+-        Button(role: PadIdiom.isPad ? nil : .destructive) {
+-            Task { if await model.removeSport(sport, ask: questions.ask) { close() } }
+-        } label: { SettingsPlainLabel(title: "Stop following \(sport)", systemImage: "xmark.circle") }
+-            .settingsPadButton(width: nil)
+-            .disabled(!model.canEdit)
+-            .accessibilityIdentifier("settings.sport.stop")
+-        #endif
+-    }
+-
+-    @ViewBuilder
+-    private func leagues(_ entry: SportFollows.Entry) -> some View {
+-        Section {
+-            // Like the sports: each league shows its reorder handle (iPhone, iPad); the drop is saved at once.
+-            ForEach(entry.leagues, id: \.self) { league in
+-                SportItemRow {
+-                    Text(model.label(league))
+-                } actions: {
+-                    SportRowAction(title: "Remove", systemImage: "minus.circle", id: "settings.sport.league.\(league).remove") {
+-                        Task { await model.removeLeague(sport, league, ask: questions.ask) }
+-                    }
+-                    .disabled(!model.canEdit)
+-                }
+-            }
+-            #if os(iOS)
+-            .onMove(perform: model.canEdit ? { from, to in Task { await model.moveLeagues(sport, from: from, to: to) } } : nil)
+-            #endif
+-        } header: { header("Leagues") }
+-        let groups = unfollowedLeagues(entry)
+-        if !groups.isEmpty {
+-            Section {
+-                ForEach(groups) { group in
+-                    if let heading = group.heading {
+-                        Text(heading).font(DetailType.rowDetail).foregroundStyle(.secondary)
+-                    }
+-                    #if os(tvOS)
+-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 380), spacing: PigSpacing.l, alignment: .leading)], alignment: .leading, spacing: PigSpacing.l) {
+-                        ForEach(group.leagues, id: \.league) { league in addLeagueButton(league) }
+-                    }
+-                    .focusSection()
+-                    #else
+-                    ForEach(group.leagues, id: \.league) { league in addLeagueButton(league) }
+-                    #endif
+-                }
+-            } header: { header("Add a league") }
+-        }
+-    }
+-
+-    private func addLeagueButton(_ league: SportCatalog.League) -> some View {
+-        Button { Task { await model.addLeague(sport, league.league) } } label: {
+-            #if os(tvOS)
+-            Text(league.label)
+-            #else
+-            SettingsPlainLabel(title: league.label, systemImage: "plus")
+-            #endif
+-        }
+-        .disabled(!model.canEdit)
+-        .accessibilityIdentifier("settings.sport.addLeague.\(league.league)")
+-    }
+-
+-    /// The catalogue's leagues of this sport not followed, under their headings in its order.
+-    private struct LeagueGroup: Identifiable {
+-        let heading: String?
+-        var leagues: [SportCatalog.League]
+-        var id: String { heading ?? "" }
+-    }
+-
+-    private func unfollowedLeagues(_ entry: SportFollows.Entry) -> [LeagueGroup] {
+-        var out: [LeagueGroup] = []
+-        for league in model.catalog.sport(sport)?.leagues ?? [] where !entry.leagues.contains(league.league) {
+-            if let i = out.firstIndex(where: { $0.heading == league.heading }) { out[i].leagues.append(league) }
+-            else { out.append(LeagueGroup(heading: league.heading, leagues: [league])) }
+-        }
+-        return out
+-    }
+-
+-    @ViewBuilder
+-    private func names(_ entry: SportFollows.Entry) -> some View {
+-        let people = model.followsPeople(entry)
+-        let records = !people && model.rulesAvailable
+-        Section {
+-            if entry.teams.isEmpty {
+-                SportStatusLine(text: "None yet: they are highlighted in every league above they play in.")
+-            }
+-            ForEach(SettingsSportLogos.names(entry, follows: frontFollows), id: \.name) { team in
+-                let name = team.name
+-                let rule = model.rowRule(sport, name)
+-                let row = SportTeamRow(
+-                    name: name, records: records, on: rule?.isOn == true, canEdit: model.canEdit,
+-                    busy: model.ruleIsBusy(sport, name),
+-                    by: rule?.createdByName.flatMap { $0 != me ? " (set by \($0))" : nil } ?? "")
+-                teamRow(row, logo: team.logo)
+-            }
+-            followButton(entry, people: people)
+-        } header: { header(SportFollowLogic.namesHeading(sport, people: people)) }
+-    }
+-
+-    /// 1.12.0 (item 12, Q5 A + Q5b C): the row is the switch. Disc, name, then the rose recording mark; Select (tap) flips
+-    /// "record every game", hold Select (touch and hold, swipe, menu) asks to Unfollow. No buttons on the row, no star.
+-    @ViewBuilder
+-    private func teamRow(_ row: SportTeamRow, logo: String?) -> some View {
+-        let name = row.name
+-        let content = SportTeamRowLabel(row: row, logo: logo, client: model.client)
+-        let flip = { if case .setRecording(let on) = row.select { Task { await model.setRecording(sport, name, on: on, ask: questions.ask) } } }
+-        let unfollow = { Task { await model.unfollow(sport, name, ask: questions.ask) } }
+-        let asking = Binding(get: { unfollowing == name }, set: { if !$0 { unfollowing = nil; held = nil } })
+-        #if os(tvOS)
+-        Button {
+-            // The release of the hold that opened Unfollow is not a press of the switch.
+-            if held == name { held = nil; return }
+-            flip()
+-        } label: {
+-            content.font(DetailType.rowTitle)
+-                .padding(.horizontal, PigSpacing.l).padding(.vertical, PigSpacing.s)
+-                .frame(maxWidth: .infinity, alignment: .leading)
+-        }
+-        .buttonStyle(PigSurfaceButtonStyle())
+-        .simultaneousGesture(LongPressGesture(minimumDuration: SportReorder.holdSeconds).onEnded { _ in
+-            if row.canUnfollow { held = name; unfollowing = name }
+-        })
+-        .confirmationDialog("Unfollow \(name)?", isPresented: asking, titleVisibility: .visible) {
+-            Button(SportTeamRow.unfollowActionName) { _ = unfollow() }
+-            Button("Cancel", role: .cancel) {}
+-        }
+-        .accessibilityElement(children: .ignore)
+-        .accessibilityLabel(row.accessibilityLabel)
+-        .accessibilityAddTraits(row.records ? .isToggle : [])
+-        .accessibilityIdentifier("settings.sport.name.\(name).record")
+-        .modifier(TeamRowValue(value: row.accessibilityValue))
+-        .accessibilityAction(named: SportTeamRow.unfollowActionName) { if row.canUnfollow { unfollowing = name } }
+-        #else
+-        if SportTeamRow.isSwitch(isPad: PadIdiom.isPad) {
+-            // iPad: tap flips the mark; touch and hold (menu) or a swipe is Unfollow. The Form is in edit mode, so the
+-            // row is a plain button.
+-            Button(action: flip) { content }
+-                .buttonStyle(.plain)
+-                .contextMenu {
+-                    if row.canUnfollow { Button(SportTeamRow.unfollowActionName) { _ = unfollow() } }
+-                }
+-                .swipeActions(edge: .trailing) {
+-                    if row.canUnfollow { Button(SportTeamRow.unfollowActionName) { _ = unfollow() } }
+-                }
+-                .accessibilityElement(children: .ignore)
+-                .accessibilityLabel(row.accessibilityLabel)
+-                .accessibilityAddTraits(row.records ? .isToggle : [])
+-                .accessibilityIdentifier("settings.sport.name.\(name).record")
+-                .modifier(TeamRowValue(value: row.accessibilityValue))
+-                .accessibilityAction(named: SportTeamRow.unfollowActionName) { if row.canUnfollow { _ = unfollow() } }
+-        } else {
+-            phoneTeamRow(row)
+-        }
+-        #endif
+-    }
+-
+-    #if os(iOS)
+-    /// Codex R1 #9: Q5b C is the Apple TV's and the iPad's; the iPhone keeps its row from before 1.12.0: the name with its
+-    /// star and Unfollow, then the Record every game toggle under it.
+-    @ViewBuilder
+-    private func phoneTeamRow(_ row: SportTeamRow) -> some View {
+-        let name = row.name
+-        SportItemRow {
+-            Label { Text(name) } icon: { Image(systemName: "star.fill").foregroundStyle(Color.pigAccent) }
+-        } actions: {
+-            SportRowAction(title: "Unfollow", systemImage: "minus.circle", id: "settings.sport.name.\(name).unfollow") {
+-                Task { await model.unfollow(sport, name, ask: questions.ask) }
+-            }
+-            .disabled(!model.canEdit)
+-        }
+-        if row.records {
+-            Toggle("Record every game\(row.by)", isOn: Binding(get: { row.on }, set: { value in
+-                Task { await model.setRecording(sport, name, on: value, ask: questions.ask) }
+-            }))
+-            .disabled(!model.canEdit || model.ruleIsBusy(sport, name))
+-            .accessibilityIdentifier("settings.sport.name.\(name).record")
+-        }
+-    }
+-    #endif
+-
+-    @ViewBuilder
+-    private func followButton(_ entry: SportFollows.Entry, people: Bool) -> some View {
+-        let title = SportFollowLogic.followTitle(sport, people: people)
+-        let full = entry.teams.count >= SportFollowLogic.maxNames
+-        #if os(tvOS)
+-        Button { searching = true } label: { Text(title) }
+-            .disabled(!model.canEdit || full)
+-            .accessibilityIdentifier("settings.sport.follow")
+-        #else
+-        Button { openSearch() } label: {
+-            HStack {
+-                SettingsPlainLabel(title: title, systemImage: "magnifyingglass").foregroundStyle(Color.pigAccentText)
+-                Spacer(minLength: 8)
+-                PushChevron()
+-            }
+-            .contentShape(Rectangle())
+-        }
+-            .buttonStyle(.plain)
+-            .disabled(!model.canEdit || full)
+-            .accessibilityIdentifier("settings.sport.follow")
+-        #endif
+-        if full { SportStatusLine(text: "At most \(SportFollowLogic.maxNames) in one sport.") }
+-    }
+-
+-    @ViewBuilder
+-    private func header(_ title: String) -> some View {
+-        #if os(tvOS)
+-        PigSectionHeader(title: title)
+-        #else
+-        Text(title)
+-        #endif
+-    }
+-}
+-
+-// MARK: Add a sport
+-
+-/// The catalogue's sports not followed yet; choosing one follows it (with its first league) and closes the list.
+-package struct SportAddSportScreen: View {
+-    package let model: SportFollowSettingsModel
+-    /// The sport just followed (nil: none).
+-    package let done: (String?) -> Void
+-    @Environment(\.dismiss) private var dismiss
+-    #if os(iOS)
+-    /// R9 (iPad): a step beside the Settings menu; a sport added goes back to Settings › Sport.
+-    @Environment(\.settingsSteps) private var steps
+-    #endif
+-
+-    package var body: some View {
+-        #if os(tvOS)
+-        DetailPage(title: "Add a sport") {
+-            VStack(alignment: .leading, spacing: PigSpacing.m) { list }
+-                .frame(maxWidth: 1100, alignment: .leading)
+-                .padding(.horizontal, PigSpacing.section)
+-        }
+-        #else
+-        Form { Section { list } }.navigationTitle("Add a sport")
+-        #endif
+-    }
+-
+-    @ViewBuilder
+-    private var list: some View {
+-        if !model.message.isEmpty { SportStatusLine(text: model.message) }
+-        ForEach(model.unfollowedSports, id: \.sport) { sport in
+-            let leagues = sport.leagues.map(\.label).joined(separator: ", ")
+-            #if os(tvOS)
+-            SportSurfaceRow(title: sport.sport, detail: leagues, value: nil) { choose(sport.sport) }
+-                .disabled(!model.canEdit)
+-                .accessibilityIdentifier("settings.sport.addSport.\(sport.sport)")
+-            #else
+-            Button { choose(sport.sport) } label: {
+-                VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-                    Text(sport.sport).foregroundStyle(Color.pigText)
+-                    Text(leagues).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+-                }
+-            }
+-            .disabled(!model.canEdit)
+-            .accessibilityIdentifier("settings.sport.addSport.\(sport.sport)")
+-            #endif
+-        }
+-    }
+-
+-    private func choose(_ sport: String) {
+-        Task {
+-            let added = await model.addSport(sport)
+-            #if os(tvOS)
+-            done(added ? sport : nil)
+-            #else
+-            if added { if let steps { steps.close() } else { dismiss() } }
+-            done(added ? sport : nil)
+-            #endif
+-        }
+-    }
+-
+-    package init(model: SportFollowSettingsModel, done: @escaping (String?) -> Void) {
+-        self.model = model
+-        self.done = done
+-    }
+-}
+-
+ // MARK: Follow a team or person
+ 
+ /// A search over the names the sport's followed leagues offer (deduped, any case, not followed already, up to 30).
+@@ -662,7 +271,7 @@ package struct SportNameSearchScreen: View {
+     @State private var query = ""
+     @Environment(\.dismiss) private var dismiss
+     #if os(iOS)
+-    /// R9 (iPad): a step beside the Settings menu; a name followed goes back to the sport's page.
++    /// R9 (iPad): a step beside the Settings menu; a name followed goes back to Settings › Sport.
+     @Environment(\.settingsSteps) private var steps
+     #endif
+ 
+@@ -736,121 +345,6 @@ package struct SportNameSearchScreen: View {
+ 
+ // MARK: Rows
+ 
+-/// A Settings row on tvOS: a surface button with a title, a one-line detail and a value, like the Labs switches.
+-private struct SportSurfaceRow: View {
+-    let title: String
+-    let detail: String?
+-    let value: String?
+-    var chevron = false
+-    let action: () -> Void
+-
+-    var body: some View {
+-        Button(action: action) {
+-            HStack(spacing: PigSpacing.l) {
+-                VStack(alignment: .leading, spacing: PigSpacing.xs) {
+-                    Text(title)
+-                    if let detail, !detail.isEmpty {
+-                        Text(detail).font(.system(size: PigType.secondary)).foregroundStyle(.secondary).lineLimit(1)
+-                    }
+-                }
+-                Spacer()
+-                if let value { Text(value).foregroundStyle(.secondary).pigFigures() }
+-                if chevron { Image(systemName: "chevron.right").foregroundStyle(.secondary).accessibilityHidden(true) }
+-            }
+-            #if os(tvOS)
+-            .font(.system(size: PigType.body))
+-            .padding(.horizontal, PigSpacing.l).padding(.vertical, PigSpacing.m)
+-            #endif
+-            .contentShape(Rectangle())
+-        }
+-        #if os(tvOS)
+-        .buttonStyle(PigSurfaceButtonStyle())
+-        #endif
+-    }
+-}
+-
+-/// A league or a followed name with its actions: on tvOS a cell with a row of buttons (one focus section), on iOS a Form
+-/// row with borderless icon buttons.
+-private struct SportItemRow<Title: View, Actions: View>: View {
+-    @ViewBuilder var title: Title
+-    @ViewBuilder var actions: Actions
+-    @Environment(\.colorScheme) private var scheme
+-
+-    var body: some View {
+-        #if os(tvOS)
+-        HStack(spacing: PigSpacing.m) {
+-            title.font(DetailType.rowTitle).lineLimit(1)
+-            Spacer(minLength: 12)
+-            actions.font(DetailType.button)
+-        }
+-        .padding(.horizontal, PigSpacing.l).padding(.vertical, PigSpacing.s)
+-        .background(Color.guideCell(scheme), in: RoundedRectangle(cornerRadius: PigRadius.compact))
+-        .focusSection()
+-        #else
+-        HStack(spacing: PigSpacing.l) {
+-            title.lineLimit(1)
+-            Spacer(minLength: 8)
+-            actions
+-        }
+-        .buttonStyle(.borderless)
+-        #endif
+-    }
+-}
+-
+-/// One action in a SportItemRow: its words on tvOS, its icon (with the words for VoiceOver) on iOS.
+-private struct SportRowAction: View {
+-    let title: String
+-    let systemImage: String
+-    let id: String
+-    let action: () -> Void
+-
+-    var body: some View {
+-        Button(action: action) {
+-            #if os(tvOS)
+-            Text(title)
+-            #else
+-            // R9 (iPad): words only, one width for every row's action.
+-            if PadIdiom.isPad { Text(title) } else { Image(systemName: systemImage) }
+-            #endif
+-        }
+-        #if os(iOS)
+-        .settingsPadButton(width: SettingsPadButtons.rowAction)
+-        #endif
+-        .accessibilityLabel(title)
+-        .accessibilityIdentifier(id)
+-    }
+-}
+-
+-/// 1.12.0 (item 12): a team row's content: disc, name, then the rose recording mark (filled = on, ring = off; none where
+-/// rules do not apply). 1.13.0: shared by Settings › Sport's sport pages and Settings › Recording.
+-struct SportTeamRowLabel: View {
+-    let row: SportTeamRow
+-    let logo: String?
+-    let client: APIClient
+-
+-    var body: some View {
+-        HStack(spacing: PigSpacing.m) {
+-            SportBadge(name: row.name, logo: logo, league: "", client: client, size: SettingsSportMetrics.badge)
+-                .accessibilityHidden(true)
+-            Text(row.name).lineLimit(1)
+-            if let mark = row.mark {
+-                PigRecordingMark(state: mark == .filled ? .recorded : .willRecord)
+-                    .accessibilityHidden(true)
+-            }
+-            Spacer(minLength: 8)
+-        }
+-        .contentShape(Rectangle())
+-    }
+-}
+-
+-/// The row's On / Off value, only where the row is a switch.
+-struct TeamRowValue: ViewModifier {
+-    let value: String?
+-    @ViewBuilder func body(content: Content) -> some View {
+-        if let value { content.accessibilityValue(value) } else { content }
+-    }
+-}
+-
+ /// A line of status text (what the last change did, the empty and offline states).
+ struct SportStatusLine: View {
+     let text: String
+@@ -865,13 +359,3 @@ struct SportStatusLine: View {
+             .fixedSize(horizontal: false, vertical: true)
+     }
+ }
+-
+-#if os(iOS)
+-/// The chevron of a row that pushes a page (a button row, since its Form is in edit mode: #317).
+-private struct PushChevron: View {
+-    var body: some View {
+-        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+-            .accessibilityHidden(true)
+-    }
+-}
+-#endif
+diff --git a/PigTVTests/PolishTests.swift b/PigTVTests/PolishTests.swift
+index 7d0f4f5e..d838df3a 100644
+--- a/PigTVTests/PolishTests.swift
++++ b/PigTVTests/PolishTests.swift
+@@ -181,7 +181,7 @@ final class PolishTests: XCTestCase {
+     // MARK: 8. Timers that stood in for events (#49)
+ 
+     func testAPendingStepWaitsForItsEventNotATimer() {
+-        // Settings › Sport: the new sport's page opens when Add a sport's page has closed (its onDismiss), once.
++        // What was asked for opens when the page over it has closed (its onDismiss), once.
+         var afterClose = PendingUntil<String>()
+         XCTAssertNil(afterClose.take(), "nothing asked: the page closing opens nothing")
+         afterClose.request("Tennis")
+diff --git a/PigTVTests/SettingsPadTests.swift b/PigTVTests/SettingsPadTests.swift
+index 46f7a4cc..2fd10aed 100644
+--- a/PigTVTests/SettingsPadTests.swift
++++ b/PigTVTests/SettingsPadTests.swift
+@@ -74,27 +74,27 @@ final class SettingsPadTests: XCTestCase {
+     func testADeeperStepReplacesTheRightSideWithABackLink() {
+         var detail = SettingsPadDetail()
+         XCTAssertEqual(detail.shown, .nothing)
+-        detail.open(.addSport)
++        detail.open(.follow("Tennis"))
+         XCTAssertEqual(detail.shown, .nothing, "no step without a page")
+         detail.choose(.sport)
+         XCTAssertEqual(detail.shown, .page(.sport), "the live page, no summary first")
+-        detail.open(.sport("Football"))
+-        XCTAssertEqual(detail.shown, .step(.sport("Football"), back: "Sport"))
+-        detail.open(.sport("Football"))
+-        XCTAssertEqual(detail.steps, [.sport("Football")], "the same step twice opens once")
+         detail.open(.follow("Football"))
+-        XCTAssertEqual(detail.shown, .step(.follow("Football"), back: "Football"), "back to the sport's page")
++        XCTAssertEqual(detail.shown, .step(.follow("Football"), back: "Sport"))
++        detail.open(.follow("Football"))
++        XCTAssertEqual(detail.steps, [.follow("Football")], "the same step twice opens once")
++        detail.open(.follow("Cricket"))
++        XCTAssertEqual(detail.shown, .step(.follow("Cricket"), back: "Football"), "back to the step under it")
+         detail.back()
+-        XCTAssertEqual(detail.shown, .step(.sport("Football"), back: "Sport"))
++        XCTAssertEqual(detail.shown, .step(.follow("Football"), back: "Sport"))
+         detail.back()
+         XCTAssertEqual(detail.shown, .page(.sport))
+         detail.back()
+         XCTAssertEqual(detail.shown, .page(.sport), "nothing further back than the page")
+-        detail.open(.addSport)
+-        XCTAssertEqual(detail.shown, .step(.addSport, back: "Sport"))
++        detail.open(.follow("Tennis"))
++        XCTAssertEqual(detail.shown, .step(.follow("Tennis"), back: "Sport"))
+         detail.choose(.account)
+         XCTAssertEqual(detail.shown, .page(.account), "a menu row opens its page at its top")
+-        XCTAssertEqual(SettingsPadStep.addSport.title, "Add a sport")
++        XCTAssertEqual(SettingsPadStep.follow("Tennis").title, "Tennis")
+     }
+ 
+     /// Codex r1: a step's finish (a slow save completing) closes only the step it came from, and only once.
+@@ -103,32 +103,32 @@ final class SettingsPadTests: XCTestCase {
+         var detail = SettingsPadDetail()
+         detail.choose(.sport)
+         XCTAssertNil(detail.currentID, "the page itself has no step to close")
+-        detail.open(.addSport)
+-        let addSport = try XCTUnwrap(detail.currentID)
++        detail.open(.follow("Tennis"))
++        let tennis = try XCTUnwrap(detail.currentID)
+         // Back during the save, then another step opens: the old save's finish leaves it alone.
+         detail.back()
+-        detail.open(.sport("Football"))
+-        detail.close(addSport)
+-        XCTAssertEqual(detail.shown, .step(.sport("Football"), back: "Sport"), "closing A while B is shown changes nothing")
++        detail.open(.follow("Football"))
++        detail.close(tennis)
++        XCTAssertEqual(detail.shown, .step(.follow("Football"), back: "Sport"), "closing A while B is shown changes nothing")
+         // The same step closed and opened again is a new opening: the old finish leaves it too.
+         let football = try XCTUnwrap(detail.currentID)
+         detail.back()
+-        detail.open(.sport("Football"))
++        detail.open(.follow("Football"))
+         detail.close(football)
+-        XCTAssertEqual(detail.shown, .step(.sport("Football"), back: "Sport"))
+-        // Stop following: the model's change and the task's completion both close it; it goes back once.
++        XCTAssertEqual(detail.shown, .step(.follow("Football"), back: "Sport"))
++        // Closed from two places at once: it goes back once.
+         let again = try XCTUnwrap(detail.currentID)
+-        detail.open(.follow("Football"))
++        detail.open(.follow("Cricket"))
+         detail.close(again)
+-        XCTAssertEqual(detail.steps, [.sport("Football"), .follow("Football")], "a step under the one shown stays")
++        XCTAssertEqual(detail.steps, [.follow("Football"), .follow("Cricket")], "a step under the one shown stays")
+         let follow = try XCTUnwrap(detail.currentID)
+         detail.close(follow)
+         detail.close(follow)
+-        XCTAssertEqual(detail.shown, .step(.sport("Football"), back: "Sport"), "closing twice goes back once")
++        XCTAssertEqual(detail.shown, .step(.follow("Football"), back: "Sport"), "closing twice goes back once")
+         detail.close(again)
+         detail.close(again)
+         XCTAssertEqual(detail.shown, .page(.sport), "and never past the page")
+-        detail.open(.addSport)
++        detail.open(.follow("Tennis"))
+         let added = try XCTUnwrap(detail.currentID)
+         detail.choose(.account)
+         detail.close(added)
+@@ -187,25 +187,12 @@ final class SettingsPadTests: XCTestCase {
+         XCTAssertEqual(GuideCategoryColumns.split(drag.order ?? shown).left, ["a", "b"], "the original order")
+     }
+ 
+-    /// Codex r2: a sport's page is gone once the follows are read and the sport is not among them (checked on appear
+-    /// too, so Back from its Follow search never shows a blank page); before the follows are read it stays.
+-    func testASportsPageIsGoneOnlyOnceTheSportIsNoLongerFollowed() {
+-        let follows = SportFollows(spoilerFree: false, sports: [.init(sport: "Football", leagues: ["Premier League"], teams: [])])
+-        XCTAssertFalse(SportFollowLogic.pageGone("Football", follows: follows))
+-        XCTAssertTrue(SportFollowLogic.pageGone("Cricket", follows: follows))
+-        XCTAssertFalse(SportFollowLogic.pageGone("Cricket", follows: nil), "not read yet")
+-    }
+-
+     /// Codex r1: no red confirmation on the iPad (red only for live and Recording); Cancel stays the safe default there,
+     /// and the Apple TV and the iPhone keep their destructive role.
+     func testThePadsSportQuestionsAreNotRed() {
+-        let entry = SportFollows.Entry(sport: "Football", leagues: ["Premier League"], teams: ["Liverpool"])
+-        let stop = SportFollowLogic.stopFollowingQuestion(entry)
+-        let remove = SportFollowLogic.removeLeagueQuestion(orphans: ["Liverpool"], sport: "Football", label: "Premier League")
+-        for q in [stop, remove, SportFollowLogic.stopRecordingQuestion("Liverpool")] {
+-            XCTAssertTrue(q.roles(isPad: true) == (.plain, .cancel), q.title)
+-            XCTAssertTrue(q.roles(isPad: false) == (.destructive, .cancel), q.title)
+-        }
++        let stop = SportFollowLogic.stopRecordingQuestion("Liverpool")
++        XCTAssertTrue(stop.roles(isPad: true) == (.plain, .cancel))
++        XCTAssertTrue(stop.roles(isPad: false) == (.destructive, .cancel))
+         let keep = SportFollowLogic.keepRecordingQuestion("Liverpool")
+         XCTAssertTrue(keep.roles(isPad: true) == (.cancel, .plain))
+         XCTAssertTrue(keep.roles(isPad: false) == (.cancel, .destructive))
+diff --git a/PigTVTests/SportFollowTests.swift b/PigTVTests/SportFollowTests.swift
+index fe82910a..412d01da 100644
+--- a/PigTVTests/SportFollowTests.swift
++++ b/PigTVTests/SportFollowTests.swift
+@@ -109,12 +109,6 @@ final class SportFollowLogicTests: XCTestCase {
+         utc.timeZone = TimeZone(identifier: "UTC")!
+         let s = SportSuggestions.Suggestion(sport: "Football", team: "Arsenal", league: "League Cup", label: "League Cup", start: 1_793_750_400_000)
+         XCTAssertEqual(L.suggestionText(s, calendar: utc), "League Cup has Arsenal games too (the first Wed 4 Nov).")
+-        XCTAssertEqual(L.stopFollowingQuestion(state.sports[0]).title, "Stop following Football and Arsenal, Real Madrid?")
+-        XCTAssertEqual(L.stopFollowingQuestion(state.sports[1]).title, "Stop following Cricket?")
+-        XCTAssertEqual(L.removeLeagueQuestion(orphans: ["Real Madrid"], sport: "Football", label: "Champions League").message,
+-                       "Real Madrid plays in no other league you follow in Football, so it will be unfollowed too.")
+-        XCTAssertEqual(L.removeLeagueQuestion(orphans: ["A", "B"], sport: "Football", label: "X").message,
+-                       "A, B play in no other league you follow in Football, so they will be unfollowed too.")
+         let keep = L.keepRecordingQuestion("Arsenal")
+         XCTAssertEqual(keep.title, "Keep recording every Arsenal game?")
+         XCTAssertTrue(keep.dismissAnswer, "Menu keeps the rule")
+@@ -515,32 +509,6 @@ final class SportFollowSettingsModelTests: XCTestCase {
+         XCTAssertNotEqual(later.cacheKey, try model(try LocalHTTPServer { _ in .notFound }).cacheKey, "the copy is per server")
+     }
+ 
+-    func testUnfollowingKeepsTheRuleUnlessStopIsChosen() async throws {
+-        let account = Account()
+-        let http = try server(account)
+-        defer { http.stop() }
+-        let model = try model(http)
+-        await model.load()
+-        XCTAssertTrue(model.rulesKnown)
+-        var asked: [String] = []
+-        await model.unfollow("Football", "Arsenal") { asked.append($0.title); return true }
+-        XCTAssertEqual(asked, ["Keep recording every Arsenal game?"])
+-        XCTAssertTrue(http.requests(path: "/api/recordings/rules/3", method: "DELETE").isEmpty, "kept: not deleted")
+-        XCTAssertEqual(model.follows?.entry("Football")?.teams, [])
+-        XCTAssertEqual(model.message, "Unfollowed Arsenal.")
+-
+-        account.follows.value = #"{"spoilerFree":false,"sports":[{"sport":"Football","leagues":["Premier League"],"teams":["Arsenal"]}]}"#
+-        await model.load()
+-        await model.unfollow("Football", "Arsenal") { _ in false }
+-        XCTAssertEqual(http.requests(path: "/api/recordings/rules/3", method: "DELETE").count, 1, "Stop recording deletes it")
+-
+-        account.follows.value = #"{"spoilerFree":false,"sports":[{"sport":"Football","leagues":["Premier League"],"teams":["Arsenal"]}]}"#
+-        await model.load()
+-        account.rulesStatus.value = 500
+-        await model.unfollow("Football", "Arsenal") { _ in XCTFail("nothing to ask about"); return false }
+-        XCTAssertTrue(model.message.contains("The recording rules could not be read"), model.message)
+-    }
+-
+     /// Codex high (1.3.1): Search's Unfollow deleted a "Record every game" rule before a follows save that then failed, so
+     /// the team stayed followed and stopped recording. Now the rule goes only after the save has taken the name out.
+     func testSearchUnfollowKeepsTheRuleWhenTheFollowsSaveFails() async throws {
+@@ -660,6 +628,22 @@ final class SportFollowSettingsModelTests: XCTestCase {
+         XCTAssertTrue(http.requests(path: "/api/recordings/rules/3", method: "DELETE").isEmpty)
+     }
+ 
++    /// "Keep recording" keeps the rule: the team goes, nothing is deleted.
++    func testSearchUnfollowKeepsTheRuleWhenAskedTo() async throws {
++        let account = Account()
++        let http = try server(account)
++        defer { http.stop() }
++        let model = try model(http)
++        await model.load()
++        var asked: [String] = []
++        let result = await model.unfollowTeam("Football", "Arsenal") { asked.append($0.title); return true }
++        XCTAssertEqual(asked, ["Keep recording every Arsenal game?"])
++        XCTAssertTrue(result.done)
++        XCTAssertNil(result.warning)
++        XCTAssertEqual(model.follows?.entry("Football")?.teams, [])
++        XCTAssertTrue(http.requests(path: "/api/recordings/rules/3", method: "DELETE").isEmpty, "kept: not deleted")
++    }
++
+     /// Codex (1.3.1): the Unfollow's answer is lost but the list read again shows it was kept: the rule chosen then goes.
+     func testSearchUnfollowStopsTheRuleWhenTheListReadAgainShowsItWasKept() async throws {
+         let account = Account()
+@@ -849,16 +833,6 @@ final class SportFollowSettingsModelTests: XCTestCase {
+         XCTAssertEqual(model.message, "Scores are hidden.")
+     }
+ 
+-    func testRemovingTheLastLeagueIsRefusedWithoutAsking() async throws {
+-        let account = Account()
+-        let http = try server(account)
+-        defer { http.stop() }
+-        let model = try model(http)
+-        await model.load()
+-        await model.removeLeague("Football", "Premier League") { _ in XCTFail("no question"); return true }
+-        XCTAssertEqual(model.message, "A sport needs at least one league: remove the sport instead.")
+-        XCTAssertTrue(account.puts.value.isEmpty)
+-    }
+ }
+ 
+ extension SportFollowLogicTests {
+diff --git a/PigTVTests/SportRuleOwnerTests.swift b/PigTVTests/SportRuleOwnerTests.swift
+index 1618ebbe..b5dcb2bb 100644
+--- a/PigTVTests/SportRuleOwnerTests.swift
++++ b/PigTVTests/SportRuleOwnerTests.swift
+@@ -27,6 +27,8 @@ final class SportRuleOwnerTests: XCTestCase {
+         /// How long a PUT's answer waits.
+         let putDelay = Locked<TimeInterval>(0)
+         let postStatus = Locked(200)
++        /// The account's follows, whose changes are kept (Arsenal in Football).
++        let follows = Locked(#"{"spoilerFree":false,"sports":[{"sport":"Football","leagues":["Premier League"],"teams":["Arsenal"]}]}"#)
+         /// Until when a mutation's answer is held; a mutation arriving before then overlaps it.
+         let heldUntil = Locked(Date.distantPast)
+         let overlaps = Locked(0)
+@@ -60,6 +62,15 @@ final class SportRuleOwnerTests: XCTestCase {
+                 rules.nextID.value += 1
+                 rules.rows.value.append(row)
+                 return .json(rules.json(row))
++            case ("GET", "/api/sports/catalog"):
++                return .json(#"{"sports":[{"sport":"Football","leagues":[{"league":"Premier League","label":"Premier League","heading":null}]}]}"#)
++            case ("GET", "/api/sports/follows"):
++                return .json(rules.follows.value)
++            case ("PUT", "/api/sports/follows"):
++                let body = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any] ?? [:]
++                let kept: [String: Any] = ["spoilerFree": false, "sports": body["sports"] ?? [Any]()]
++                rules.follows.value = (try? JSONSerialization.data(withJSONObject: kept)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
++                return .json(rules.follows.value)
+             case ("PUT", _):
+                 guard let id, let i = rules.rows.value.firstIndex(where: { $0.id == id }) else { return .notFound }
+                 let body = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Bool] ?? [:]
+@@ -169,8 +180,6 @@ final class SportRuleOwnerTests: XCTestCase {
+         XCTAssertTrue(settings.ruleIsBusy("Football", "Arsenal"), "its switch waits for the removal")
+         await settings.setRecording("Football", "Arsenal", on: true) { _ in false }
+         await settings.setRecording("Football", "Arsenal", on: false) { _ in true }
+-        let left = await settings.forgetRules("Football", ["Arsenal"]) { _ in XCTFail("nothing to ask about"); return false }
+-        XCTAssertTrue(left.failed.isEmpty)
+         XCTAssertEqual(rules.requests("POST /api/recordings/rules") + rules.requests("PUT /api/recordings/rules/3")
+                        + rules.requests("DELETE /api/recordings/rules/3"), 0, "nothing brings it back or deletes it: \(rules.log.value)")
+         presenter.commitPendingUndo()
+@@ -195,10 +204,12 @@ final class SportRuleOwnerTests: XCTestCase {
+         let presenter = presenter()
+         browse.presenter = presenter
+         await browse.reloadRules()
+-        await settings.loadRules()
++        await settings.load()
+         browse.removeRuleWithUndo(try XCTUnwrap(team(browse)), presenter: presenter)
+         XCTAssertNotNil(presenter.pendingUndo)
+-        await settings.unfollow("Football", "Arsenal") { _ in XCTFail("the rule is already being removed"); return true }
++        let unfollowed = await settings.unfollowTeam("Football", "Arsenal") { _ in XCTFail("the rule is already being removed"); return true }
++        XCTAssertTrue(unfollowed.done)
++        XCTAssertEqual(settings.follows?.entry("Football")?.teams, [])
+         XCTAssertNil(presenter.pendingUndo, "the unfollow settled the Undo: it can no longer restore the rule")
+         await waitUntil { browse.recordingStore.pendingRemovals.isEmpty && !browse.mutationBusy }
+         XCTAssertEqual(rules.requests("DELETE /api/recordings/rules/3"), 1, "the removal went ahead, once")
+@@ -217,12 +228,14 @@ final class SportRuleOwnerTests: XCTestCase {
+         let presenter = presenter()
+         browse.presenter = presenter
+         await browse.reloadRules()
+-        await settings.loadRules()
++        await settings.load()
+         browse.recordingStore.pendingRemovals.insert("rule:3") // its DELETE is on its way
+         XCTAssertTrue(settings.ruleRemovalPending("Football", "Arsenal"))
+         var committed = false
+         presenter.offerUndo("Recording deleted", commit: { committed = true })
+-        await settings.unfollow("Football", "Arsenal") { _ in XCTFail("the rule is already being removed"); return true }
++        let unfollowed = await settings.unfollowTeam("Football", "Arsenal") { _ in XCTFail("the rule is already being removed"); return true }
++        XCTAssertTrue(unfollowed.done)
++        XCTAssertEqual(settings.follows?.entry("Football")?.teams, [])
+         XCTAssertFalse(committed, "another action's Undo is not committed by the unfollow")
+         XCTAssertEqual(presenter.pendingUndo?.message, "Recording deleted", "it is still open")
+     }
+diff --git a/PigTVTests/SportTeamRowTests.swift b/PigTVTests/SportTeamRowTests.swift
+deleted file mode 100644
+index 52c776cf..00000000
+--- a/PigTVTests/SportTeamRowTests.swift
++++ /dev/null
+@@ -1,78 +0,0 @@
+-import XCTest
+-@testable import PigBase
+-@testable import SportCore
+-@testable import SportUI
+-
+-/// 1.12.0 (item 12, Q5 A + Q5b C): a followed team's row in Settings › Sport is the switch for "record every game".
+-final class SportTeamRowTests: XCTestCase {
+-    private func row(on: Bool, records: Bool = true, canEdit: Bool = true, busy: Bool = false, by: String = "") -> SportTeamRow {
+-        SportTeamRow(name: "Arsenal", records: records, on: on, canEdit: canEdit, busy: busy, by: by)
+-    }
+-
+-    func testSelectFlipsRecordEveryGameWithTheExistingRequest() {
+-        XCTAssertEqual(row(on: false).select, .setRecording(on: true), "ring -> filled: sends On (enable or add the team rule)")
+-        XCTAssertEqual(row(on: true).select, .setRecording(on: false), "filled -> ring: sends Off (asks, then deletes the rule)")
+-    }
+-
+-    func testSelectDoesNothingBusyReadOnlyOrWithoutRules() {
+-        XCTAssertEqual(row(on: false, busy: true).select, .none)
+-        XCTAssertEqual(row(on: false, canEdit: false).select, .none)
+-        XCTAssertEqual(row(on: false, records: false).select, .none, "people and sports without rules: no switch")
+-    }
+-
+-    func testHoldIsUnfollowAndNeedsEditing() {
+-        XCTAssertTrue(row(on: true).canUnfollow)
+-        XCTAssertTrue(row(on: false, records: false).canUnfollow, "unfollow is the hold even where there is no switch")
+-        XCTAssertFalse(row(on: true, canEdit: false).canUnfollow)
+-        XCTAssertEqual(SportTeamRow.unfollowActionName, "Unfollow")
+-    }
+-
+-    func testRowHasNoButtonsAndNoStar() {
+-        XCTAssertEqual(SportTeamRow.buttonTitles, [])
+-        XCTAssertFalse(SportTeamRow.showsStar)
+-    }
+-
+-    func testMarkIsFilledWhenOnRingWhenOffNoneWithoutRules() {
+-        XCTAssertEqual(row(on: true).mark, .filled)
+-        XCTAssertEqual(row(on: false).mark, .ring)
+-        XCTAssertNil(row(on: true, records: false).mark)
+-    }
+-
+-    func testRowIsAToggleForVoiceOver() {
+-        XCTAssertEqual(row(on: true).accessibilityValue, "On")
+-        XCTAssertEqual(row(on: false).accessibilityValue, "Off")
+-        XCTAssertEqual(row(on: true, by: " (set by Sam)").accessibilityLabel, "Arsenal, Records every game (set by Sam)")
+-        XCTAssertNil(row(on: true, records: false).accessibilityValue)
+-        XCTAssertEqual(row(on: true, records: false).accessibilityLabel, "Arsenal")
+-    }
+-
+-    /// Codex R1 #9: Q5b C is "Apple TV and iPad"; the iPhone keeps its previous row.
+-    func testTheRowIsTheSwitchOnTheTVAndThePadOnly() {
+-        XCTAssertTrue(SportTeamRow.isSwitch(isPad: true), "the iPad's (and the TV's) row is the switch")
+-        #if os(tvOS)
+-        XCTAssertTrue(SportTeamRow.isSwitch(isPad: false), "the Apple TV's row is the switch")
+-        #else
+-        XCTAssertFalse(SportTeamRow.isSwitch(isPad: false), "the iPhone keeps its toggle and Unfollow")
+-        #endif
+-    }
+-
+-    /// Source scan: on the Apple TV the team row keeps no Unfollow or Record button and no star (BrandRulesTests style).
+-    func testViewSourceHasNoUnfollowButtonOrStarOnTheTVTeamRow() throws {
+-        let source = SourceScope.appleTV(try SourceFiles.text("SportFollowSettingsView.swift"))
+-        XCTAssertFalse(source.contains("SportRowAction(title: \"Unfollow\""), "Unfollow is hold Select, not a row button")
+-        XCTAssertFalse(source.contains("Record every game\\(by): "), "no wide Record every game: On/Off button")
+-        XCTAssertFalse(source.contains("Label { Text(name) } icon: { Image(systemName: \"star.fill\")"), "no star on the team row")
+-    }
+-
+-    /// Codex R1 #9: touch draws the switch row on the iPad only; the iPhone's row (star, Unfollow, the toggle) is back.
+-    func testTheIPhoneKeepsItsTeamRow() throws {
+-        let source = try SourceFiles.text("SportFollowSettingsView.swift")
+-        XCTAssertTrue(source.contains("if SportTeamRow.isSwitch(isPad: PadIdiom.isPad) {"), "the iPad's switch row is iPad only")
+-        let phone = try XCTUnwrap(source.range(of: "private func phoneTeamRow(")).upperBound
+-        let body = String(source[phone...].prefix(1400))
+-        XCTAssertTrue(body.contains("Label { Text(name) } icon: { Image(systemName: \"star.fill\")"), "the iPhone's star")
+-        XCTAssertTrue(body.contains("SportRowAction(title: \"Unfollow\""), "the iPhone's Unfollow")
+-        XCTAssertTrue(body.contains("Toggle(\"Record every game\\(row.by)\""), "the iPhone's Record every game toggle")
+-        XCTAssertTrue(body.contains(".accessibilityIdentifier(\"settings.sport.name.\\(name).record\")"))
+-    }
+-}
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 4169ba2a..7eee2347 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -697,18 +697,12 @@ controls are not used for live play.
+   and opens its competitions at once when the catalogue has more than one (`opensCompetitions`). The T3 shots' hook
+   `PIGTV_UI_TEST_SPORT_LIFTED=<sport>` opens the fixture with that tile lifted. Then My favourites. The
+   iPhone's is the same page (`SettingsSportLook.phone`; iPhone design spec, section 8): Scores first, tiles and favourites
+-  two across, no chevron, and a tile not followed is followed with Undo and opens no pop-up. A sport's page (`SportFollowScreen`, a
+-  `detailCover` on tvOS, a NavigationLink on iOS): Stop following, its leagues (Remove, Add a league under the catalogue's headings; none for a one-league sport), its teams or players with "Record every
+-  game" (a C-M `team` rule; only with `recordingRules` and for team sports) and Unfollow (on Apple TV and iPad since
+-  1.12.0, item 12, Q5b C, `SportTeamRow.isSwitch`: the row is the switch, disc, name and the rose recording mark,
+-  filled for every game recorded and a ring for not; Select or a tap toggles it, Unfollow is hold Select, confirmed on
+-  the TV, or the context menu or swipe on iPad; no buttons and no star, the overview's names drop it too; a toggle for
+-  VoiceOver with Unfollow as an action; the iPhone keeps its row), and "Follow a team…" (a search over
+-  the followed leagues' `sports/names`, 30 at most). `SportFollowLogic` (`SportFollowModels.swift`) is the web's
++  two across, no chevron, and a tile not followed is followed with Undo and opens no pop-up. "Follow a team…"
++  (`SportNameSearchScreen`, on an older server) is a search over the followed leagues' `sports/names`, 30 at most. `SportFollowLogic` (`SportFollowModels.swift`) is the web's
+   `SportFollowModel` rule for rule; `SportFollowSettingsModel` (`BrowseModel.sportFollows`) loads the follows, catalogue,
+   rules, suggestions and names each time the section appears, and sends each change as a whole-list `PUT sports/follows`
+   one after another, each built from the state its turn finds; the server's answer is what shows ("Not saved: …" and a
+-  re-read otherwise). Unfollowing asks whether to keep a "Record every game" (`forgetRules`). Questions are alerts on the
++  re-read otherwise). Unfollowing asks whether to keep a "Record every game" (`unfollowTeam`). Questions are alerts on the
+   screen that asked (`SportQuestionPresenter`). A spoiler-free change makes the sport pages' preferences
+   (`BrowseModel.hideScores`) unknown until read again. The last answer is kept per server and account (`UserDefaults`, key
+   `sportFollows.lastCopy.<CacheScope digest>`): offline it is shown read-only. Fixture `PIGTV_UI_TEST_SCREEN=settings-sport`
+-- 
+2.43.0
+

@@ -1,0 +1,181 @@
+From 517eadd9efced6cb830d07c9c890b230ffd0ac4e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:28:10 +0000
+Subject: [PATCH 3/7] tests: the Sport models are watched alike before and
+ after their move
+
+Three tests followed a model's publishers. They now go through Invalidations, which counts a publish and a change to an
+@Observable property alike, and check what a screen would draw after each change. One new test: a list restarted with the same
+cards and cursor still redraws its footer. Test-only: all pass on the code before the move.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTpmYCJLvrmHtSpA3m
+---
+ PigTVTests/PlayerGamesTests.swift         | 10 ++++------
+ PigTVTests/SportFrontLaunchTests.swift    | 11 ++++++-----
+ PigTVTests/SportPageSpoilerTests.swift    | 11 ++++++-----
+ PigTVTests/SportUpcomingPagingTests.swift | 16 ++++++++++++++++
+ PigTVTests/Support/Invalidations.swift    |  9 +++++++--
+ 5 files changed, 39 insertions(+), 18 deletions(-)
+
+diff --git a/PigTVTests/PlayerGamesTests.swift b/PigTVTests/PlayerGamesTests.swift
+index 901d5f9b..5bc5bae0 100644
+--- a/PigTVTests/PlayerGamesTests.swift
++++ b/PigTVTests/PlayerGamesTests.swift
+@@ -1,6 +1,5 @@
+ import XCTest
+ import SwiftUI
+-import Combine
+ @testable import GuideUI
+ @testable import PigBase
+ @testable import PigState
+@@ -115,7 +114,7 @@ final class PlayerGamesTests: XCTestCase {
+ 
+     /// Codex review of 478 (finding F): the touch panel's header (its section pills and "· N live") and its rows come
+     /// from one snapshot of the observed Sport model. A refresh that turns a pre-game fixture live tells the observers
+-    /// (`objectWillChange`, which `PlayerGamesReader` follows) and the snapshot then has the Live games pill and the new
++    /// (a change to what `PlayerGamesReader` reads) and the snapshot then has the Live games pill and the new
+     /// count.
+     func testARefreshThatTurnsAPreGameLiveReachesTheHeader() throws {
+         let server = try FakePigTVServer()
+@@ -131,11 +130,10 @@ final class PlayerGamesTests: XCTestCase {
+         }
+         XCTAssertEqual(header().sections, [], "control: before the refresh only the game playing is listed")
+         XCTAssertEqual(header().live, 1)
+-        var told = 0
+-        let watch = browse.sportFront.objectWillChange.sink { _ in told += 1 }
+-        defer { watch.cancel() }
++        let watch = Invalidations(observing: [browse.sportFront]) { _ = header() }
++        defer { watch.stop() }
+         browse.sportFront.setFixture(try Self.front([Self.game("g"), Self.game("later")]))
+-        XCTAssertGreaterThan(told, 0, "the refresh tells the observers, so the reader redraws the header with the rows")
++        XCTAssertGreaterThan(watch.count, 0, "the refresh tells the observers, so the reader redraws the header with the rows")
+         XCTAssertEqual(header().sections, [.liveGames], "the Live games pill appears")
+         XCTAssertEqual(header().live, 2, "the live count follows the refreshed rows")
+     }
+diff --git a/PigTVTests/SportFrontLaunchTests.swift b/PigTVTests/SportFrontLaunchTests.swift
+index 3c012610..f4f3418a 100644
+--- a/PigTVTests/SportFrontLaunchTests.swift
++++ b/PigTVTests/SportFrontLaunchTests.swift
+@@ -1,4 +1,3 @@
+-import Combine
+ import XCTest
+ @testable import PigBase
+ @testable import SportCore
+@@ -156,9 +155,10 @@ final class SportFrontLaunchTests: XCTestCase {
+     private func overlap(_ second: @escaping @MainActor (SportFrontModel, HideScoresModel) async -> Void) async throws {
+         TimedSportRoutes.reset(preferences: .init(delay: 0.6), front: .init(delay: 0.05))
+         let (front, prefs) = try models()
+-        var publishes = 0
+-        let watch = front.$updatedAt.dropFirst().sink { if $0 != nil { publishes += 1 } }
+-        defer { watch.cancel() }
++        var published: Set<Date> = []
++        let watch = Invalidations(observing: [front]) { _ = front.updatedAt }
++        watch.afterEachChange = { if let at = front.updatedAt { published.insert(at) } }
++        defer { watch.stop() }
+         prefs.invalidatePreferences()
+         let first = Task { await front.refresh(preferences: prefs) }
+         try await Task.sleep(for: .milliseconds(150))
+@@ -166,7 +166,8 @@ final class SportFrontLaunchTests: XCTestCase {
+         await second(front, prefs)
+         await first.value
+         XCTAssertEqual(TimedSportRoutes.requests.filter { $0.path == "front" }.count, 1, "\(TimedSportRoutes.requests.map(\.path))")
+-        XCTAssertEqual(publishes, 1)
++        try await Task.sleep(for: .milliseconds(50)) // the last change's own check
++        XCTAssertEqual(published.count, 1)
+         XCTAssertNotNil(front.front)
+         XCTAssertTrue(prefs.preferencesKnown)
+     }
+diff --git a/PigTVTests/SportPageSpoilerTests.swift b/PigTVTests/SportPageSpoilerTests.swift
+index c114405e..3620f610 100644
+--- a/PigTVTests/SportPageSpoilerTests.swift
++++ b/PigTVTests/SportPageSpoilerTests.swift
+@@ -1,5 +1,4 @@
+ import XCTest
+-import Combine
+ @testable import PigBase
+ @testable import SportCore
+ 
+@@ -39,8 +38,6 @@ private final class SportPageSpoilerRoutes: URLProtocol, @unchecked Sendable {
+ // drawn. A failed preferences read and a page opened again are SportSpoilerFailClosedTests'.
+ @MainActor
+ final class SportPageSpoilerTests: XCTestCase {
+-    private var cancellables: Set<AnyCancellable> = []
+-
+     func testNewScoresAreNeverDrawnBeforeASlowSpoilerFreeAnswer() async throws {
+         SportPageSpoilerRoutes.spoilerFree = false
+         SportPageSpoilerRoutes.preferencesDelay = 0
+@@ -56,9 +53,13 @@ final class SportPageSpoilerTests: XCTestCase {
+         SportPageSpoilerRoutes.moved = true
+         let first = try XCTUnwrap(front.front)
+         var drawnUnredacted: [Bool] = []
+-        front.$front.dropFirst().sink { page in if page != first { drawnUnredacted.append(!prefs.hidesSpoilers) } }.store(in: &cancellables)
++        // As a screen draws it: after each change, the answer shown and whether its scores are hidden.
++        let watch = Invalidations(observing: [front]) { _ = front.front }
++        watch.afterEachChange = { if front.front != first { drawnUnredacted.append(!prefs.hidesSpoilers) } }
++        defer { watch.stop() }
+         await front.refresh(preferences: prefs)
+         XCTAssertNotEqual(front.front, first)
+-        XCTAssertEqual(drawnUnredacted, [false], "the new answer is published only once spoiler-free has answered")
++        try await Task.sleep(for: .milliseconds(50)) // the last change's own check
++        XCTAssertEqual(Set(drawnUnredacted), [false], "the new answer is published only once spoiler-free has answered")
+     }
+ }
+diff --git a/PigTVTests/SportUpcomingPagingTests.swift b/PigTVTests/SportUpcomingPagingTests.swift
+index 7e31f9a5..99658af1 100644
+--- a/PigTVTests/SportUpcomingPagingTests.swift
++++ b/PigTVTests/SportUpcomingPagingTests.swift
+@@ -273,6 +273,22 @@ final class SportUpcomingPagingTests: XCTestCase {
+         XCTAssertEqual(loader.items.map(\.id), ["a"])
+     }
+ 
++    /// The same restart, as the list sees it: the new first page has the same cards and the same cursor, and still redraws
++    /// the footer, whose trigger (`moreKey`) is a new one; without that the list would stop loading more.
++    func testARestartWithTheSameCursorRedrawsTheFooter() async {
++        let a = Self.schedule("a", start: Self.nowMs + 4 * Self.day)
++        let server = Server { _, cursor in
++            if cursor != nil { throw PigTVError.http(400) }
++            return Self.page([a], next: "stale")
++        }
++        let loader = server.loader()
++        await loader.start(SportUpcomingQuery(scope: .following))
++        let before = loader.moreKey
++        let redraws = await Invalidations.during(observing: [loader], reads: { _ = loader.moreKey }) { await loader.loadMore() }
++        XCTAssertNotEqual(loader.moreKey, before)
++        XCTAssertGreaterThan(redraws, 0)
++    }
++
+     func testIncompleteIsKeptAcrossPages() async {
+         let a = Self.schedule("a", start: Self.nowMs + 4 * Self.day)
+         let b = Self.schedule("b", start: Self.nowMs + 11 * Self.day)
+diff --git a/PigTVTests/Support/Invalidations.swift b/PigTVTests/Support/Invalidations.swift
+index b9768128..b8f0a477 100644
+--- a/PigTVTests/Support/Invalidations.swift
++++ b/PigTVTests/Support/Invalidations.swift
+@@ -21,14 +21,19 @@ final class Invalidations {
+     private var publishers: [AnyCancellable] = []
+     private let reads: @MainActor () -> Void
+     private var stopped = false
+-    /// Run on the main queue just after each counted property change has been made (it is counted as it is about to be).
++    /// Run on the main queue just after each counted change has been made (it is counted as it is about to be): when a
++    /// screen would draw it, for either kind of model.
+     var afterEachChange: (@MainActor () -> Void)?
+ 
+     init(observing objects: [AnyObject] = [], reads: @escaping @MainActor () -> Void) {
+         self.reads = reads
+         for object in objects {
+             if let published = object as? any ObservableObject {
+-                publishers.append(Self.sink(published) { [weak self] in self?.count += 1 })
++                publishers.append(Self.sink(published) { [weak self] in
++                    guard let self else { return }
++                    self.count += 1
++                    if let after = self.afterEachChange { DispatchQueue.main.async { after() } }
++                })
+             }
+         }
+         track()
+-- 
+2.43.0
+

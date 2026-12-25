@@ -1,0 +1,982 @@
+From 1582200495d587b3fa3aa450b2dfcc724ee5872b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:33:02 +0000
+Subject: [PATCH 2/2] Player: its models are @Observable
+
+PlaybackModel, RecordingPlayerModel and PlayerThumbnailStore move from ObservableObject; PiPHandle publishes nothing and becomes a plain
+class. A recording's pause lives in its AVPlayer, so the model counts the moments it may have changed. The recording player's model is still
+made once, when its screen first shows. Nothing is left on ObservableObject.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTpmYCJLvrmHtSpA3m
+---
+ PigKit/Sources/PigKit/ContentView.swift       |   4 +-
+ PigKit/Sources/PigState/PlaybackModel.swift   | 194 +++++++++---------
+ PigKit/Sources/PlayerUI/CustomPlayer.swift    |   8 +-
+ PigKit/Sources/PlayerUI/PadPlayerChrome.swift |  11 +-
+ PigKit/Sources/PlayerUI/PadPlayerViews.swift  |   2 +-
+ PigKit/Sources/PlayerUI/PlaybackWindow.swift  |   3 +-
+ PigKit/Sources/PlayerUI/PlayerShared.swift    |   8 +-
+ .../PlayerUI/PlayerThumbnailStore.swift       |  26 +--
+ .../Sources/PlayerUI/RecordingPlayback.swift  | 142 +++++++------
+ PigKit/Sources/PlayerUI/RecordingPlayer.swift |   6 +-
+ .../PlayerUI/RecordingTouchChrome.swift       |   6 +-
+ PigTVTests/SourceShapeTests.swift             |   7 +-
+ 12 files changed, 220 insertions(+), 197 deletions(-)
+
+diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
+index 1d0c6d18..86e9e12d 100644
+--- a/PigKit/Sources/PigKit/ContentView.swift
++++ b/PigKit/Sources/PigKit/ContentView.swift
+@@ -398,7 +398,7 @@ struct PlayerHost: View {
+ }
+ 
+ struct PlayerScreen: View {
+-    @ObservedObject var playback: PlaybackModel
++    let playback: PlaybackModel
+     let app: AppModel
+     @Environment(\.dismiss) private var dismiss
+     /// tvOS: the button that holds focus in the tuning, reconnecting, error and conflict states. Without a claim the
+@@ -408,7 +408,7 @@ struct PlayerScreen: View {
+     @State private var lastInput = Date()
+     /// Codex review of 406: a finger on a control or the scrub bar keeps the controls up.
+     @State private var hold = PlayerControlHold()
+-    @StateObject private var pip = PiPHandle()
++    @State private var pip = PiPHandle()
+     @Environment(\.horizontalSizeClass) private var sizeClass
+     @Environment(\.verticalSizeClass) private var verticalSizeClass
+     /// 1.10.0 (SPEC-1.10.0 P1, P6): the card, pills, transport and open list. Build 31: PigTV's controls are the only
+diff --git a/PigKit/Sources/PigState/PlaybackModel.swift b/PigKit/Sources/PigState/PlaybackModel.swift
+index addf7bb7..6a748903 100644
+--- a/PigKit/Sources/PigState/PlaybackModel.swift
++++ b/PigKit/Sources/PigState/PlaybackModel.swift
+@@ -1,33 +1,33 @@
+ import Foundation
+ import AVKit
+-import Combine
++import Observation
+ import PigBase
+ import PlayerCore
+ import SportCore
+ 
+-@MainActor
+-final package class PlaybackModel: ObservableObject, Identifiable {
++@MainActor @Observable
++final package class PlaybackModel: Identifiable {
+     package let id = UUID()
+     /// The channel playing. #348: a resolve answer's `fallback` changes it to the channel the server played instead.
+-    @Published private(set) package var channel: Channel
++    private(set) package var channel: Channel
+     private(set) package var programmes: [GuideProgramme]
+     /// Codex review of 406: when this play last asked whether Start over applies (`refreshStartOverIfDue`).
+-    package var startOverRefresh = StartOverRefresh()
++    @ObservationIgnored package var startOverRefresh = StartOverRefresh()
+     /// #348: the C-I event of the game this play came from (sent with the resolve as `eventId`); nil for any other play.
+-    package var eventID: String?
++    @ObservationIgnored package var eventID: String?
+     /// #348: the channel (and its guide) the server played instead (`fallback.to`); AppModel looks it up in the guide.
+     /// nil: one is built from the answer's own fields.
+-    package var fallbackChannel: ((ResolveFallback.Side) -> (Channel, [GuideProgramme])?)?
++    @ObservationIgnored package var fallbackChannel: ((ResolveFallback.Side) -> (Channel, [GuideProgramme])?)?
+     /// #348: the short notice for a fallback ("Sportsnet Event has nothing on · Playing Sportsnet One"), shown by the
+     /// player for a few seconds; the player clears it.
+-    @Published package var fallbackNotice: String?
++    package var fallbackNotice: String?
+     /// 1.12.0 (item 12, Q7 B): a Sport game's other feeds on air, best first (`SportFeeds.pick`, set by AppModel). Until
+     /// the play has shown a picture, a feed that fails to start (its resolve, or its item) gives way quietly to the next:
+     /// no error, the tuning card stays; only the last one's failure is shown. Conflicts are never stepped past (a
+     /// takeover needs the viewer's choice) and nothing is ever forced. Codex R1 #7: each feed carries its airing of the
+     /// game and is tuned only inside it (checked when stepped to and again just before its resolve); the Apple TV's only.
+     /// Codex R2 #7: emptied at the first picture; only a feed's own failure moves on (`isFeedFailure`).
+-    package var stepDown: [StepDownFeed] = []
++    @ObservationIgnored package var stepDown: [StepDownFeed] = []
+     package struct StepDownFeed {
+         package let channel: Channel
+         package let programmes: [GuideProgramme]
+@@ -38,23 +38,23 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+     /// game running long is never cut off). Codex R2 #5: also the automatic choice's own airing and a Quality choice's
+     /// (set by AppModel), checked just before the resolve, after the previous stream's release; nil for a channel the
+     /// viewer named elsewhere (checked at the press).
+-    package var feedAiring: (start: Date, end: Date)?
++    @ObservationIgnored package var feedAiring: (start: Date, end: Date)?
+     /// 1.12.0 Codex R2 #2: the feed (`channel.id`) whose resolve answered a conflict. A takeover the viewer confirms
+     /// forces that feed alone: a play that has since moved on (its airing ended, the step-down went to the next feed)
+     /// resolves the next feed unforced, and the consent is gone.
+-    private var conflictFeed: String?
++    @ObservationIgnored private var conflictFeed: String?
+     package let player = AVPlayer()
+     // Awaited before resolving: used when switching channels so the previous
+     // provider stream is released first.
+-    package var prerequisite: Task<Void, Never>?
++    @ObservationIgnored package var prerequisite: Task<Void, Never>?
+     /// 1.12.0 Codex R2 #6: the play a switch replaces (`replacing`). Its stop is the prerequisite; a stream release it could
+     /// not confirm stops this play before its resolve.
+-    private var replaced: PlaybackModel?
++    @ObservationIgnored private var replaced: PlaybackModel?
+     /// PigTV #616: this play's stop has ended without the server confirming its stream's release.
+-    private var releaseFailed = false
++    @ObservationIgnored private var releaseFailed = false
+     /// The play replaced had already failed to release its stream when this one was made, however long ago: it is asked again
+     /// before that failure is this play's.
+-    private var asksReleaseAgain = false
++    @ObservationIgnored private var asksReleaseAgain = false
+ 
+     /// 1.12.0 Codex R2 #6: a switch (Quality, a zap, This game): `old` stops, and its stream is released, before this
+     /// play resolves. When the server does not confirm that release, nothing is resolved: this play takes over the
+@@ -85,10 +85,10 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         return true
+     }
+ 
+-    @Published private(set) package var ready = false
++    private(set) package var ready = false
+     /// The player screen can remain visible while the server releases its stream.
+-    @Published private(set) package var stopping = false
+-    @Published private(set) package var error: String? {
++    private(set) package var stopping = false
++    private(set) package var error: String? {
+         didSet {
+             #if os(tvOS)
+             // #35: a play that ends in an error gives the TV back its default mode, even with no player view up (a
+@@ -99,137 +99,137 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+     }
+     // #35 (Apple 401, 399 Codex round 1): a conflict's decision screen shows no picture: the previous channel's mode
+     // inherited by a channel change is given back.
+-    @Published private(set) package var recordingConflict: RecordingConflict? {
++    private(set) package var recordingConflict: RecordingConflict? {
+         didSet {
+             #if os(tvOS)
+             if recordingConflict != nil { TVDisplayModeHold.shared.ended(id) }
+             #endif
+         }
+     }
+-    @Published private(set) package var viewerConflict: String? {
++    private(set) package var viewerConflict: String? {
+         didSet {
+             #if os(tvOS)
+             if viewerConflict != nil { TVDisplayModeHold.shared.ended(id) }
+             #endif
+         }
+     }
+-    @Published private(set) package var reconnecting = false
+-    @Published private(set) package var canRetry = false
++    private(set) package var reconnecting = false
++    private(set) package var canRetry = false
+     #if os(tvOS)
+     // Display mode for the stream (frame rate, SDR/PQ/HLG), built from the
+     // resolve decision's `info` (DisplayMode, build 27). Applied to the window by
+     // PlayerLayerView through TVDisplayModeHold (#35, Apple 399): a channel change
+     // keeps the mode while the next channel tunes; an exit or an error drops back
+     // to the TV's default mode.
+-    @Published private(set) package var displayCriteria: AVDisplayCriteria?
++    private(set) package var displayCriteria: AVDisplayCriteria?
+     /// The mode `displayCriteria` was built from (nil: none, or the asset's own criteria), so an equal mode is not asked
+     /// for again.
+-    @Published private(set) package var displayCriteriaMode: DisplayMode?
++    private(set) package var displayCriteriaMode: DisplayMode?
+     /// #35 (Apple 401): the current item's criteria are still being loaded from its asset.
+-    private(set) package var criteriaPending = false
++    @ObservationIgnored private(set) package var criteriaPending = false
+     /// The asset's own criteria (tests replace it: none, a failure, never, late).
+-    package var assetCriteriaLoader: @MainActor (AVPlayerItem) async throws -> AVDisplayCriteria? = { item in
++    @ObservationIgnored package var assetCriteriaLoader: @MainActor (AVPlayerItem) async throws -> AVDisplayCriteria? = { item in
+         try await item.asset.load(.preferredDisplayCriteria)
+     }
+     #endif
+-    private var eventContext: PlaybackEvent?
++    @ObservationIgnored private var eventContext: PlaybackEvent?
+     /// D-39: the tab this play was started from, sent with its play-start event ("sport-front", "tv", "guide").
+-    package var origin: String?
+-    private var resolveBegan = Date()
++    @ObservationIgnored package var origin: String?
++    @ObservationIgnored private var resolveBegan = Date()
+     /// #36: when this play's item was ready to play and when a display-mode switch finished (nil until then).
+-    private var readyAt: Date?
+-    private var modeSwitchedAt: Date?
++    @ObservationIgnored private var readyAt: Date?
++    @ObservationIgnored private var modeSwitchedAt: Date?
+     /// The item generation whose display criteria asked the television for a mode switch (Apple 175): only that item's
+     /// switch counts, not a previous player handing the display back.
+-    private var modeRequestedFor: UUID?
++    @ObservationIgnored private var modeRequestedFor: UUID?
+     #if os(tvOS)
+-    private var modeSwitchObserver: NSObjectProtocol?
++    @ObservationIgnored private var modeSwitchObserver: NSObjectProtocol?
+     #endif
+-    private var firstPlayReported = false
++    @ObservationIgnored private var firstPlayReported = false
+     /// #36 (Apple 400): the press to the first `.playing`, sent once with this play's first play-start.
+-    private(set) package var zapClock = ZapClock()
+-    private var playingSince: Date?
+-    private var watchedSeconds: Double = 0
+-    private var stalls = 0
++    @ObservationIgnored private(set) package var zapClock = ZapClock()
++    @ObservationIgnored private var playingSince: Date?
++    @ObservationIgnored private var watchedSeconds: Double = 0
++    @ObservationIgnored private var stalls = 0
+     // A4.2 stream info: the resolve decision's route, kept for the overlay
+     // after the play-start event has been sent.
+-    private(set) package var routeStrategy: String?
+-    private(set) package var routeVideoMode: String?
++    @ObservationIgnored private(set) package var routeStrategy: String?
++    @ObservationIgnored private(set) package var routeVideoMode: String?
+     package var stallCount: Int { stalls }
+     package var serverIdentity: String? { client.info?.identity }
+     /// The play has shown a picture (the tuning card covers the player until then).
+-    @Published private(set) package var hasPlayed = false
++    private(set) package var hasPlayed = false
+     /// PigTV #616: the player is paused, whoever paused it (the viewer, a call, a stream started again): the Apple TV
+     /// player's icon and strip follow it.
+-    @Published private(set) package var paused = false
++    private(set) package var paused = false
+     /// Mid-play, the player has been waiting for data for `bufferingAfter` seconds.
+-    @Published private(set) package var buffering = false
++    private(set) package var buffering = false
+     // #6: nothing on screen for `startTimeout` after the item is installed is a failed start (reported as
+     // `start-timeout`); a mid-play wait of `stallTimeout` is a failure that feeds the automatic recovery. Above the
+     // 30 s live hold, which can make an ordinary stall last ~30 s (#7).
+-    package var startTimeout: TimeInterval = 20
+-    package var bufferingAfter: TimeInterval = 1.5
+-    package var stallTimeout: TimeInterval = 35
++    @ObservationIgnored package var startTimeout: TimeInterval = 20
++    @ObservationIgnored package var bufferingAfter: TimeInterval = 1.5
++    @ObservationIgnored package var stallTimeout: TimeInterval = 35
+     /// The current item has played (hasPlayed covers the whole play, across recoveries).
+-    private var itemPlayed = false
+-    private var startTimer: Task<Void, Never>?
+-    private var stallTimer: Task<Void, Never>?
++    @ObservationIgnored private var itemPlayed = false
++    @ObservationIgnored private var startTimer: Task<Void, Never>?
++    @ObservationIgnored private var stallTimer: Task<Void, Never>?
+     // #5: after a play has shown a picture, up to `recoveryDelays.count` automatic re-resolves in any
+     // `recoveryWindow`, the n-th after `recoveryDelays[n]` seconds; one more failure in the window is the error.
+     // Only failures count (a stall that plays on is not one), and simultaneous signals are one failure.
+     // `clock` is injectable for tests.
+-    package var clock: () -> Date = Date.init
+-    package var recoveryWindow: TimeInterval = 600
+-    package var recoveryDelays: [TimeInterval] = [0, 3, 10]
+-    private(set) package var recoveries: [Date] = []
++    @ObservationIgnored package var clock: () -> Date = Date.init
++    @ObservationIgnored package var recoveryWindow: TimeInterval = 600
++    @ObservationIgnored package var recoveryDelays: [TimeInterval] = [0, 3, 10]
++    @ObservationIgnored private(set) package var recoveries: [Date] = []
+     // C-J: the provider serving the current play (nil on an older server).
+-    private(set) package var provider: ResolveProvider?
++    @ObservationIgnored private(set) package var provider: ResolveProvider?
+     // Build 27 fallbacks: what the current item is playing, and whether its
+     // session was resolved with `audioEncode`.
+-    private var currentURL: URL?
+-    private var currentStrategy: String?
+-    private var audioEncodeRequested = false
+-    private var handlingFailure = false
+-    private var itemGeneration = UUID()
+-    private var playbackObservation: NSKeyValueObservation?
+-    private var failedNotification: NSObjectProtocol?
+-    private var stallNotification: NSObjectProtocol?
+-    private var catchUpObserver: Any?
++    @ObservationIgnored private var currentURL: URL?
++    @ObservationIgnored private var currentStrategy: String?
++    @ObservationIgnored private var audioEncodeRequested = false
++    @ObservationIgnored private var handlingFailure = false
++    @ObservationIgnored private var itemGeneration = UUID()
++    @ObservationIgnored private var playbackObservation: NSKeyValueObservation?
++    @ObservationIgnored private var failedNotification: NSObjectProtocol?
++    @ObservationIgnored private var stallNotification: NSObjectProtocol?
++    @ObservationIgnored private var catchUpObserver: Any?
+     #if os(iOS)
+-    private var interruptions: InterruptionWatch?
++    @ObservationIgnored private var interruptions: InterruptionWatch?
+     #endif
+     /// #7 (D-36): this play is still building its hold at `LiveCatchUp.slowRate`.
+-    private(set) package var catchingUp = false
+-    @Published package var recordingPrompt: RecordingPrompt?
+-    @Published private(set) package var coordinationWarning: String?
++    @ObservationIgnored private(set) package var catchingUp = false
++    package var recordingPrompt: RecordingPrompt?
++    private(set) package var coordinationWarning: String?
+     /// #37 (C-W): what the player says during a long pause ("the stream stops in 2 minutes"), else nil.
+-    @Published private(set) package var pauseNotice: String?
+-    private var pausedAt: Date?
++    private(set) package var pauseNotice: String?
++    @ObservationIgnored private var pausedAt: Date?
+     /// When the paused picture was put where it is: at the pause, or by the viewer's last seek since.
+-    private var placedAt: Date?
++    @ObservationIgnored private var placedAt: Date?
+     /// PigTV #616: the live edge then, in the item's seconds.
+-    private var pausedEdge: Double?
+-    private var pauseTimer: Task<Void, Never>?
++    @ObservationIgnored private var pausedEdge: Double?
++    @ObservationIgnored private var pauseTimer: Task<Void, Never>?
+     /// Apple 157 (156 Codex round 1, high): the pause state the server should have, and one sender at a time that
+     /// always ends on the latest wish, so a slow "paused" can never land after the "resumed" that followed it.
+-    private var pauseWanted: (session: String, paused: Bool)?
+-    private var pauseSent: (session: String, paused: Bool)?
+-    private var pauseSender: Task<Void, Never>?
+-    private var conflictTask: Task<Void, Never>?
++    @ObservationIgnored private var pauseWanted: (session: String, paused: Bool)?
++    @ObservationIgnored private var pauseSent: (session: String, paused: Bool)?
++    @ObservationIgnored private var pauseSender: Task<Void, Never>?
++    @ObservationIgnored private var conflictTask: Task<Void, Never>?
+     /// #239: false while the app is not the active scene (ContentView sets it): the conflict poll then asks the server
+     /// nothing until the app is active again, instead of every 5 s from the background.
+-    package var sceneActive = true
++    @ObservationIgnored package var sceneActive = true
+     /// How often the conflict poll asks (tests shorten it).
+-    package var conflictInterval: Duration = .seconds(5)
+-    private var seenPrompts = Set<Int>()
+-    private var pendingDeclines = Set<Int>()
++    @ObservationIgnored package var conflictInterval: Duration = .seconds(5)
++    @ObservationIgnored private var seenPrompts = Set<Int>()
++    @ObservationIgnored private var pendingDeclines = Set<Int>()
+     private let client: APIClient
+-    private var sessionID: String?
++    @ObservationIgnored private var sessionID: String?
+     /// #308: also read by `refreshStartOverIfDue`: an ended play asks for nothing.
+-    private(set) package var ended = false
+-    private var resolveTask: Task<Void, Never>?
+-    private var stopTask: Task<String?, Never>?
+-    private var observation: NSKeyValueObservation?
++    @ObservationIgnored private(set) package var ended = false
++    @ObservationIgnored private var resolveTask: Task<Void, Never>?
++    @ObservationIgnored private var stopTask: Task<String?, Never>?
++    @ObservationIgnored private var observation: NSKeyValueObservation?
+ 
+     /// `pressedAt` (#36, Apple 401): the press on ZapClock's clock when it came before the model (a Watch that waited
+     /// for a page to close); nil: now, the model is made at the press (AppModel's beginPlayback and switchPlayback).
+@@ -254,7 +254,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+     // True once playback sits more than 20 s behind the live edge (after a
+     // pause or rewind), polled from the conflict loop so the UI can offer
+     // "Go to live".
+-    @Published private(set) package var behindLive = false
++    private(set) package var behindLive = false
+     package func updateLiveEdge() {
+         guard let item = player.currentItem, let range = item.seekableTimeRanges.last?.timeRangeValue else {
+             behindLive = false; return
+@@ -362,7 +362,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+ 
+     /// Codex round 2: one loose seek in flight at a time (`PlayerSeekQueue`); its completion, for this item only, sends
+     /// the latest waiting target.
+-    private var transportSeekQueue = PlayerSeekQueue()
++    @ObservationIgnored private var transportSeekQueue = PlayerSeekQueue()
+ 
+     private func sendTransportSeek(_ send: PlayerSeekQueue.Send) {
+         let tolerance = send.exact ? CMTime.zero : CMTime(seconds: 1, preferredTimescale: 600)
+@@ -400,11 +400,11 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         }
+     }
+ 
+-    @Published private(set) package var audioTracks: [MediaTrack] = []
+-    @Published private(set) package var subtitleTracks: [MediaTrack] = []
+-    private var audioGroup: AVMediaSelectionGroup?
+-    private var subtitleGroup: AVMediaSelectionGroup?
+-    private var trackOptions: [String: AVMediaSelectionOption] = [:]
++    private(set) package var audioTracks: [MediaTrack] = []
++    private(set) package var subtitleTracks: [MediaTrack] = []
++    @ObservationIgnored private var audioGroup: AVMediaSelectionGroup?
++    @ObservationIgnored private var subtitleGroup: AVMediaSelectionGroup?
++    @ObservationIgnored private var trackOptions: [String: AVMediaSelectionOption] = [:]
+     // A choice worth showing exists only when there is more than one audio
+     // option or any subtitles; otherwise the button stays hidden (no dead UI).
+     package var hasTrackChoice: Bool { audioTracks.count > 1 || !subtitleTracks.isEmpty }
+@@ -414,11 +414,11 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+     nonisolated package static func trackKey(_ group: String, index: Int) -> String { "\(group).\(index)" }
+ 
+     /// PigTV #616: the viewer's choices in this play, chosen again in each new item (a reconnect starts on the stream's own).
+-    private var chosenAudio: RememberedTrack?
+-    private var chosenSubtitle: SubtitleChoice?
++    @ObservationIgnored private var chosenAudio: RememberedTrack?
++    @ObservationIgnored private var chosenSubtitle: SubtitleChoice?
+     private enum SubtitleChoice: Equatable { case off, track(RememberedTrack) }
+     /// The item the choices were last applied to: once each, so a later choice stands.
+-    private weak var tracksRestored: AVPlayerItem?
++    @ObservationIgnored private weak var tracksRestored: AVPlayerItem?
+ 
+     package func loadTracks() async {
+         guard let item = player.currentItem else { return }
+@@ -541,7 +541,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+         }
+         return items
+     }
+-    private var metadataProgrammeStart: Double?
++    @ObservationIgnored private var metadataProgrammeStart: Double?
+     // Re-issue the metadata when the programme changes so swipe-up stays current.
+     package func refreshMetadata() {
+         let start = programme()?.startTime
+@@ -1368,7 +1368,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+ 
+     // MARK: #268 sync marker (Labs)
+ 
+-    private var syncMarkerGate = SyncMarker.Gate()
++    @ObservationIgnored private var syncMarkerGate = SyncMarker.Gate()
+ 
+     /// What the player knows now, for a sync marker. Reads only; playback is untouched.
+     package func syncMarkerState(now: Date = Date()) -> SyncMarker.State {
+diff --git a/PigKit/Sources/PlayerUI/CustomPlayer.swift b/PigKit/Sources/PlayerUI/CustomPlayer.swift
+index 8fab5b9e..36c0a891 100644
+--- a/PigKit/Sources/PlayerUI/CustomPlayer.swift
++++ b/PigKit/Sources/PlayerUI/CustomPlayer.swift
+@@ -44,7 +44,7 @@ enum PlayerChrome: Equatable {
+ package struct CustomPlayerView: View {
+     /// The switcher's rows: `PlayerSwitcherLayout.rowWidth`.
+     package static let channelListWidth: CGFloat = PlayerSwitcherLayout.rowWidth
+-    @ObservedObject package var playback: PlaybackModel
++    package let playback: PlaybackModel
+     package let app: AppModel
+     package let exit: () -> Void
+     @State private var chrome: PlayerChrome = .info
+@@ -145,6 +145,8 @@ package struct CustomPlayerView: View {
+     package var body: some View {
+         // A Button owns the primary (Select) action: on tvOS this fires on the first click, where `.onTapGesture` needed
+         // a second press and felt slow. Held and swiped presses are read in UIKit (`PlayerRemoteInput`).
++        // The tracks are drawn only inside the once-a-second timeline: read here too, so a change is drawn at once.
++        let _ = (playback.audioTracks, playback.subtitleTracks)
+         Button(action: select) {
+             ZStack {
+                 PlayerLayerView(player: playback.player, criteria: playback.displayCriteria, mode: playback.displayCriteriaMode,
+@@ -823,7 +825,7 @@ package struct CustomPlayerView: View {
+     }
+ 
+     package init(playback: PlaybackModel, app: AppModel, exit: @escaping () -> Void) {
+-        _playback = ObservedObject(wrappedValue: playback)
++        self.playback = playback
+         self.app = app
+         self.exit = exit
+     }
+@@ -833,7 +835,7 @@ package struct CustomPlayerView: View {
+ // dropped frames, stalls, the server's route and build, refreshed every
+ // second while the info card is up (the task ends when it hides).
+ private struct StreamInfoLine: View {
+-    @ObservedObject var playback: PlaybackModel
++    let playback: PlaybackModel
+     @State private var stats: StreamStats?
+     var body: some View {
+         Text(stats?.line ?? " ")
+diff --git a/PigKit/Sources/PlayerUI/PadPlayerChrome.swift b/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
+index cd5aed48..99e72fbd 100644
+--- a/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
++++ b/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
+@@ -35,7 +35,7 @@ struct PadScreen {
+ // MARK: Live
+ 
+ package struct PadLivePlayerChrome: View {
+-    @ObservedObject package var playback: PlaybackModel
++    package let playback: PlaybackModel
+     package let app: AppModel
+     /// Not observed (audit R05): the controls draw the favourite heart and the EPG logo fallback.
+     package let browse: BrowseModel
+@@ -57,6 +57,8 @@ package struct PadLivePlayerChrome: View {
+     private var sportMode: Bool { app.playerShowsGames }
+ 
+     package var body: some View {
++        // The icon reads the player itself, inside the timeline: a pause nobody here pressed (a call, Siri) redraws it from here.
++        let _ = playback.paused
+         // Codex 1.10.0: the safe area's top is read outside the reader that ignores it (that one reports none).
+         GeometryReader { safe in
+             GeometryReader { geometry in
+@@ -516,7 +518,7 @@ package struct PadLivePlayerChrome: View {
+         close: @escaping () -> Void,
+         touch: @escaping () -> Void
+     ) {
+-        _playback = ObservedObject(wrappedValue: playback)
++        self.playback = playback
+         self.app = app
+         self.browse = browse
+         self.pip = pip
+@@ -534,8 +536,8 @@ package struct PadLivePlayerChrome: View {
+ /// has a choice); Pause in the middle transport; Skip break and Go to live (while recording) keep fixed slots on the
+ /// progress row; thumbnails ride above the knob when the server has them.
+ struct PadRecordingChrome: View {
+-    @ObservedObject var model: RecordingPlayerModel
+-    @ObservedObject var pip: PiPHandle
++    let model: RecordingPlayerModel
++    let pip: PiPHandle
+     /// The iPhone's slim card (PlayerPhone.swift) in place of the iPad's card.
+     var slim = false
+     @Binding var state: PadPlayerChromeState
+@@ -548,6 +550,7 @@ struct PadRecordingChrome: View {
+     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+ 
+     var body: some View {
++        let _ = model.paused // as in the live player's
+         GeometryReader { safe in
+             GeometryReader { geometry in
+                 let screen = PadScreen(size: geometry.size, safe: safe.safeAreaInsets)
+diff --git a/PigKit/Sources/PlayerUI/PadPlayerViews.swift b/PigKit/Sources/PlayerUI/PadPlayerViews.swift
+index d8223eb3..9b8de049 100644
+--- a/PigKit/Sources/PlayerUI/PadPlayerViews.swift
++++ b/PigKit/Sources/PlayerUI/PadPlayerViews.swift
+@@ -615,7 +615,7 @@ struct PadTracksCard: View {
+ 
+ /// Thumbnails ride above the knob while a recording's bar is dragged, when the server has them.
+ struct PadThumbnailPreview: View {
+-    @ObservedObject var store: PlayerThumbnailStore
++    let store: PlayerThumbnailStore
+     let time: Double
+ 
+     var body: some View {
+diff --git a/PigKit/Sources/PlayerUI/PlaybackWindow.swift b/PigKit/Sources/PlayerUI/PlaybackWindow.swift
+index daad469d..6812603c 100644
+--- a/PigKit/Sources/PlayerUI/PlaybackWindow.swift
++++ b/PigKit/Sources/PlayerUI/PlaybackWindow.swift
+@@ -1,5 +1,4 @@
+ import SwiftUI
+-import Combine
+ import PigBase
+ import PigState
+ import RecordingsCore
+@@ -169,7 +168,7 @@ final package class PigTVAppDelegate: NSObject, UIApplicationDelegate {
+ /// Start Picture in Picture from PigTV's own controls (AVPlayerViewController
+ /// has no API for it, so the live picture is an AVPlayerLayer view).
+ @MainActor
+-final package class PiPHandle: ObservableObject {
++final package class PiPHandle {
+     /// Asked each time: it reads false until the audio session category is
+     /// playback (set at launch, see PigTVAppDelegate). The iPhone simulator
+     /// always reports false; the iPad simulator and devices report true.
+diff --git a/PigKit/Sources/PlayerUI/PlayerShared.swift b/PigKit/Sources/PlayerUI/PlayerShared.swift
+index 22bb6a17..37bf1da0 100644
+--- a/PigKit/Sources/PlayerUI/PlayerShared.swift
++++ b/PigKit/Sources/PlayerUI/PlayerShared.swift
+@@ -110,7 +110,7 @@ package struct BufferingPill: View {
+ /// #348: "Sportsnet Event has nothing on · Playing Sportsnet One": a short, non-blocking pill at the top of the player
+ /// (BufferingPill's look) for `seconds`, read by VoiceOver once; it takes no touch, press or focus and has no button.
+ package struct FallbackNotice: View {
+-    @ObservedObject package var playback: PlaybackModel
++    package let playback: PlaybackModel
+     package static let seconds: Double = 4
+     @State private var shown: String?
+ 
+@@ -148,7 +148,7 @@ package struct FallbackNotice: View {
+     }
+ 
+     package init(playback: PlaybackModel) {
+-        _playback = ObservedObject(wrappedValue: playback)
++        self.playback = playback
+     }
+ }
+ 
+@@ -188,7 +188,7 @@ enum TuningMetrics {
+ /// middle, timing row, grey line, spinner + "Tuning…" (or "Reconnecting…"), then the slow-start line. No "Next" row. On
+ /// Apple TV nothing is drawn under it (TC4: Menu/Back closes the player; the call site makes the card hold the focus).
+ package struct TuningCard: View {
+-    @ObservedObject package var playback: PlaybackModel
++    package let playback: PlaybackModel
+     package let browse: BrowseModel?
+     /// `AppModel.sportPlay?.eventID`: the play came from Sport (TC2), nil for every other play.
+     package var sportEventID: String? = nil
+@@ -241,7 +241,7 @@ package struct TuningCard: View {
+     }
+ 
+     package init(playback: PlaybackModel, browse: BrowseModel?, sportEventID: String? = nil, message: String) {
+-        _playback = ObservedObject(wrappedValue: playback)
++        self.playback = playback
+         self.browse = browse
+         self.sportEventID = sportEventID
+         self.message = message
+diff --git a/PigKit/Sources/PlayerUI/PlayerThumbnailStore.swift b/PigKit/Sources/PlayerUI/PlayerThumbnailStore.swift
+index 2e4d50cf..eff6069f 100644
+--- a/PigKit/Sources/PlayerUI/PlayerThumbnailStore.swift
++++ b/PigKit/Sources/PlayerUI/PlayerThumbnailStore.swift
+@@ -4,7 +4,7 @@ import RecordingsCore
+ import SportCore
+ #if canImport(UIKit)
+ import UIKit
+-import Combine
++import Observation
+ import ImageIO
+ 
+ /// #378: a finished recording's scrub previews for the player. `start()` asks for the manifest (asking again while the
+@@ -13,25 +13,25 @@ import ImageIO
+ /// time; `revision` changes when a sheet arrives so the view asks again. A sheet answered 404 belongs to a superseded
+ /// generation: the manifest is dropped (nil, so the player moves the paused picture instead) and asked for again, at
+ /// most `ThumbnailSheetFailure.maxRefetches` times. URLs and the token are never logged.
+-@MainActor
+-final class PlayerThumbnailStore: ObservableObject {
+-    @Published private(set) var manifest: RecordingThumbnails?
++@MainActor @Observable
++final class PlayerThumbnailStore {
++    private(set) var manifest: RecordingThumbnails?
+     /// Bumped each time a sheet arrives.
+-    @Published private(set) var revision = 0
++    private(set) var revision = 0
+ 
+     static let maxManifestTries = 24
+     static let maxConcurrentLoads = 2
+ 
+     private let client: APIClient
+     private let recordingID: Int
+-    private var manifestTask: Task<Void, Never>?
+-    private var stopped = false
++    @ObservationIgnored private var manifestTask: Task<Void, Never>?
++    @ObservationIgnored private var stopped = false
+     /// Manifests dropped after a stale (404) sheet in this player.
+-    private var refetches = 0
++    @ObservationIgnored private var refetches = 0
+     /// Stale sheets came back too often: no previews in this player, and `start()` asks no more.
+-    private var gaveUp = false
++    @ObservationIgnored private var gaveUp = false
+     /// Bumped whenever the manifest is dropped: a load or manifest answer from before is ignored.
+-    private var generation = 0
++    @ObservationIgnored private var generation = 0
+     /// Decoded sheets (about 23 MB each at 3200 x 1800), charged by their decoded bytes: only a few are kept; an
+     /// evicted one is decoded again from its JPEG, which is kept longer.
+     private let sheets: NSCache<NSNumber, UIImage> = {
+@@ -52,10 +52,10 @@ final class PlayerThumbnailStore: ObservableObject {
+         cache.totalCostLimit = 32 * 1024 * 1024
+         return cache
+     }()
+-    private var loading: [Int: Task<Void, Never>] = [:]
+-    private var queued: [Int] = []
++    @ObservationIgnored private var loading: [Int: Task<Void, Never>] = [:]
++    @ObservationIgnored private var queued: [Int] = []
+     /// Sheets that failed once (other than a stale 404): not asked for again for this manifest.
+-    private var failed: Set<Int> = []
++    @ObservationIgnored private var failed: Set<Int> = []
+ 
+     init(client: APIClient, recordingID: Int) {
+         self.client = client
+diff --git a/PigKit/Sources/PlayerUI/RecordingPlayback.swift b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+index 10ab515d..6f599882 100644
+--- a/PigKit/Sources/PlayerUI/RecordingPlayback.swift
++++ b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+@@ -15,16 +15,16 @@ import SportCore
+ // button on an embedded player that blanks the screen when tapped, and cannot
+ // be hidden, so the one close button, Skip break, the scrubber and Picture in
+ // Picture are all PigTV's.
+-@MainActor
+-final class RecordingPlayerModel: ObservableObject {
++@MainActor @Observable
++final class RecordingPlayerModel {
+     let recording: Recording
+     let player = AVPlayer()
+     /// The item is installed and the player view can replace the spinner.
+-    @Published private(set) var ready = false
++    private(set) var ready = false
+     /// The player has really begun playing (`timeControlStatus == .playing`
+     /// once). Stays true through pauses and stalls; `ready` only means the
+     /// item was handed to the player, so the spinner waits for this.
+-    @Published private(set) var hasPlayed = false {
++    private(set) var hasPlayed = false {
+         didSet {
+             guard hasPlayed else { return }
+             playedOnce = true
+@@ -33,40 +33,45 @@ final class RecordingPlayerModel: ObservableObject {
+         }
+     }
+     /// PigTV #614: once it has played, it has been waiting for more of the recording for `bufferingAfter` seconds.
+-    @Published private(set) var buffering = false
+-    @Published private(set) var error: String?
+-    /// PigTV #628: it played to its end; the screen closes, back to the page it came from.
+-    @Published private(set) var finished = false
+-    @Published private(set) var preparing = false
+-    @Published private(set) var canRetry = false
+-    @Published private(set) var inBreak: CommercialBreak?
+-    @Published private(set) var breaks: [CommercialBreak] = []
++    private(set) var buffering = false
++    private(set) var error: String?
++    /// PigTV #628: it played to its end; the screen closes, back to the page it came from. Sent as it happens, not drawn: in
++    /// Picture in Picture with the app in the background no view is redrawn to see it.
++    let ending = CurrentValueSubject<Bool, Never>(false)
++    private(set) var finished: Bool {
++        get { ending.value }
++        set { ending.send(newValue) }
++    }
++    private(set) var preparing = false
++    private(set) var canRetry = false
++    private(set) var inBreak: CommercialBreak?
++    private(set) var breaks: [CommercialBreak] = []
+     /// Seconds to offer "Resume from" before anything plays (nil: no question).
+-    @Published private(set) var resumePrompt: Double?
++    private(set) var resumePrompt: Double?
+     #if os(tvOS)
+-    @Published private(set) var displayCriteria: AVDisplayCriteria?
++    private(set) var displayCriteria: AVDisplayCriteria?
+     #endif
+-    @Published var autoSkip = UserDefaults.standard.bool(forKey: "pigtv.recordings.autoSkip") {
++    var autoSkip = UserDefaults.standard.bool(forKey: "pigtv.recordings.autoSkip") {
+         didSet { UserDefaults.standard.set(autoSkip, forKey: "pigtv.recordings.autoSkip") }
+     }
+     private let client: APIClient
+-    private var observer: Any?
+-    private var statusObservation: NSKeyValueObservation?
+-    private var started = false
+-    private var stopped = false
+-    private var startupTask: Task<Void, Never>?
+-    private var markersTask: Task<Void, Never>?
+-    private var rateObservation: NSKeyValueObservation?
++    @ObservationIgnored private var observer: Any?
++    @ObservationIgnored private var statusObservation: NSKeyValueObservation?
++    @ObservationIgnored private var started = false
++    @ObservationIgnored private var stopped = false
++    @ObservationIgnored private var startupTask: Task<Void, Never>?
++    @ObservationIgnored private var markersTask: Task<Void, Never>?
++    @ObservationIgnored private var rateObservation: NSKeyValueObservation?
+     /// Break markers are a nicety: past this they are simply not offered.
+-    var markersBudget: Duration = .seconds(3)
+-    private var lastSkipped: Int?
+-    private var generation = UUID()
++    @ObservationIgnored var markersBudget: Duration = .seconds(3)
++    @ObservationIgnored private var lastSkipped: Int?
++    @ObservationIgnored private var generation = UUID()
+     #if os(iOS)
+-    private var interruptions: InterruptionWatch?
++    @ObservationIgnored private var interruptions: InterruptionWatch?
+     #endif
+     /// This player in `PlayerAudioSession`.
+     private let soundID = UUID()
+-    private var lastServerSave: Double?
++    @ObservationIgnored private var lastServerSave: Double?
+     /// C-L: play a recording that is still being made from its start (its
+     /// live HLS playlist), switching to the finished file when that goes.
+     private let fromStart: Bool
+@@ -82,40 +87,40 @@ final class RecordingPlayerModel: ObservableObject {
+     private let resumeAt: Double?
+     /// Codex round 1 (medium): the card's position holds until the recording has played; a Retry after that carries on
+     /// as any play does (from the position its last save left), never back at the card's.
+-    private var playedOnce = false
++    @ObservationIgnored private var playedOnce = false
+     /// #17 (Apple 150 Codex round 1, medium): true until the recording has played from its live edge, through a slow first
+     /// load, the restarts after an initial failure (which would otherwise carry on at 0, the start) and Try again, which
+     /// finds the edge anew (#541: the one found before is behind by then).
+-    private var liveJoinPending: Bool
++    @ObservationIgnored private var liveJoinPending: Bool
+     /// Playing the in-progress recording's live playlist (not its file).
+-    @Published private(set) var watchingLive = false
++    private(set) var watchingLive = false
+     /// #335: after "Go to live", where the viewer was (offered as "Back to …" for 8 s).
+-    @Published private(set) var goLiveUndo: RecordingGoLive.Undo?
+-    private var goLiveUndoTask: Task<Void, Never>?
++    private(set) var goLiveUndo: RecordingGoLive.Undo?
++    @ObservationIgnored private var goLiveUndoTask: Task<Void, Never>?
+     /// Where to carry on after a switch (live playlist ended → the file); no
+     /// resume question is asked then.
+-    private var continueAt: Double?
++    @ObservationIgnored private var continueAt: Double?
+     /// PigTV #541: nothing playing this long after the recording was handed to the player is a failed start, with Try
+     /// again. Longer than live's 20 s: the server itself gives a silent recordings folder 20 s before it answers.
+-    var startTimeout: TimeInterval = 30
+-    private var startTimer: Task<Void, Never>?
++    @ObservationIgnored var startTimeout: TimeInterval = 30
++    @ObservationIgnored private var startTimer: Task<Void, Never>?
+     /// PigTV #614: the same waits as live TV's: "Buffering…", then the recording has stopped, with Try again.
+-    var bufferingAfter: TimeInterval = 1.5
+-    var stallTimeout: TimeInterval = 35
+-    private var stallTimer: Task<Void, Never>?
++    @ObservationIgnored var bufferingAfter: TimeInterval = 1.5
++    @ObservationIgnored var stallTimeout: TimeInterval = 35
++    @ObservationIgnored private var stallTimer: Task<Void, Never>?
+     /// Where the viewer chose to begin (Resume or Start over, a place carried on from, or a seek made before the first
+     /// picture), kept until the recording plays: every Try again goes there and asks nothing. nil: nothing chosen, so a
+     /// start finds its own place. Never a position they have watched to.
+-    private var startChoice: Double?
++    @ObservationIgnored private var startChoice: Double?
+     /// PigTV #615: where it carries on if it stops now, once it has played.
+-    private var place = RecordingPlace()
++    @ObservationIgnored private var place = RecordingPlace()
+     /// The live playlist's restarts since it last played well: `forgetsRestartsAfter` seconds of playing (PigTV #616: they
+     /// were counted for as long as the player was open, so the fourth in a long match stopped it).
+-    private var liveRestarts = 0
+-    var forgetsRestartsAfter = 60
+-    private var playedSeconds = 0
++    @ObservationIgnored private var liveRestarts = 0
++    @ObservationIgnored var forgetsRestartsAfter = 60
++    @ObservationIgnored private var playedSeconds = 0
+     /// The item's end notifications (it could not be played to its end).
+-    private var endObservers: [NSObjectProtocol] = []
++    @ObservationIgnored private var endObservers: [NSObjectProtocol] = []
+     static let maxLiveRestarts = 3
+     /// iPad offline downloads: the recording's file on this device. It plays without asking the server to prepare it,
+     /// with the break markers saved beside it; `offline` (opened from the Offline screen) asks the server nothing at
+@@ -483,6 +488,7 @@ final class RecordingPlayerModel: ObservableObject {
+                 guard let self, !self.stopped, self.generation == generation else { return }
+                 if status == .playing { self.hasPlayed = true }
+                 else if status == .paused, self.hasPlayed { self.savePositionNow() }
++                self.pauseRevision &+= 1
+                 self.updateStartTimer(generation: generation)
+                 self.updateStallTimer(generation: generation)
+             }
+@@ -718,7 +724,12 @@ final class RecordingPlayerModel: ObservableObject {
+         watchingLive && player.currentItem?.duration.isNumeric != true ? time : RecordingTimeline.shortOfTheEnd(time, current: timeline.elapsed, end: timeline.end)
+     }
+ 
+-    var paused: Bool { player.rate == 0 }
++    /// The AVPlayer holds the pause and tells no view: `pauseRevision` moves whenever it may have changed.
++    var paused: Bool {
++        _ = pauseRevision
++        return player.rate == 0
++    }
++    private var pauseRevision = 0
+ 
+     /// #378: the transport's bounds: the recording's start to its seekable end; `current` overrides where the play is (a
+     /// scan's own position, ahead of the seeks it has asked for).
+@@ -753,9 +764,9 @@ final class RecordingPlayerModel: ObservableObject {
+     }
+ 
+     /// The player's transport is scanning or scrubbing (set by the view): auto-skip waits. Cleared with the item.
+-    var transportActive = false
++    @ObservationIgnored var transportActive = false
+     /// The transport's seeks: one in flight, the latest waiting. Cleared with the item.
+-    private var seekQueue = PlayerSeekQueue()
++    @ObservationIgnored private var seekQueue = PlayerSeekQueue()
+     private var transportSeeks: Int { (seekQueue.inFlight == nil ? 0 : 1) + (seekQueue.waiting == nil ? 0 : 1) }
+ 
+     /// Auto-skip acts only in ordinary playback: playing, the transport at rest and none of its seeks landing. Pure.
+@@ -765,12 +776,12 @@ final class RecordingPlayerModel: ObservableObject {
+ 
+     func play() {
+         player.play()
+-        objectWillChange.send()
++        pauseRevision &+= 1
+     }
+ 
+     func pause() {
+         player.pause()
+-        objectWillChange.send()
++        pauseRevision &+= 1
+     }
+ 
+     // MARK: Go to live (#335)
+@@ -836,16 +847,16 @@ final class RecordingPlayerModel: ObservableObject {
+ 
+     func togglePause() {
+         if player.rate == 0 { player.play() } else { player.pause() }
+-        objectWillChange.send()
++        pauseRevision &+= 1
+     }
+ 
+     // MARK: Audio and subtitle tracks (K18, as PlaybackModel's R09)
+ 
+-    @Published private(set) var audioTracks: [PlaybackModel.MediaTrack] = []
+-    @Published private(set) var subtitleTracks: [PlaybackModel.MediaTrack] = []
+-    private var audioGroup: AVMediaSelectionGroup?
+-    private var subtitleGroup: AVMediaSelectionGroup?
+-    private var trackOptions: [String: AVMediaSelectionOption] = [:]
++    private(set) var audioTracks: [PlaybackModel.MediaTrack] = []
++    private(set) var subtitleTracks: [PlaybackModel.MediaTrack] = []
++    @ObservationIgnored private var audioGroup: AVMediaSelectionGroup?
++    @ObservationIgnored private var subtitleGroup: AVMediaSelectionGroup?
++    @ObservationIgnored private var trackOptions: [String: AVMediaSelectionOption] = [:]
+     /// A choice worth showing: more than one audio option, or any subtitles (else the button stays hidden).
+     var hasTrackChoice: Bool { audioTracks.count > 1 || !subtitleTracks.isEmpty }
+ 
+@@ -972,8 +983,18 @@ final class RecordingPlayerModel: ObservableObject {
+     }
+ }
+ 
++/// Makes the screen's model once, when it is first asked for. `@State` alone would make a model, with its AVPlayer, every
++/// time the page under the player redraws.
++@MainActor
++private final class RecordingPlayerModelMaker {
++    private let make: () -> RecordingPlayerModel
++    private(set) lazy var model = make()
++    init(_ make: @escaping () -> RecordingPlayerModel) { self.make = make }
++}
++
+ package struct RecordingPlayerScreen: View {
+-    @StateObject private var model: RecordingPlayerModel
++    @State private var maker: RecordingPlayerModelMaker
++    private var model: RecordingPlayerModel { maker.model }
+     @Environment(\.dismiss) private var dismiss
+     @Environment(\.pigRecordingPlayerCover) private var cover
+     /// Runs after the player has stopped and saved its position (the caller
+@@ -985,9 +1006,10 @@ package struct RecordingPlayerScreen: View {
+     package init(recording: Recording, client: APIClient, fromStart: Bool = false, fromLive: Bool = false, noLive: Bool = false,
+          fromBeginning: Bool = false, resumeAt: Double? = nil, download: RecordingOfflineMedia? = nil,
+          onClose: (() -> Void)? = nil) {
+-        _model = StateObject(wrappedValue: RecordingPlayerModel(recording: recording, client: client, fromStart: fromStart,
+-                                                                fromLive: fromLive, noLive: noLive, fromBeginning: fromBeginning,
+-                                                                resumeAt: resumeAt, download: download))
++        _maker = State(initialValue: RecordingPlayerModelMaker {
++            RecordingPlayerModel(recording: recording, client: client, fromStart: fromStart, fromLive: fromLive,
++                                 noLive: noLive, fromBeginning: fromBeginning, resumeAt: resumeAt, download: download)
++        })
+         self.onClose = onClose
+     }
+ 
+@@ -1054,7 +1076,7 @@ package struct RecordingPlayerScreen: View {
+             model.start()
+             #endif
+         }
+-        .onReceive(model.$finished) { if $0 { dismiss() } }
++        .onReceive(model.ending) { if $0 { dismiss() } }
+         .onDisappear { cover(false); Task { await model.stop(); onClose?() } }
+         .environment(\.pigCoveredByPlayer, false) // inside the player, whileVisible work keeps running
+         .forcesLandscapeOnPhone()
+diff --git a/PigKit/Sources/PlayerUI/RecordingPlayer.swift b/PigKit/Sources/PlayerUI/RecordingPlayer.swift
+index 74e8e18b..02bfae9e 100644
+--- a/PigKit/Sources/PlayerUI/RecordingPlayer.swift
++++ b/PigKit/Sources/PlayerUI/RecordingPlayer.swift
+@@ -32,7 +32,7 @@ import AVFoundation
+ private enum RecordingChrome: Equatable { case hidden, scrub, info, tracks }
+ 
+ struct RecordingPlayerView: View {
+-    @ObservedObject var model: RecordingPlayerModel
++    let model: RecordingPlayerModel
+     let close: () -> Void
+     @State private var chrome: RecordingChrome = .info
+     /// Where the remote is in the row and on the progress row (#58).
+@@ -59,6 +59,8 @@ struct RecordingPlayerView: View {
+     private var allTracks: [PlaybackModel.MediaTrack] { model.audioTracks + model.subtitleTracks }
+ 
+     var body: some View {
++        // Drawn only inside the once-a-second timeline: read here too, so a change is drawn at once.
++        let _ = (model.autoSkip, model.goLiveUndo, model.audioTracks, model.subtitleTracks)
+         Button(action: select) {
+             ZStack {
+                 PlayerLayerView(player: model.player, criteria: model.displayCriteria).ignoresSafeArea()
+@@ -406,7 +408,7 @@ private struct PlayerThumbnailReader<Content: View>: View {
+     }
+ 
+     private struct Observed: View {
+-        @ObservedObject var store: PlayerThumbnailStore
++        let store: PlayerThumbnailStore
+         let time: Double?
+         let content: (UIImage?) -> Content
+         var body: some View {
+diff --git a/PigKit/Sources/PlayerUI/RecordingTouchChrome.swift b/PigKit/Sources/PlayerUI/RecordingTouchChrome.swift
+index bcc18c07..49b52b46 100644
+--- a/PigKit/Sources/PlayerUI/RecordingTouchChrome.swift
++++ b/PigKit/Sources/PlayerUI/RecordingTouchChrome.swift
+@@ -13,9 +13,9 @@ import SportCore
+ /// #335: a recording still being made, played more than 30 s short of its live point, offers Go to live (red); for 8 s
+ /// after the jump "Back to …" sits where Skip break does.
+ struct RecordingTouchPlayer: View {
+-    @ObservedObject var model: RecordingPlayerModel
++    let model: RecordingPlayerModel
+     let close: () -> Void
+-    @StateObject private var pip = PiPHandle()
++    @State private var pip = PiPHandle()
+     @State private var lastInput = Date()
+     /// Codex review of 406: a finger on a control or the scrub bar keeps the controls up (Skip break is in them now).
+     @State private var hold = PlayerControlHold()
+@@ -69,7 +69,7 @@ struct RecordingTouchPlayer: View {
+         .pigAnimation(value: model.inBreak != nil)
+         .pigAnimation(value: model.goLiveUndo)
+         // PigTV #628: a recording that ends in its Picture in Picture window closes that too.
+-        .onReceive(model.$finished) { if $0 { pip.controller?.stopPictureInPicture() } }
++        .onReceive(model.ending) { if $0 { pip.controller?.stopPictureInPicture() } }
+         .task(id: lastInput) {
+             while !Task.isCancelled {
+                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
+diff --git a/PigTVTests/SourceShapeTests.swift b/PigTVTests/SourceShapeTests.swift
+index afc73e16..327b5700 100644
+--- a/PigTVTests/SourceShapeTests.swift
++++ b/PigTVTests/SourceShapeTests.swift
+@@ -38,12 +38,7 @@ final class SourceShapeTests: XCTestCase {
+ 
+     /// maroge1990/PigTV#469: the models still on `ObservableObject`. They move to `@Observable` an area at a time, and each
+     /// move takes its name out. A new model is `@Observable`: never add a name here.
+-    nonisolated static let stillObservableObjects: Set<String> = [
+-        "PiPHandle",
+-        "PlaybackModel",
+-        "PlayerThumbnailStore",
+-        "RecordingPlayerModel",
+-    ]
++    nonisolated static let stillObservableObjects: Set<String> = []
+ 
+     /// The classes a source makes an `ObservableObject`, in the class or an extension; `//` comments do not count.
+     nonisolated static func observableObjects(in text: String) -> [String] {
+-- 
+2.43.0
+

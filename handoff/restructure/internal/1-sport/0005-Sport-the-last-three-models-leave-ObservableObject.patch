@@ -1,0 +1,174 @@
+From e2de52b289e2bbebfecfc97c9b75689a3dbf9d70 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:29:04 +0000
+Subject: [PATCH 5/7] Sport: the last three models leave ObservableObject
+
+SportModel published to nobody and SportRecordFlow published nothing: they are plain classes. Upcoming's loader is @Observable;
+its query and the count of first pages are tracked too, as the load-more trigger is made from them.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTpmYCJLvrmHtSpA3m
+---
+ PigKit/Sources/SportCore/SportModel.swift     |  9 +++---
+ .../SportCore/SportUpcomingPaging.swift       | 28 +++++++++----------
+ PigKit/Sources/SportUI/SportGameCard.swift    |  2 +-
+ PigKit/Sources/SportUI/SportHomePage.swift    |  2 +-
+ .../Sources/SportUI/SportScheduleViews.swift  |  8 +++---
+ PigTVTests/SourceShapeTests.swift             |  3 --
+ 6 files changed, 24 insertions(+), 28 deletions(-)
+
+diff --git a/PigKit/Sources/SportCore/SportModel.swift b/PigKit/Sources/SportCore/SportModel.swift
+index bc7b07bd..a5743d08 100644
+--- a/PigKit/Sources/SportCore/SportModel.swift
++++ b/PigKit/Sources/SportCore/SportModel.swift
+@@ -1,18 +1,17 @@
+ import Foundation
+-import Combine
+ import PigBase
+ 
+ /// C-I: the next 72 hours of sport events (`GET sports/events?hours=72`;
+ /// an older server clamps it silently). The Guide's "Watch on…" reads them.
+ /// One per signed-in session, owned by BrowseModel.
+ @MainActor
+-final package class SportModel: ObservableObject {
++final package class SportModel {
+     package static let hours = 72
+ 
+-    @Published private(set) package var events: [SportEvent] = []
++    private(set) package var events: [SportEvent] = []
+     /// True once one load has finished.
+-    @Published private(set) package var loaded = false
+-    @Published private(set) package var error: String?
++    private(set) package var loaded = false
++    private(set) package var error: String?
+     /// Set by the offline fixtures: no requests.
+     package var isFixture = false
+     package let client: APIClient
+diff --git a/PigKit/Sources/SportCore/SportUpcomingPaging.swift b/PigKit/Sources/SportCore/SportUpcomingPaging.swift
+index 02cf0a73..50bc0346 100644
+--- a/PigKit/Sources/SportCore/SportUpcomingPaging.swift
++++ b/PigKit/Sources/SportCore/SportUpcomingPaging.swift
+@@ -1,5 +1,5 @@
+ import Foundation
+-import Combine
++import Observation
+ import PigBase
+ 
+ // #437 (1.20.0, server C-AC `sportUpcoming`): Upcoming to the end of each followed season. `GET sports/upcoming` answers a
+@@ -270,32 +270,32 @@ nonisolated package struct SportUpcomingMoreKey: Hashable, Sendable {
+ /// is `fallback`: the pop-up keeps `/front`'s near window. A cursor the server refuses restarts from the first page,
+ /// once per query. Codex R1 (medium): a cursor already asked for ends the paging (never a loop); a later page that fails
+ /// is `moreFailed` (the list's Try again, `retryMore`); a later page's 404 is `fallback` too.
+-@MainActor
+-final package class SportUpcomingLoader: ObservableObject {
++@MainActor @Observable
++final package class SportUpcomingLoader {
+     package enum Phase: Equatable, Sendable {
+         case idle, loading, loaded, fallback, failed
+     }
+ 
+     package typealias Fetch = @MainActor (SportUpcomingQuery, String?) async throws -> SportUpcomingPage
+ 
+-    @Published private(set) package var phase: Phase
+-    @Published private(set) package var items: [SportUpcomingItem] = []
+-    @Published private(set) package var complete = true
+-    @Published private(set) package var nextCursor: String? = nil
+-    @Published private(set) package var loadingMore = false
++    private(set) package var phase: Phase
++    private(set) package var items: [SportUpcomingItem] = []
++    private(set) package var complete = true
++    private(set) package var nextCursor: String? = nil
++    private(set) package var loadingMore = false
+     /// #437 (Codex R1, medium): a later page failed: no more is asked until `retryMore` (the list shows Try again).
+-    @Published private(set) package var moreFailed = false
++    private(set) package var moreFailed = false
+     private(set) package var query: SportUpcomingQuery?
+     private let fetch: Fetch?
+     /// Bumped by every first page: an answer for an earlier one is dropped.
+-    private var generation = 0
+-    private var restartedForCursor = false
++    @ObservationIgnored private var generation = 0
++    @ObservationIgnored private var restartedForCursor = false
+     /// #437 (Codex R2, medium): the refused cursor's restart, owned by the loader (`restartFromFirstPage`), while it runs.
+-    private(set) package var restart: Task<Void, Never>?
++    @ObservationIgnored private(set) package var restart: Task<Void, Never>?
+     /// The restart failed: Try again restarts again.
+-    private var restartFailed = false
++    @ObservationIgnored private var restartFailed = false
+     /// The cursors this query's pages have asked for: one given again ends the paging.
+-    private var asked: Set<String> = []
++    @ObservationIgnored private var asked: Set<String> = []
+     /// Codex fix check (medium): bumped by every first page that lands (a restart's included): part of `moreKey`.
+     private(set) package var revision = 0
+ 
+diff --git a/PigKit/Sources/SportUI/SportGameCard.swift b/PigKit/Sources/SportUI/SportGameCard.swift
+index 06ffadd1..2f0caec6 100644
+--- a/PigKit/Sources/SportUI/SportGameCard.swift
++++ b/PigKit/Sources/SportUI/SportGameCard.swift
+@@ -15,7 +15,7 @@ import SportCore
+ /// offers the one menu's RECORD section (this game or Change recording, every <team> game, More options…) and, #345,
+ /// Remind me.
+ @MainActor
+-final package class SportRecordFlow: ObservableObject {
++final package class SportRecordFlow {
+     private weak var app: AppModel?
+ 
+     package func attach(_ app: AppModel) { self.app = app }
+diff --git a/PigKit/Sources/SportUI/SportHomePage.swift b/PigKit/Sources/SportUI/SportHomePage.swift
+index 7a54353a..bb9102fa 100644
+--- a/PigKit/Sources/SportUI/SportHomePage.swift
++++ b/PigKit/Sources/SportUI/SportHomePage.swift
+@@ -280,7 +280,7 @@ struct SportHomePage: View {
+     let browse: BrowseModel
+     private let model: SportFrontModel
+     private let hideScores: HideScoresModel
+-    @StateObject private var flow = SportRecordFlow()
++    @State private var flow = SportRecordFlow()
+     @State private var list: SportHomeListRequest?
+     /// The list's filters (Mock 5 B: All sports, Following first).
+     @State private var sport: String?
+diff --git a/PigKit/Sources/SportUI/SportScheduleViews.swift b/PigKit/Sources/SportUI/SportScheduleViews.swift
+index bed89e6b..24413921 100644
+--- a/PigKit/Sources/SportUI/SportScheduleViews.swift
++++ b/PigKit/Sources/SportUI/SportScheduleViews.swift
+@@ -212,8 +212,8 @@ struct SportUpcomingCard: View {
+     /// #437 (1.20.0, C-AC): the scope's pages from `sports/upcoming` (to the end of each followed season), and a
+     /// followed team's when the team filter names one (`team=`). Without the server's `sportUpcoming` (or on a 404)
+     /// both stay `fallback` and the rows come from the front page's cards, as before.
+-    @StateObject private var pages: SportUpcomingLoader
+-    @StateObject private var teamPages: SportUpcomingLoader
++    @State private var pages: SportUpcomingLoader
++    @State private var teamPages: SportUpcomingLoader
+     @State private var allMemo = SportScheduleMemo()
+     @State private var teamMemo = SportScheduleMemo()
+ 
+@@ -242,8 +242,8 @@ struct SportUpcomingCard: View {
+         #endif
+         _filter = State(initialValue: opening)
+         let fetch = SportUpcomingLoader.fetch(for: browse.client)
+-        _pages = StateObject(wrappedValue: SportUpcomingLoader(fetch: fetch))
+-        _teamPages = StateObject(wrappedValue: SportUpcomingLoader(fetch: fetch))
++        _pages = State(initialValue: SportUpcomingLoader(fetch: fetch))
++        _teamPages = State(initialValue: SportUpcomingLoader(fetch: fetch))
+     }
+ 
+     private var timeZone: TimeZone { SportScheduleRules.timeZone(front.timezone) }
+diff --git a/PigTVTests/SourceShapeTests.swift b/PigTVTests/SourceShapeTests.swift
+index 4c930641..ec753257 100644
+--- a/PigTVTests/SourceShapeTests.swift
++++ b/PigTVTests/SourceShapeTests.swift
+@@ -48,9 +48,6 @@ final class SourceShapeTests: XCTestCase {
+         "PlayerThumbnailStore",
+         "RecordingPlayerModel",
+         "RecordingsNavigation",
+-        "SportModel",
+-        "SportRecordFlow",
+-        "SportUpcomingLoader",
+     ]
+ 
+     /// The classes a source makes an `ObservableObject`, in the class or an extension; `//` comments do not count.
+-- 
+2.43.0
+

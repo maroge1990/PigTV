@@ -1,0 +1,205 @@
+From ff0373b705450ab748e3578b59027e6ee1a16260 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:31:57 +0000
+Subject: [PATCH 1/2] tests: the players' models are watched alike before and
+ after their move
+
+Five tests followed a model's publishers; they now look after each change, as a screen draws it. One new test: pausing or playing a
+recording redraws what shows it, though the pause lives in the AVPlayer. Test-only: all pass on the code before the move.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTpmYCJLvrmHtSpA3m
+---
+ PigTVTests/PlaybackLifecycleTests.swift | 29 ++++++++++++++++++-------
+ PigTVTests/PlayerPhoneTests.swift       |  2 +-
+ PigTVTests/RealPlaybackTests.swift      | 25 ++++++++++-----------
+ PigTVTests/Support/Invalidations.swift  |  9 ++++++++
+ 4 files changed, 43 insertions(+), 22 deletions(-)
+
+diff --git a/PigTVTests/PlaybackLifecycleTests.swift b/PigTVTests/PlaybackLifecycleTests.swift
+index a0db5bf9..d93c70e5 100644
+--- a/PigTVTests/PlaybackLifecycleTests.swift
++++ b/PigTVTests/PlaybackLifecycleTests.swift
+@@ -1,7 +1,6 @@
+ import XCTest
+ import AVFoundation
+ import UIKit
+-import Combine
+ @testable import GuideUI
+ @testable import PigBase
+ @testable import PigState
+@@ -481,16 +480,16 @@ final class PlaybackLifecycleTests: XCTestCase {
+         let view = PlayerLayerView.LayerView()
+         view.play = next.id
+         window.addSubview(view)
+-        let bind = next.$displayCriteria.sink { view.criteria = $0 }
++        let bind = Invalidations.following(next, reads: { _ = next.displayCriteria }) { view.criteria = next.displayCriteria }
+         next.start()
+         try await eventually { next.ready && recorder.resume != nil }
+         XCTAssertEqual(recorder.sent, ["mode"], "still tuning: the previous mode holds")
+         next.playbackStarted()
+         XCTAssertEqual(recorder.sent, ["mode", "default"], "the first picture with criteria still unknown")
+         recorder.resume?.resume()
+-        try await eventually { next.displayCriteria != nil }
++        try await eventually { next.displayCriteria != nil && view.criteria != nil }
+         XCTAssertEqual(recorder.sent, ["mode", "default", "mode"], "the current item's late answer applies")
+-        bind.cancel()
++        bind.stop()
+         view.removeFromSuperview()
+         _ = await next.stop()
+     }
+@@ -512,7 +511,7 @@ final class PlaybackLifecycleTests: XCTestCase {
+         let view = PlayerLayerView.LayerView()
+         view.play = next.id
+         window.addSubview(view)
+-        let bind = next.$displayCriteria.sink { view.criteria = $0 }
++        let bind = Invalidations.following(next, reads: { _ = next.displayCriteria }) { view.criteria = next.displayCriteria }
+         next.start()
+         try await eventually { next.ready && recorder.resume != nil }
+         let noAlternates = [PlayerErrorCode(domain: AVFoundationErrorDomain, code: -11868)]
+@@ -522,7 +521,7 @@ final class PlaybackLifecycleTests: XCTestCase {
+         try await Task.sleep(for: .milliseconds(100))
+         XCTAssertNil(next.displayCriteria, "the replaced item's answer is not the current item's")
+         XCTAssertEqual(recorder.sent, ["mode", "default"])
+-        bind.cancel()
++        bind.stop()
+         view.removeFromSuperview()
+         _ = await next.stop()
+     }
+@@ -618,7 +617,9 @@ final class PlaybackLifecycleTests: XCTestCase {
+         }
+         let playback = model(try client(server))
+         var installedAt: Date?
+-        let watch = playback.$ready.sink { if $0, installedAt == nil { installedAt = Date() } }
++        let watch = Invalidations.following(playback, reads: { _ = playback.ready }) {
++            if playback.ready, installedAt == nil { installedAt = Date() }
++        }
+         let began = Date()
+         playback.start()
+         try await eventually { installedAt != nil }
+@@ -626,7 +627,7 @@ final class PlaybackLifecycleTests: XCTestCase {
+         #if os(tvOS)
+         XCTAssertNotNil(playback.displayCriteria)
+         #endif
+-        watch.cancel()
++        watch.stop()
+         _ = await playback.stop()
+     }
+ 
+@@ -742,6 +743,18 @@ final class PlaybackLifecycleTests: XCTestCase {
+         XCTAssertTrue(server.captured.isEmpty)
+     }
+ 
++    /// Whether a recording is paused lives in its AVPlayer, which tells no view: the model does, at each of its own changes.
++    func testPausingARecordingRedrawsWhatShowsIt() async throws {
++        let server = SyntheticServer { _, _, _ in .init(status: 200, json: "{}") }
++        let recording = try JSONDecoder().decode(Recording.self, from: Data(#"{"id":12,"title":"Synthetic","status":"completed"}"#.utf8))
++        let playback = RecordingPlayerModel(recording: recording, client: try client(server, modern: true))
++        for change in [playback.play, playback.pause, playback.togglePause] {
++            let redraws = await Invalidations.during(observing: [playback], reads: { _ = playback.paused }) { change() }
++            XCTAssertGreaterThan(redraws, 0)
++        }
++        await playback.stop()
++    }
++
+     func testRecordingDismissDuringPreparationStopsPolling() async throws {
+         let server = SyntheticServer { path, _, _ in
+             if path.hasSuffix("markers") { return .init(status: 200, json: #"{"markers":[]}"#) }
+diff --git a/PigTVTests/PlayerPhoneTests.swift b/PigTVTests/PlayerPhoneTests.swift
+index 9db986cb..9c801607 100644
+--- a/PigTVTests/PlayerPhoneTests.swift
++++ b/PigTVTests/PlayerPhoneTests.swift
+@@ -145,7 +145,7 @@ final class PlayerPhoneTests: XCTestCase {
+ 
+     private struct Recorded: View {
+         let model: RecordingPlayerModel
+-        @StateObject var pip = PiPHandle()
++        @State var pip = PiPHandle()
+         @State var state = PadPlayerChromeState()
+         var body: some View {
+             PadRecordingChrome(model: model, pip: pip, slim: true, state: $state, close: {}, touch: {})
+diff --git a/PigTVTests/RealPlaybackTests.swift b/PigTVTests/RealPlaybackTests.swift
+index 37568ee5..a606062c 100644
+--- a/PigTVTests/RealPlaybackTests.swift
++++ b/PigTVTests/RealPlaybackTests.swift
+@@ -1,6 +1,5 @@
+ import XCTest
+ import AVFoundation
+-import Combine
+ @testable import GuideUI
+ @testable import PigBase
+ @testable import PigState
+@@ -266,16 +265,17 @@ final class RealPlaybackTests: XCTestCase {
+         playback.start()
+         try await waitFor("playing before exit") { isPlaying(playback) }
+         var returnedToTuning = false
+-        let observation = playback.$ready.dropFirst().sink { ready in
+-            if !ready && !playback.stopping { returnedToTuning = true }
++        // As the screen draws it: after each change.
++        let observation = Invalidations.following(playback, reads: { _ = (playback.ready, playback.stopping) }) {
++            if !playback.ready && !playback.stopping { returnedToTuning = true }
+         }
+         _ = await playback.stop()
+-        XCTAssertFalse(returnedToTuning, "stop must publish its closing state before clearing ready")
++        XCTAssertFalse(returnedToTuning, "never drawn as tuning again: stopping and not ready arrive together")
+         XCTAssertTrue(playback.stopping)
+         XCTAssertFalse(playback.ready)
+         XCTAssertNil(playback.player.currentItem)
+         XCTAssertEqual(server.http.requests(path: "/api/playback/s1", method: "DELETE").count, 1)
+-        withExtendedLifetime(observation) {}
++        observation.stop()
+         server.http.stop()
+     }
+ 
+@@ -873,19 +873,18 @@ final class RealPlaybackTests: XCTestCase {
+         let playback = RecordingPlayerModel(recording: try inProgressRecording(), client: try server.client(), fromLive: true)
+         // Ended the moment it is ready: this runs before the player can report that it plays.
+         let ended = Locked(false)
+-        let ready = playback.$ready.filter { $0 }.first().sink { _ in
+-            Task { @MainActor in
+-                XCTAssertFalse(playback.hasPlayed)
+-                repeats.value = 30
+-                ended.value = true
+-                playback.handleLiveStreamEnded()
+-            }
++        let ready = Invalidations.following(playback, reads: { _ = playback.ready }) {
++            guard playback.ready, !ended.value else { return }
++            XCTAssertFalse(playback.hasPlayed)
++            repeats.value = 30
++            ended.value = true
++            playback.handleLiveStreamEnded()
+         }
+         playback.start()
+         try await waitFor("the live recording to play", timeout: 25) { ended.value && playback.hasPlayed }
+         XCTAssertGreaterThan(playback.player.currentTime().seconds, 140, "the live point now, not the one found before")
+         XCTAssertNil(playback.error)
+-        ready.cancel()
++        ready.stop()
+         await playback.stop()
+         server.http.stop()
+     }
+diff --git a/PigTVTests/Support/Invalidations.swift b/PigTVTests/Support/Invalidations.swift
+index b8f0a477..04989d5a 100644
+--- a/PigTVTests/Support/Invalidations.swift
++++ b/PigTVTests/Support/Invalidations.swift
+@@ -65,6 +65,15 @@ final class Invalidations {
+ 
+ @MainActor
+ extension Invalidations {
++    /// Calls `seen` just after each change `reads` could be redrawn by, as a screen would draw it. Keep the answer, and
++    /// `stop()` it at the end.
++    static func following(_ object: AnyObject, reads: @escaping @MainActor () -> Void,
++                          _ seen: @escaping @MainActor () -> Void) -> Invalidations {
++        let watch = Invalidations(observing: [object], reads: reads)
++        watch.afterEachChange = seen
++        return watch
++    }
++
+     /// Invalidations seen while `event` runs (and 50 ms after it, for anything it set off).
+     static func during(observing objects: [AnyObject] = [], reads: @escaping @MainActor () -> Void,
+                        _ event: () async -> Void) async -> Int {
+-- 
+2.43.0
+
