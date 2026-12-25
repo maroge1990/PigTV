@@ -48,6 +48,18 @@ function forget(sourceId: number | string, kind: string) {
  * a write that dies part-way is never taken for the last good one).
  */
 const fingerprint = (value: unknown) => sha(JSON.stringify(value));
+/** One of lists by name, 2,000 items at a time with a pause between them (#635). */
+async function fingerprintInSlices(lists: Record<string, unknown[] | null>) {
+    const hash = crypto.createHash('sha256');
+    for (const [name, list] of Object.entries(lists)) {
+        hash.update(`${JSON.stringify([name, list?.length ?? null])}\n`);
+        for (let i = 0; list && i < list.length; i += 2000) {
+            hash.update(`${JSON.stringify(list.slice(i, i + 2000))}\n`);
+            await new Promise(resolve => setImmediate(resolve));
+        }
+    }
+    return hash.digest('hex');
+}
 function matches(sourceId: number | string, kind: string, hash: string) {
     const last = stored(sourceId, kind);
     return !!last && last.sha256 === hash;
@@ -119,4 +131,4 @@ async function fetchFeed({ sourceId, kind, url, compare = false, hasRows = true 
     };
 }
 
-export { fetchFeed, forget, metaKey, fingerprint, matches, remember };
+export { fetchFeed, forget, metaKey, fingerprint, fingerprintInSlices, matches, remember };
