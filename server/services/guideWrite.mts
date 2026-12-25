@@ -283,7 +283,7 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
         }
 
         // #630: a file that stops part-way leaves out the channels after that point.
-        if (!acceptSmaller && guideEntries.cutOff(sourceId, url, closed, () => guideReach.endsOf(sourceId, activeGen))) {
+        if (!acceptSmaller && guideEntries.cutOff(sourceId, url, closed, ends, () => guideReach.endsOf(sourceId, activeGen))) {
             throw heldError(`Held: the guide stops part-way, after ${totalProgrammes.toLocaleString('en-AU')} programmes; the last good guide is kept`);
         }
 

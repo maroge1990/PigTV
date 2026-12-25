@@ -104,7 +104,8 @@ test('a provider that never sends the closing tag is not held for it', async () 
     await read(guide('Second', [], { end: '' }));
     assert.equal(listed('Second'), CHANNELS * EACH);
     await read(guide('Third', [], { end: '</tv>\n<!-- made by a tool -->\n' }));
-    await read(guide('Fourth', [], { end: '' }));
+    const fourth = guide('Fourth');
+    await read(fourth.slice(0, Math.floor(fourth.length * 0.9)));
     assert.equal(listed('Third'), CHANNELS * EACH, 'it sends one now');
 });
 
@@ -123,6 +124,12 @@ test('a guide cut off is read when the one on screen has run out, and from anoth
     load('services/guideReach.mts').forget(source.id);
     await read(cut('Fourth'));
     assert.ok(listed('Fourth') > CHANNELS * EACH * 0.9);
+});
+
+test('a guide that only lacks the closing tag is read', async () => {
+    await read(guide('Fifth'));
+    await read(guide('Sixth', [], { end: '' }));
+    assert.equal(listed('Sixth'), CHANNELS * EACH);
 });
 
 test('a guide in which nothing can be read is an error, tried again; the usual ways to write UTC are read', async () => {

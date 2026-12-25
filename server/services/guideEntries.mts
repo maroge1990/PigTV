@@ -5,7 +5,7 @@
  */
 import crypto from 'node:crypto';
 import { getDb } from '../db/sqlite.mts';
-import { runsOut } from './guideReach.mts';
+import { lessThan } from './guideReach.mts';
 
 const HOUR_MS = 3600e3;
 /** A programme without an end, whose channel lists nothing for this long after it starts, is left out: when it ends is not known. */
@@ -49,17 +49,20 @@ export async function endProgrammes(sourceId: number, gen: number, endless: Endl
     return dropped;
 }
 
+/** A guide without its closing tag that has this share of the time still to come lacks only the tag. */
+const NEARLY_ALL = 0.99;
 const closedKey = (sourceId: number) => `guide_closed:${sourceId}`;
 const addressMark = (url: string) => crypto.createHash('sha256').update(url).digest('hex').slice(0, 16);
 
 /**
  * Whether a guide stops part-way: it has no closing tag, where the last one from this address had. A provider that never sends one
- * is not held for it, nor is any guide once the one on screen runs out (`onScreen`: its channels' ends): part of one is better then.
+ * is not held for it, nor is one that lists as far ahead as the one on screen (`after` and `onScreen`: the channels' ends: only the
+ * tag is missing), nor is any once that one runs out: part of one is better then.
  * `closed` is undefined when the reader does not say.
  */
-export function cutOff(sourceId: number, url: string, closed: boolean | undefined, onScreen: () => number[]): boolean {
-    return closed === false && getDb().prepare<[string], { value: string }>('SELECT value FROM meta WHERE key = ?').get(closedKey(sourceId))?.value === addressMark(url)
-        && !runsOut(onScreen(), Date.now());
+export function cutOff(sourceId: number, url: string, closed: boolean | undefined, after: number[], onScreen: () => number[]): boolean {
+    if (closed !== false || getDb().prepare<[string], { value: string }>('SELECT value FROM meta WHERE key = ?').get(closedKey(sourceId))?.value !== addressMark(url)) return false;
+    return lessThan(onScreen(), after, Date.now(), NEARLY_ALL);
 }
 
 /** The guide now on screen: where it came from, if it had its closing tag. */
