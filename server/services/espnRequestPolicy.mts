@@ -3,7 +3,8 @@
  * (#531: some networks get HTTP 403 from the first); sportFetch.mts asks, and tells this what came back.
  *
  * - A 429 is a request to slow down: all of ESPN rests, whichever host said it. Another address is no way round it.
- * - A 5xx rests the host that gave it: 1 minute, doubling to 15, or as long as it asks.
+ * - A 5xx rests the host that gave it: 1 minute, doubling to 15, or as long as it asks. Those that come in while it rests
+ *   (requests sent together) are the same failure (#538).
  * - The first host failing in any other way (a refusal, no connection, a page that is not JSON) is only passed over while
  *   the second answers, for the same growing time, then tried first again. When neither answers nothing is marked: the
  *   fault may be this server's own connection.
@@ -31,7 +32,7 @@ function retryAt(now = Date.now()): number | null { return blocked(now) ? freeAt
 function observe(status: number | undefined, retryAfter?: string | null, now = Date.now(), host?: string): void {
     if (status === 429 || status! >= 500) {
         const key = status === 429 || !host ? ALL : host;
-        const failures = Math.min((rests.get(key)?.failures ?? 0) + 1, 5);
+        const failures = now < until(key) ? Math.max(1, rests.get(key)!.failures) : Math.min((rests.get(key)?.failures ?? 0) + 1, 5);
         const seconds = Number(retryAfter);
         const requested = retryAfter && Number.isFinite(seconds) ? seconds * 1000
             : retryAfter ? Math.max(0, Date.parse(retryAfter) - now) : 0;

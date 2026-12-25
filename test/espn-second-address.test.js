@@ -105,3 +105,16 @@ test('a season list answering 500 does not stop the scores being asked', async (
     assert.ok(seasons >= 1);
     assert.equal(policy.blocked(Date.now() + 60000), true, 'ESPN asked to be left alone');
 });
+
+// #538: requests sent together all fail together: one failure, not one for each.
+test('several 5xx at once rest an address a minute, not a quarter of an hour', () => {
+    for (let i = 0; i < 5; i++) policy.observe(503, null, NOW, FIRST);
+    assert.equal(policy.blocked(NOW + 59e3, FIRST), true);
+    assert.equal(policy.blocked(NOW + 61e3, FIRST), false);
+    policy.observe(503, null, NOW + 61e3, FIRST); // the next one, after the rest, is a second failure
+    assert.equal(policy.blocked(NOW + 61e3 + 119e3, FIRST), true);
+    policy.reset();
+    policy.observe(503, null, NOW, FIRST);
+    policy.observe(503, '600', NOW + 1, FIRST); // a longer wait asked for is still taken
+    assert.equal(policy.blocked(NOW + 599e3, FIRST), true);
+});
