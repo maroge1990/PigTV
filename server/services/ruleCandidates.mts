@@ -221,12 +221,12 @@ function held(g: officialGames.OfficialGame, { start, end }: Airing, all: Airing
     return its.some(s => !s.no_room) || (its.length > 0 && !recordingEngine.hasRoom());
 }
 
-/** Whether a viewer cancelled a join of what `c` is, whichever rule made it, and this one has yet to note that (recordingRules.shareJoins). A rule made, or its game asked for again, since is a new ask. Of a game over several days, only what the rules' hits say is the same one. */
+/** Whether a viewer cancelled a join of what `c` is (#611: one still closing too), whichever rule made it, and this one has yet to note that (recordingRules.shareJoins). A rule made, or its game asked for again, since is a new ask. Of a game over several days, only what the rules' hits say is the same one. */
 export function joinRefused(rule: Rule, c: AiringCandidate): boolean {
     if (c.joins) return false;
     const game = c.gameId ? officialGames.game(c.gameId) : null;
     return Boolean(db().prepare(`SELECT 1 FROM schedule_joined j JOIN scheduled_recordings s ON s.id = j.schedule_id LEFT JOIN schedule_viewer_no n ON n.schedule_id = s.id
-        WHERE ${VIEWER_NO} AND COALESCE(n.at, s.created_at) >= (SELECT COALESCE(r.asked_at, r.created_at) FROM recording_rules r WHERE r.id = @rule)
+        WHERE (${VIEWER_NO} OR (s.cancelling = 1 AND n.schedule_id IS NOT NULL)) AND COALESCE(n.at, s.created_at) >= (SELECT COALESCE(r.asked_at, r.created_at) FROM recording_rules r WHERE r.id = @rule)
         AND ((@match = 1 AND ${LINKED}) OR EXISTS (SELECT 1 FROM recording_rule_hits i WHERE i.schedule_id = s.id AND i.identity = @identity))`)
         .get({ rule: rule.id, match: Number(!game || oneMatch(game)), gameId: c.gameId ?? null, identity: c.identity }));
 }

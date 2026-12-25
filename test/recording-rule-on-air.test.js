@@ -408,6 +408,19 @@ test('a join cancelled before every rule has noted it holds back their later sho
     assert.ok(asked);
 });
 
+test('#611: a later showing first listed while the cancelled join is still closing is not booked', async () => {
+    for (const kinds of [[['team', 'Arsenal', { sport: 'Football' }]], [['sport', 'EPL'], ['game', 'Arsenal v Chelsea', { game: ID }]]]) {
+        again(); sqlite.getDb().exec('DELETE FROM recording_rules; DELETE FROM sport_games'); espn(-20, { state: 'live' }); kinds.forEach(k => rule(...k));
+        guide = [listing('one', -30, 40)]; await booked(); const [join] = active();
+        scheduled.setStatus(join.id, 'recording'); scheduled.setCancelling(join.id, true);
+        guide = [listing('one', -30, 40), listing('two', 60, 170)];
+        scheduled.setViewerNo(join.id, true);
+        assert.deepEqual(await booked(), []);
+        scheduled.setStatus(join.id, 'cancelled'); scheduled.setCancelling(join.id, false);
+        assert.deepEqual(await booked(), [], 'nor once it has');
+    }
+});
+
 // Codex on 4.22.1: the rule was older than the cancelled join, however lately its game had been asked for
 test('Record pressed again on a game whose join was cancelled is a new ask, of that rule alone and until the next cancel', async () => {
     const start = (...more) => { again(); sqlite.getDb().exec('DELETE FROM recording_rules; DELETE FROM sport_games'); espn(-20, { state: 'live' }); rule('game', 'Arsenal v Chelsea', { game: ID }); more.forEach(k => rule(...k)); guide = [listing('one', -30, 40)]; };
