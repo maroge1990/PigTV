@@ -44,12 +44,12 @@ test('the default route, an unknown hash, an old #home and an old #live all open
     const c = appContext();
     const app = vm.runInContext('Object.create(App.prototype)', c);
     app.pages = { live: {}, guide: {}, sports: {}, recordings: {}, settings: {} };
-    assert.equal(app.initialPage(''), 'sports');
-    assert.equal(app.initialPage('home'), 'sports');
-    assert.equal(app.initialPage('live'), 'sports');
-    assert.equal(app.initialPage('nonsense'), 'sports');
-    assert.equal(app.initialPage('guide'), 'guide');
-    assert.equal(app.initialPage('constructor'), 'sports', 'a prototype name is not a page');
+    assert.equal(app.parseHash('').page, 'sports');
+    assert.equal(app.parseHash('home').page, 'sports');
+    assert.equal(app.parseHash('live').page, 'sports');
+    assert.equal(app.parseHash('nonsense').page, 'sports');
+    assert.equal(app.parseHash('guide').page, 'guide');
+    assert.equal(app.parseHash('constructor').page, 'sports', 'a prototype name is not a page');
 });
 
 test('the start-up route replaces the entry, so Back from Sport does not loop through #home', () => {
@@ -57,7 +57,7 @@ test('the start-up route replaces the entry, so Back from Sport does not loop th
     const c = appContext({ history: { pushState: (s) => calls.push(['push', s.page]), replaceState: (s, _, u) => calls.push(['replace', s.page, u]) } });
     const app = vm.runInContext('Object.create(App.prototype)', c);
     Object.assign(app, { currentPage: null, currentUser: { role: 'admin' }, pages: { live: {}, sports: {} } });
-    app.navigateTo(app.initialPage('home'), 'replace');
+    app.navigateTo(app.parseHash('home').page, 'replace');
     assert.deepEqual(calls, [['replace', 'sports', '#sports']]);
     // A viewer sent away from Settings lands on Sport.
     calls.length = 0;

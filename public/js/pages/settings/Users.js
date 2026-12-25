@@ -88,16 +88,11 @@ class UserSettings {
     }
 
     openEditUserModal(userId) {
-        console.log('openEditUserModal called with ID:', userId, 'Type:', typeof userId);
-        console.log('Current users list:', this.users);
-
         const user = this.users.find(u => u.id === userId);
         if (!user) {
             console.error('User not found in this.users cache!');
-            console.log('Available IDs:', this.users.map(u => u.id));
             return;
         }
-        console.log('User found:', user);
 
         const modal = document.getElementById('edit-user-modal');
         if (!modal) {
@@ -112,8 +107,6 @@ class UserSettings {
             const editUsername = document.getElementById('edit-username');
             const editRole = document.getElementById('edit-role');
             const editPassword = document.getElementById('edit-password');
-
-            console.log('Form elements found:', { editId, editUsername, editRole, editPassword });
 
             if (editId) editId.value = user.id;
             if (editUsername) editUsername.value = user.username;

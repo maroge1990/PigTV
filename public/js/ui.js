@@ -40,9 +40,6 @@ const UI = {
     /** The day alone, as dateTime writes it ("Sat 7 Nov"; the year when it is not this year); '' for a missing or bad date. */
     date(date, options) { return DateFormat.date(date, options); },
 
-    /** dateTime in two pieces, { day: "Sat 7 Nov", clock: "3:50 am" }, for a layout that draws the clock in its own face; null for a bad date. */
-    dateParts(date, options) { return DateFormat.parts(date, options); },
-
     /**
      * #276: the words for a failed action. `fallback` says what could not be done, in plain words ("Could not delete the
      * user."). The server's own sentence is added after it only when the server worded it for people: a 4xx answer whose
@@ -61,11 +58,6 @@ const UI = {
         }
         const head = /[.!?:]$/.test(base) ? base.replace(/:$/, '.') : `${base}.`;
         return `${head} ${/[.!?]$/.test(message) ? message : `${message}.`}`;
-    },
-
-    /** #276 (B11): 'smooth' for a scrollIntoView/scrollTo, or 'auto' when the viewer asked for reduced motion. */
-    scrollBehavior() {
-        return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
     },
 
     /**
@@ -298,7 +290,6 @@ const DateFormat = (() => {
         return `${day(a, o)}, ${from} \u2013 ${join(pb)}`;
     }
     function dateOnly(date, o = {}) { return valid(date) ? day(new Date(date), o) : ''; }
-    function parts(date, o = {}) { return valid(date) ? { day: day(new Date(date), o), clock: clock(date, o) } : null; }
     /** "Today" or "Tomorrow", else ''. */
     function near(date, o = {}) {
         if (!valid(date)) return '';
@@ -311,7 +302,7 @@ const DateFormat = (() => {
         const p = named(format(o, { weekday: 'long', day: 'numeric', month: 'long' }), new Date(date));
         return `${p.weekday} ${p.day} ${p.month}`;
     }
-    return { dateTime, dateRange, clock, parts, date: dateOnly, near, longDay };
+    return { dateTime, dateRange, clock, date: dateOnly, near, longDay };
 })();
 
 const StateBlock = (() => {
