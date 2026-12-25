@@ -66,6 +66,8 @@ export interface Fixture {
     hours?: number;
     /** ESPN's ids of the two teams, in teamsAliases' order. */
     teamIds?: (string | null)[];
+    /** ESPN has not set its time (`start` is about when). */
+    unset?: boolean;
 }
 export interface LeagueFixtures {
     fixtures?: Fixture[]; teamsAliases?: Side[][];
@@ -1024,12 +1026,12 @@ function matchDay(title: unknown): number | null {
  * day is live when its airing overlaps that day's estimated eight-hour playing window
  * (with pre-play grace), or with the guide's live flag. Overnight blocks remain replays.
  */
-function fixtureLiveVerdict(a: Airing, best: Fixture, kind: string): FixtureVerdict {
+function fixtureLiveVerdict(a: Airing, best: Fixture, kind: string): FixtureVerdict | null {
     const tz = liveHoursFor(a.league)?.tz;
     // An airing that starts once the game is over is a replay, whatever its flags or ESPN's envelope end say (a Test won on
     // its fifth day kept an end a day later, and the next day's replays read as play). A finish seen
     // before the start, or within the half hour an airing of it may start late, is no finish of this game.
-    const over = Number.isFinite(best.over) && best.over! > best.start + ESPN_GRACE_MS && a.start >= best.over!;
+    const over = Number.isFinite(best.over) && (best.unset || best.over! > best.start + ESPN_GRACE_MS) && a.start >= best.over!;
     const near = a.start <= best.start + ESPN_GRACE_MS && a.end > best.start;
     // ESPN gives one-day games an envelope end too (a T20's next day): only a match of several days has days of play
     const multiDaySpan = sportCatalog.isCricket(a.league) && best.days !== false && best.end && best.end > best.start + DAY_MS
@@ -1048,6 +1050,8 @@ function fixtureLiveVerdict(a: Airing, best: Fixture, kind: string): FixtureVerd
     const resumed = oneDay && best.end && a.start >= best.start + DAY_MS / 2 && a.start < best.end;
     if (!over && (near || multiDay || stillOn || resumed)) return { live: true, why: `ESPN: the ${kind} started ${espnWhen(best.start, tz)}` };
     const deltaMs = a.start - best.start;
+    // #528: ESPN has not set its time, only about the day: how far off the airing is says nothing, and the guide decides
+    if (!over && best.unset && Math.abs(deltaMs) <= DAY_MS) return null;
     const later = deltaMs >= 0;
     return {
         live: false,

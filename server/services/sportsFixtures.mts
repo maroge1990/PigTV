@@ -56,6 +56,8 @@ export interface Fixture {
     over?: number | null; days?: boolean;
     /** ESPN's ids of teamsAliases' teams. */
     teamIds?: (string | null)[];
+    /** ESPN has not set its time (`start` is about when). */
+    unset?: boolean;
 }
 export interface LeagueFixtures {
     fixtures: Fixture[]; teamsAliases: ParsedSide[][]; teamIds?: (string | null)[];
@@ -681,7 +683,9 @@ function snapshot(leagues: Set<string> | null | undefined, moves: officialGames.
             continue;
         }
         const fixtures: Fixture[] = [];
-        const add = (card: ScheduleGame, over: number | null = null): void => { const fixture = cardFixture(card, over); if (fixture) fixtures.push(fixture); };
+        const unset = officialGames.unsettled(db, row.listed); // #528
+        for (const [id] of moves) unset.delete(id);
+        const add = (card: ScheduleGame, over: number | null = null): void => { const fixture = cardFixture(card, over); if (fixture) fixtures.push(unset.has(card.id) ? { ...fixture, unset: true } : fixture); };
         const official = new Map(officialGames.settledGames(db, league, row.covered_from, row.covered_to, row.listed, moves).map(g => [g.id, g]));
         for (const r of cards!.all(row.listed)) {
             let card;

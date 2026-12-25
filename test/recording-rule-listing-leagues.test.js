@@ -140,3 +140,18 @@ test('another country\'s "One-Day Cup" is other cricket\'s, though Australia\'s 
         assert.equal(db.getDb().prepare('SELECT COUNT(*) AS n FROM scheduled_recordings WHERE rule_id = ?').get(own).n, 0, 'not the Australian cup\'s');
     }
 });
+
+// #528: the event list took the start ESPN only guesses for the game's, and its live airing for a replay
+test('a game whose time ESPN has not set is recorded from the listing that names both its sides', async () => {
+    const d = db.getDb(), id = 'espn:australian-football/afl:528', start = AT + 7 * H, official = load('services/officialGames.mts');
+    d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES ('one', ?, ?, ?, 'AFL: Collingwood v Carlton', '["Sport"]', 0, NULL)`).run(source, AT, AT + 3 * H);
+    dashboard.store().putCoverage('AFL', { from: NOW - 36 * H, to: NOW + 200 * H, at: NOW - 1000, listed: [id], teams: [] });
+    const game = { id, league: 'AFL', start, end: null, title: 'Collingwood v Carlton', session: null, circuit: null, format: null, competitors: ['Collingwood', 'Carlton'].map(side),
+        snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } };
+    dashboard.store().ingest([game], NOW - 1000);
+    official.take(d, [official.factOf(game, official.nextRead(d), false)], NOW - 1000);
+    assert.equal(official.game(id).startKnown, false);
+    const rule = Number(d.prepare("INSERT INTO recording_rules (kind, match, enabled, created_at) VALUES ('sport', 'AFL', 1, 1)").run().lastInsertRowid);
+    await rules.evaluate({ now: NOW, fresh: true });
+    assert.deepEqual(d.prepare('SELECT program_start AS at FROM scheduled_recordings WHERE rule_id = ?').all(rule).map(s => s.at), [AT]);
+});
