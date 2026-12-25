@@ -24,6 +24,10 @@
  * maps) is drawn to a transparent PNG 3840 px wide (services/svgRaster.mts). A draw that fails (a broken SVG, one
  * too large to draw, or past the deadline) is remembered for a day (`<key>.3840.fail`) and answered 404, so it is not
  * drawn again on every request; with too many draws waiting, 503 and nothing remembered.
+ *
+ * #673: `?on=light` answers the logo drawn for a light page: ESPN's light-background version of a team logo registered as its
+ * dark-background one, else the same logo. Alone or with `size`; any other value is a 400. A light version that cannot be
+ * fetched is a 502, never the dark one: a client keeps what it is given for good, and shows the plain path's logo instead.
  */
 import express from 'express';
 import type { Request, Response } from 'express';
@@ -471,13 +475,23 @@ async function serveSize(req: Request, res: Response, row: LogoRow, size: string
 
 router.get('/:key', async (req, res) => {
     try {
-        const { key } = req.params;
+        let { key } = req.params;
         if (!isSafeKey(key)) return res.status(404).json({ error: 'Not found' });
 
         ensureCacheVersion();
         const db = getDb();
-        const row = db.prepare<unknown[], LogoRow>('SELECT * FROM logo_cache WHERE key = ?').get(key);
+        const rowFor = db.prepare<unknown[], LogoRow>('SELECT * FROM logo_cache WHERE key = ?');
+        let row = rowFor.get(key);
         if (!row) return res.status(404).json({ error: 'Not found' });
+
+        const on = req.query.on;
+        if (on !== undefined && on !== 'light') return res.status(400).json({ error: 'on must be light' });
+        const light = on === 'light' ? logoCache.lightLogoUrl(row.url) : null;
+        if (light) {
+            logoCache.registerLogo(light);
+            key = logoCache.keyForUrl(light);
+            row = rowFor.get(key)!;
+        }
 
         const size = req.query.size;
         if (size !== undefined) {
@@ -493,7 +507,7 @@ router.get('/:key', async (req, res) => {
         }
 
         await fetchShared(req, res, row);
-        const updated = db.prepare<unknown[], LogoRow>('SELECT * FROM logo_cache WHERE key = ?').get(key);
+        const updated = rowFor.get(key);
         if (!updated || !updated.fetched_at || !fs.existsSync(file)) {
             return res.status(502).json({ error: 'Could not fetch logo' });
         }

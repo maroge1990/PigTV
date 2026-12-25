@@ -1729,6 +1729,13 @@ paths:
               - full
               - "640"
               - "3840"
+        - name: on
+          in: query
+          description: The page the logo is drawn on. Only with `features.logoOnLight`; without it, or for a dark page, leave it out.
+          schema:
+            type: string
+            enum:
+              - light
       responses:
         "200":
           description: The image
@@ -8326,6 +8333,10 @@ components:
                 - boolean
                 - "null"
             logoCache:
+              type:
+                - boolean
+                - "null"
+            logoOnLight:
               type:
                 - boolean
                 - "null"
