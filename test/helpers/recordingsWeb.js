@@ -36,6 +36,7 @@ function makeContext(elements, respond = () => jsonResponse([]), { answer = true
         addEventListener: (t, fn) => { (docListeners[t] ||= []).push(fn); }
     };
     const context = vm.createContext({
+        TextEncoder,
         console: { ...console, error() {} }, localStorage: { getItem: () => 'tok' }, document,
         addEventListener: (t, fn) => { (winListeners[t] ||= []).push(fn); },
         confirm: () => { throw new Error('the page asks through PopUp, never confirm()'); },

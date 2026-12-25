@@ -24,7 +24,7 @@
         "details"
       ],
       "sites": [
-        "public/js/api.js:173"
+        "public/js/api.js:180"
       ],
       "why": "path chosen by a ternary"
     },
@@ -32,7 +32,7 @@
       "method": "DELETE",
       "path": "/api/transcode/sessions/all",
       "sites": [
-        "public/js/api.js:278"
+        "public/js/api.js:285"
       ],
       "why": "the scan files this authFetch as a literal GET"
     },
@@ -40,7 +40,7 @@
       "method": "GET",
       "path": "/api/recordings/{p}/thumbnails/{p}/{p}.jpg",
       "sites": [
-        "public/js/api.js:293"
+        "public/js/api.js:300"
       ],
       "why": "the address the thumbnails answer gives, used as given"
     }
@@ -56,7 +56,7 @@
     {
       "method": "GET",
       "path": "/api/library/channels",
-      "site": "public/js/api.js:146",
+      "site": "public/js/api.js:153",
       "fragment": "params.join('&')",
       "names": [
         "limit",
@@ -69,7 +69,7 @@
     {
       "method": "GET",
       "path": "/api/library/guide",
-      "site": "public/js/api.js:171",
+      "site": "public/js/api.js:178",
       "fragment": "params.join('&')",
       "names": [
         "start",
@@ -83,7 +83,7 @@
     {
       "method": "GET",
       "path": "/api/links",
-      "site": "public/js/api.js:122",
+      "site": "public/js/api.js:129",
       "fragment": "params.join('&')",
       "names": [
         "offset",
@@ -99,7 +99,7 @@
     {
       "method": "GET",
       "path": "/api/sports/upcoming",
-      "site": "public/js/api.js:207",
+      "site": "public/js/api.js:214",
       "fragment": "params.join('&')",
       "names": [
         "scope",

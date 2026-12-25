@@ -3,6 +3,8 @@
  */
 
 const API = {
+    keepaliveBytes: 0, // bodies of keepalive requests still on their way
+
     /**
      * Make API request. `{ keepalive: true }` sends it so that it outlives the page (the same sign-in header and JSON
      * body), for a change sent while the page is being left.
@@ -19,10 +21,15 @@ const API = {
         }
 
         // #276: a request sent while the page goes away (a change waiting for its Undo notice) outlives the page.
-        // #557: not one over the browser's 64 KB limit for that, which it would refuse to send at all.
-        if (keepalive && !(options.body?.length > 60000)) options.keepalive = true;
+        // #557: the browser refuses keepalive past 64 KB, counted in bytes across every such request in flight.
+        const bytes = keepalive && options.body ? new TextEncoder().encode(options.body).length : 0;
+        if (keepalive && API.keepaliveBytes + bytes <= 60000) options.keepalive = true;
+        const held = options.keepalive ? bytes : 0;
 
-        const response = await API.authFetch(`/api${endpoint}`, options);
+        API.keepaliveBytes += held;
+        let response;
+        try { response = await API.authFetch(`/api${endpoint}`, options); }
+        finally { API.keepaliveBytes -= held; }
 
         let result;
         const contentType = response.headers.get('content-type');

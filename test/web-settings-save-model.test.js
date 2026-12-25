@@ -166,3 +166,26 @@ test('#557: a settings save outlives a tab closed while it is slow, unless it is
     await API.library.saveCategories({ order: Array.from({ length: 4000 }, (_, i) => ({ sourceId: 1, id: `category-${i}` })), hidden: [] });
     assert.deepEqual(sent.map(x => x[1]), [true, true, true, true, false]);
 });
+
+test('#557: the keepalive limit is in bytes, and counts the saves still on their way', async () => {
+    const vm = require('node:vm');
+    const { loadApi } = require('./helpers/webApi');
+    const sent = [], held = [];
+    const context = vm.createContext({ console, TextEncoder, localStorage: { getItem: () => 'tok' }, fetch: (url, options) => {
+        sent.push(options.keepalive === true);
+        return new Promise(r => held.push(() => r({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({}) })));
+    } });
+    context.window = context;
+    loadApi(context);
+    const save = (n, name) => context.API.library.saveCategories({ order: Array.from({ length: n }, (_, i) => ({ sourceId: 1, id: `${name}-${i}` })), hidden: [] });
+    const all = [save(1200, 'رياضة العربية'), save(900, 'category'), save(900, 'category')];
+    while (held.length < 3) await new Promise(r => setImmediate(r));
+    assert.deepEqual(sent, [false, true, false], 'too many bytes; fits; does not fit beside the one in flight');
+    held.forEach(r => r());
+    await Promise.all(all);
+    const after = save(900, 'category');
+    while (held.length < 4) await new Promise(r => setImmediate(r));
+    held[3]();
+    await after;
+    assert.equal(sent[3], true);
+});
