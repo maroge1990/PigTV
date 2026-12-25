@@ -80,3 +80,28 @@ test('one 503 with the second address out of reach: the pass waits, and what eac
     assert.ok(asked <= 8, `${asked} requests`);
     for (const [league, at] of reads) assert.ok(at >= held.get(league), `${league}: ${at}`);
 });
+
+// #538: a season list that keeps answering 5xx is one list's fault. It rested both addresses for a minute or more each hour,
+// and no score was read meanwhile. A 429, and a 5xx that says how long to wait, still rest.
+test('a season list answering 500 does not stop the scores being asked', async () => {
+    const season = url => /[?&]dates=\d{4}(\d\d)?&/.test(url);
+    let seasons = 0, retryAfter = null;
+    global.fetch = async (url) => {
+        if (!season(String(url))) return new Response(JSON.stringify({ events: [] }), { status: 200 });
+        seasons++;
+        return new Response('{}', { status: 500, headers: retryAfter ? { 'retry-after': retryAfter } : {} });
+    };
+    const now = Date.now();
+    const run = async (at) => {
+        const c = dashboard.createCollector({ store: dashboard.store(), clock: () => at, enabled: () => true, leagues: () => new Set(['AFL']), followed: () => new Map(),
+            windowDemand: () => false, busy: () => false, season: true });
+        await c.refresh(); await c.refresh(); c.stop();
+    };
+    await run(now);
+    assert.ok(seasons >= 2, 'a season list was asked, at both addresses');
+    assert.equal(policy.blocked(now + 1000), false);
+    policy.reset(); seasons = 0; retryAfter = '120';
+    await run(now + 2 * H); // (due again)
+    assert.ok(seasons >= 1);
+    assert.equal(policy.blocked(Date.now() + 60000), true, 'ESPN asked to be left alone');
+});

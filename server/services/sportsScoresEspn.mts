@@ -245,8 +245,8 @@ const WORDS: Record<string, string> = { 'host not allowed': 'Invalid score sourc
  * `.hostBackoffRecorded` (the cooldown already saw the answer, so the collector does not record it twice). The request
  * itself is the one sport fetch (sportFetch.mts, #272); 8 s and 2 MB unless the caller says (individual leagues: 6 MB).
  */
-async function fetchJson(url: string, { signal, maxBytes = 2 * 1024 * 1024, onParsed }: { signal?: AbortSignal | undefined; maxBytes?: number; onParsed?: ((bytes: number, ms: number) => void) | undefined } = {}): Promise<Raw> {
-    const r = await fetchFeed(url, { signal, maxBytes, onParsed, timeoutMs: 8000 });
+async function fetchJson(url: string, { signal, maxBytes = 2 * 1024 * 1024, onParsed, own5xx }: { signal?: AbortSignal | undefined; maxBytes?: number; onParsed?: ((bytes: number, ms: number) => void) | undefined; own5xx?: boolean } = {}): Promise<Raw> {
+    const r = await fetchFeed(url, { signal, maxBytes, onParsed, own5xx, timeoutMs: 8000 });
     if (r.ok) return r.json;
     if (r.status) throw Object.assign(new Error('Score source unavailable'), { status: r.status, retryAfter: r.retryAfter, hostBackoffRecorded: r.recorded });
     throw new Error(WORDS[r.error!] || r.error);
