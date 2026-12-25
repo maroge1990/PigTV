@@ -23,9 +23,10 @@ const TRIES = 4; // home channels weighed for one booking
 
 const isOn = (s: ScheduledRow, a: Showing): boolean => s.source_id === a.sourceId && (s.channel_stable_id ? s.channel_stable_id === a.stableId : s.channel_item_id === a.channelId);
 
-/** The country of a booking's channel, when known. */
+/** The country of a booking's channel, when known; one in another language than its own too (it may have been booked as a home broadcast before that was read). */
 export function countryOf(s: ScheduledRow): string | null {
-    return sportsEvents.visibleChannels(getDb(), { regions: true }).find(c => s.source_id === c.sourceId && (s.channel_stable_id ? s.channel_stable_id === c.stableId : s.channel_item_id === c.id))?.region ?? null;
+    const ch = sportsEvents.visibleChannels(getDb(), { regions: true }).find(c => s.source_id === c.sourceId && (s.channel_stable_id ? s.channel_stable_id === c.stableId : s.channel_item_id === c.id));
+    return ch?.region ?? ch?.foreignIn ?? null;
 }
 
 /** The bookings that lose a clash: as they are seen by a viewer (to when each is thought to stop), and as they are held on. */
