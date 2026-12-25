@@ -81,7 +81,7 @@ export function describeClient(text: string | null | undefined): ClientApp | nul
     return { text, build: m[1]!, os: m[2]!.trim(), model, kind };
 }
 
-function pruneExpired(): void {
+export function pruneExpired(): void {
     getDb().prepare('DELETE FROM pairing_codes WHERE expires_at < ?').run(Date.now());
 }
 
@@ -110,6 +110,22 @@ export function startPairing({ name, platform, client }: Labels & { client?: unk
     return { code, expiresAt: now + CODE_TTL_MS, expiresInSec: Math.round(CODE_TTL_MS / 1000) };
 }
 
+/** pairing_codes.token between the approval and the device collecting its sign-in, which is only made then. */
+const APPROVED = 'approved';
+
+/** The sign-in of a paired device; null when it was removed, or its account was, since the approval. */
+function tokenFor(deviceId: string): string | null {
+    const row = (getDb() as Db).prepare<[string], { data: string }>(`SELECT u.data FROM devices d JOIN app_users u ON u.id = CAST(d.user_id AS INTEGER)
+        WHERE d.id = ? AND d.revoked_at IS NULL`).get(deviceId);
+    if (!row) return null;
+    const user = JSON.parse(row.data) as User;
+    return jwt.sign(
+        { id: user.id, username: user.username, role: user.role, deviceId, epoch: user.sessionEpoch || 0 },
+        JWT_SECRET,
+        { expiresIn: DEVICE_TOKEN_EXPIRY }
+    );
+}
+
 /**
  * Polled by the device. The token is handed over exactly once and then cleared,
  * so a code that is observed later cannot be replayed for the same token.
@@ -123,10 +139,9 @@ export function pollPairing(code: unknown): { status: string; token?: string; de
     if (!row.approved_at) return { status: 'pending' };
     if (!row.token) return { status: 'claimed' };
 
-    const token = row.token;
     db.prepare('UPDATE pairing_codes SET token = NULL WHERE code = ?').run(row.code);
-
-    return { status: 'approved', token, deviceId: row.device_id };
+    const token = tokenFor(row.device_id!);
+    return token ? { status: 'approved', token, deviceId: row.device_id } : { status: 'expired' };
 }
 
 /**
@@ -151,15 +166,9 @@ export function approvePairing(code: unknown, user: Pick<User, 'id' | 'username'
         VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(deviceId, String(user.id), deviceName, devicePlatform, now, now, row.app_client || null);
 
-    const token = jwt.sign(
-        { id: user.id, username: user.username, role: user.role, deviceId, epoch: user.sessionEpoch || 0 },
-        JWT_SECRET,
-        { expiresIn: DEVICE_TOKEN_EXPIRY }
-    );
-
     db.prepare(`
         UPDATE pairing_codes SET device_id = ?, token = ?, approved_at = ? WHERE code = ?
-    `).run(deviceId, token, now, row.code);
+    `).run(deviceId, APPROVED, now, row.code);
 
     return { deviceId, name: deviceName, platform: devicePlatform };
 }

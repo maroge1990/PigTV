@@ -120,6 +120,14 @@ test('R16: Status does not redraw a section whose data is unchanged', async () =
     assert.equal(disk.writes, 1, 'unchanged: nothing written');
 });
 
+test('#653: Status says that the recorder is not running, and why; nothing while it runs or was not tried yet', () => {
+    const h = pageHarness();
+    const html = h.page.render({ recorder: { running: false, since: 1, reason: 'The server’s disk is full.' }, interruptions: null });
+    assert.match(html, /The recorder is not running/);
+    assert.match(html, /The server’s disk is full\. Nothing records until it runs/);
+    for (const running of [true, null]) assert.doesNotMatch(h.page.render({ recorder: { running, since: null, reason: null } }), /recorder is not running/);
+});
+
 test('R16: Status pauses while the tab is hidden and refreshes at once when visible again', async () => {
     const h = pageHarness({ hidden: true });
     h.page.show(); await tick();
