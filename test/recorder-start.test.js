@@ -21,6 +21,8 @@ function edit(file, from, to) {
 edit('services/recorderStart.mts', 'const RETRY_MS = 30 * 1000;', 'const RETRY_MS = 500;');
 edit('services/alerts.mts', 'function start(): void {', "function start(): void {\n    console.log('[test] alerts started');");
 
+edit('db/sqlite.mts', 'export function getDb(): Db {', "export function getDb(): Db {\n    if (fs.existsSync(dataDir + '/broken')) throw new Error('disk I/O error');");
+
 async function until(what, ask, ms = 40000) {
     const end = Date.now() + ms;
     for (;;) {
@@ -38,6 +40,13 @@ test('a start switches on the recorder, the app alerts and the guide update time
         await until('the recorder runs', async () => (await health(server)).recorder === true);
         await until('alerts are started', () => server.output().includes('[test] alerts started'));
         await until('the guide timer is set', () => server.output().includes('[Sync] Next scheduled sync at:'));
+        // and the health check fails only when the database does not answer
+        const broken = path.join(sandbox, 'data/broken');
+        fs.writeFileSync(broken, '');
+        const answer = await fetch(`${server.base}/api/health`);
+        fs.rmSync(broken);
+        assert.equal(answer.status, 503);
+        assert.equal((await answer.json()).ok, false);
     } finally { await stopServer(server); }
 });
 
