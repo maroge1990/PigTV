@@ -11,7 +11,7 @@ Object.assign(RecordingsPage.prototype, {
     drawRules() {
         const el = this.lists.recurring;
         if (!el) return;
-        if (this.failed.rules) {
+        if (this.unavailable('rules')) {
             this.count('recurring', null);
             UI.setState(el, 'error', { title: 'The recurring recordings could not be loaded.', detail: 'They still record.' }, { run: () => this.loadRules() });
             return;

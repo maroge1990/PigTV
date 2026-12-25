@@ -193,6 +193,7 @@ class EpgMatchingSettings {
     selectEpgRow(key) {
         this.epgSelected = this.epgSelected === key ? null : key;
         this.epgSearchResults = [];
+        this._epgSearch = (this._epgSearch || 0) + 1; // an answer for the row before is not this one's
         const search = document.getElementById('epg-match-search');
         const row = this.epgUnmatched.find(r => this.epgKey(r) === this.epgSelected);
         if (search) search.value = row ? row.name : '';
@@ -201,12 +202,16 @@ class EpgMatchingSettings {
     }
 
     async searchEpgChannels(query) {
+        const ask = this._epgSearch = (this._epgSearch || 0) + 1; // #661: only the newest search is drawn
         if (!this.epgSelected) return;
         const q = String(query || '').trim();
         if (!q) { this.epgSearchResults = []; this.renderEpgMatching(); return; }
         try {
-            this.epgSearchResults = await API.epg.searchChannels(q) || [];
+            const found = await API.epg.searchChannels(q) || [];
+            if (ask !== this._epgSearch) return;
+            this.epgSearchResults = found;
         } catch (err) {
+            if (ask !== this._epgSearch) return;
             this.epgSearchResults = [];
             this.setEpgStatus(UI.errorText(err, 'The search could not be finished.'), true);
         }

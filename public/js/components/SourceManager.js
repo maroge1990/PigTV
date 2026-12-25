@@ -26,7 +26,13 @@ class SourceManager {
         return false;
     }
 
-    /** The unsaved ticks: a group's or channel's key in the sets -> whether it is to be hidden. */
+    /** Every tick as it is on the screen, changed or not: a group's or channel's key in the sets -> whether it is to be hidden. */
+    allTicks() {
+        const keys = this.treeData.groups.flatMap(g => [...(g.categoryId ? [`${this.groupItemType()}:${g.categoryId}`] : []), ...g.items.map(i => `${i.type}:${i.id}`)]);
+        return new Map(keys.map(key => [key, this.hiddenSet.has(key)]));
+    }
+
+    /** The unsaved ones only. */
     unsavedTicks() {
         const ticks = new Map();
         for (const key of this.hiddenSet) if (!this.originalHiddenSet.has(key)) ticks.set(key, true);
@@ -662,6 +668,7 @@ class SourceManager {
         const target = new Set(this.hiddenSet);
         const savedSource = this.treeData.sourceId;
         this.saving = true;
+        let sent = 0; // requests answered: a save that fails after one is half done
 
         const saveBtn = document.getElementById('content-save');
         if (saveBtn) {
@@ -772,6 +779,7 @@ class SourceManager {
                     const batch = items.slice(i, i + BATCH_SIZE);
                     console.log(`[SourceManager] ${label}: batch ${Math.floor(i / BATCH_SIZE) + 1}/${Math.ceil(items.length / BATCH_SIZE)} (${batch.length} items)`);
                     await apiFn(batch);
+                    sent++;
 
                     // Update button with progress
                     if (saveBtn) {
@@ -816,13 +824,16 @@ class SourceManager {
 
         } catch (err) {
             console.error('Error saving content changes:', err);
-            UI.toast(UI.errorText(err, 'Could not save the changes.'), { kind: 'error' });
+            UI.toast(UI.errorText(err, sent ? 'Only some of the changes were saved. Press Save again for the rest.' : 'Could not save the changes.'), { kind: 'error' });
             if (saveBtn) {
                 saveBtn.textContent = SourceManager.SAVE_LABEL;
                 saveBtn.disabled = false;
             }
             // #656: a channel ticked here is not in the provider's list any more: the list is read again, with the other ticks.
-            if (err.code === 'channel-list-changed') await this.loadContentTree(savedSource, this.unsavedTicks());
+            // #661: half done, what is saved is read again too. Showing a group shows all its channels, so every tick is
+            // compared with it, not only the ones that were changed.
+            if (sent) await this.loadContentTree(savedSource, this.allTicks());
+            else if (err.code === 'channel-list-changed') await this.loadContentTree(savedSource, this.unsavedTicks());
         } finally {
             this.saving = false;
         }
