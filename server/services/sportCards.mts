@@ -4,7 +4,7 @@ import * as fixtures from './sportsFixtures.mts';
 import { overrunEnd } from './sportOverrun.mts';
 import * as onAir from './sportOnAir.mts';
 import { isCricket, CRICKET_GROUPS } from './sportCatalog.mts';
-import { isTournament } from './sportGroups.mts';
+import { isTournament, playsFor } from './sportGroups.mts';
 import * as individual from './sportIndividual.mts';
 import type { DashboardSource, GameMeta, Observation, Progress, SourceGame } from './sportsDashboardStore.mts';
 import { MOTOR, norm, matchForPages } from './gameJoin.mts';
@@ -326,7 +326,7 @@ function buildDashboard(store: DashboardSource,{now=Date.now(),userId,league=nul
     const darkLogo=darkLogos(rosterOf);
     for(const g of catalog) {
         if(league && league!==g.league || leagues && !leagues.has(g.league) || strayGroupCard(g,fixedSeries)) continue;
-        if(narrowed.has(g.league) && !isTournament(g) && !followMatchesFor(g,teams,listedBy,withheld).length) continue;
+        if(narrowed.has(g.league) && !isTournament(g) && !followMatchesFor(g,teams,listedBy,withheld).length && !playsFor(g.league,teams?.[g.league],g.competitors.map(c=>[c.name,...(c.aliases || [])]))) continue;
         if(follow && !broadLeagues.has(g.league) && !follow.some(k=>classify.canonicalLeague(k)===g.league)) {
             const teams=follow.map(classify.teamFollow).filter(t=>t?.league===g.league) as { league: string; team: string }[];
             if(teams.length && !teams.some(t=>g.competitors.some(c=>c.aliases.some(a=>norm(a)===norm(t.team))))) continue;
