@@ -607,3 +607,24 @@ test('#555: a .ts is not given a name whose MP4s would be another recording\'s',
         }
     } finally { media.nativeTools.duration = real; }
 });
+
+test('a damaged index ends the cutting with an error at once', { skip }, () => {
+    const good = path.join(sandbox, 'index-good.mp4'), bad = path.join(sandbox, 'index-bad.mp4'), out = path.join(sandbox, 'index-cut.mp4');
+    ff(['-f', 'lavfi', '-i', 'sine=frequency=500:sample_rate=48000', '-t', '4', '-c:a', 'ac3', '-ac', '6', good]);
+    const whole = fs.readFileSync(good);
+    assert.notEqual(mp4Join.cut(good, out, 0, 2, 'soun'), null);
+    /** The file with one number of its index's `type` table overwritten. */
+    const damaged = (type, at, value) => {
+        const file = Buffer.from(whole), box = file.indexOf(type);
+        assert.ok(box > 0, type);
+        file.writeUInt32BE(value, box + at);
+        fs.writeFileSync(bad, file);
+    };
+    // Past the box's name: version and flags, then the table's own numbers.
+    for (const [type, at, value] of [['stsc', 16, 0xffffffff], ['stsz', 12, 0x7fffffff]]) {
+        damaged(type, at, value);
+        const began = Date.now();
+        assert.throws(() => mp4Join.cut(bad, out, 0, 2, 'soun'), /index is not readable/, type);
+        assert.ok(Date.now() - began < 2000, `${type}: ${Date.now() - began} ms`);
+    }
+});
