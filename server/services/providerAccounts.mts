@@ -26,8 +26,8 @@ import { rereadValues } from './logFiles.mts';
 const { getDb } = sqlite;
 
 type AccountRow = { source_id: number; status: string | null; exp_date: number | null; max_connections: number | null; active_cons: number | null;
-    is_trial: Flag | null; checked_at: number | null; ok: Flag | null; error: string | null };
-type Limits = Partial<Pick<AccountRow, 'exp_date' | 'max_connections'>> | null | undefined;
+    is_trial: Flag | null; checked_at: number | null; ok: Flag | null; error: string | null; answered_at: number | null };
+type Limits = Partial<Pick<AccountRow, 'exp_date' | 'max_connections' | 'ok' | 'answered_at'>> | null | undefined;
 export interface Login { url: string; username: string; password: string }
 export interface Reminder { id: number; name: string; expiresAt: number; daysLeft: number }
 
@@ -58,10 +58,13 @@ export function effectiveLimit(source: unknown, account: Limits): number {
     return 1;
 }
 
-/** Expired = the effective expiry is in the past. An unknown expiry is never expired. */
+/**
+ * Expired = the effective expiry is in the past. An unknown expiry is never expired. #632: nor is one that passed while the
+ * account could not be read: it may have been renewed, and its channels say so if not.
+ */
 export function isExpired(source: unknown, account: Limits, now = Date.now()): boolean {
     const at = effectiveExpiry(source, account);
-    return at !== null && at < now;
+    return at !== null && at < now && !(account?.ok === 0 && !(Number(account.answered_at) >= at));
 }
 
 // ------------------------------------------------------------------- login --
@@ -145,7 +148,19 @@ export function noteM3uHeader(sourceId: number, line: unknown): boolean {
     return true;
 }
 
+/**
+ * #632: the provider's address or login was changed: what is stored of the old account is not the new one's. Its connection limit
+ * stays until the new one is read.
+ */
+export function loginChanged(sourceId: number): void {
+    getDb().prepare('UPDATE provider_accounts SET m3u_login = NULL, exp_date = NULL, answered_at = NULL WHERE source_id = ?').run(sourceId);
+}
+const loginFields = (s: Source): string => JSON.stringify([s.url, s.username, s.password]);
+export const sameLogin = (a: Source, b: Source): boolean => loginFields(a) === loginFields(b);
+
 // -------------------------------------------------------------------- read --
+/** The provider answered, and refused the login: what is known of the account stands. */
+class Refused extends Error {}
 
 const toInt = (v: unknown): number | null => { const n = Number(v); return v !== null && v !== '' && v !== undefined && Number.isFinite(n) ? Math.trunc(n) : null; };
 
@@ -153,7 +168,7 @@ const toInt = (v: unknown): number | null => { const n = Number(v); return v !==
 export function parseAccountReply(body: any) {
     const info = body && typeof body === 'object' ? body.user_info : null;
     if (!info || typeof info !== 'object') throw new Error('The provider answered, but not with account information');
-    if (info.auth !== undefined && Number(info.auth) === 0) throw new Error('The provider rejected the login');
+    if (info.auth !== undefined && Number(info.auth) === 0) throw new Refused('The provider rejected the login');
     const exp = toInt(info.exp_date);
     return {
         status: info.status == null ? null : String(info.status).slice(0, 40),
@@ -175,7 +190,7 @@ async function fetchAccount(login: Login, userAgent: string) {
         throw new Error((err as Error)?.name === 'TimeoutError' || (err as Error)?.name === 'AbortError'
             ? 'The provider did not answer within 10 seconds' : 'Could not connect to the provider');
     }
-    if (!response.ok) throw new Error(`The provider answered HTTP ${response.status}`);
+    if (!response.ok) throw new (response.status === 401 || response.status === 403 ? Refused : Error)(`The provider answered HTTP ${response.status}`);
     let body: unknown;
     try { body = await response.json(); } catch { throw new Error('The provider sent a reply that could not be read'); }
     return parseAccountReply(body);
@@ -199,19 +214,25 @@ export function refresh(sourceId: number | string): Promise<AccountRow | null> {
         try {
             if (!login) throw new Error('No login could be found for this provider (no Xtream address in its playlist)');
             const a = await fetchAccount(login, getUserAgent(await settings.get()));
-            if (!await sources.getById(id)) return null; // deleted meanwhile
-            db.prepare(`INSERT INTO provider_accounts (source_id, status, exp_date, max_connections, active_cons, is_trial, checked_at, ok, error)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, 1, NULL)
+            const after = await sources.getById(id);
+            if (!after) return null; // deleted meanwhile
+            if (!sameLogin(source, after)) return getAccount(id); // changed meanwhile: this is the old account
+            db.prepare(`INSERT INTO provider_accounts (source_id, status, exp_date, max_connections, active_cons, is_trial, checked_at, ok, error, answered_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 1, NULL, ?)
                         ON CONFLICT(source_id) DO UPDATE SET status = excluded.status, exp_date = excluded.exp_date,
                             max_connections = excluded.max_connections, active_cons = excluded.active_cons,
-                            is_trial = excluded.is_trial, checked_at = excluded.checked_at, ok = 1, error = NULL`)
-                .run(id, a.status, a.exp_date, a.max_connections, a.active_cons, a.is_trial, now);
+                            is_trial = excluded.is_trial, checked_at = excluded.checked_at, ok = 1, error = NULL,
+                            answered_at = excluded.answered_at`)
+                .run(id, a.status, a.exp_date, a.max_connections, a.active_cons, a.is_trial, now, now);
         } catch (err) {
-            if (!await sources.getById(id)) return null;
+            const after = await sources.getById(id);
+            if (!after) return null;
+            if (!sameLogin(source, after)) return getAccount(id);
             const message = String(redact((err as Error).message)).slice(0, 200);
-            db.prepare(`INSERT INTO provider_accounts (source_id, checked_at, ok, error) VALUES (?, ?, 0, ?)
-                        ON CONFLICT(source_id) DO UPDATE SET checked_at = excluded.checked_at, ok = 0, error = excluded.error`)
-                .run(id, now, message);
+            db.prepare(`INSERT INTO provider_accounts (source_id, checked_at, ok, error, answered_at) VALUES (?, ?, 0, ?, ?)
+                        ON CONFLICT(source_id) DO UPDATE SET checked_at = excluded.checked_at, ok = 0, error = excluded.error,
+                            answered_at = COALESCE(excluded.answered_at, CASE WHEN provider_accounts.ok = 1 THEN provider_accounts.checked_at END, answered_at)`)
+                .run(id, now, message, err instanceof Refused ? now : null);
             console.warn(`[Providers] Account check failed for ${source.name}: ${message}`);
         }
         return getAccount(id);
@@ -268,7 +289,7 @@ export function describe(source: Source, now = Date.now()) {
             expiresAt: info.at,
             expirySource: info.from,
             limit: effectiveLimit(source, account),
-            expired: info.at !== null && info.at < now
+            expired: isExpired(source, account, now)
         }
     };
 }

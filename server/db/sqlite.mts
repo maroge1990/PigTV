@@ -309,9 +309,11 @@ export function initSchema(): void {
             checked_at INTEGER,
             ok INTEGER NOT NULL DEFAULT 0,
             error TEXT,
-            m3u_login TEXT
+            m3u_login TEXT,
+            answered_at INTEGER -- #632: when it last answered about this login; checked_at also moves when it could not be reached
         );
     `);
+    try { db.exec('ALTER TABLE provider_accounts ADD COLUMN answered_at INTEGER'); } catch (e) { /* present */ }
 
     // A backup provider's live channels (0170, multi-provider brief 2.3). Never read by the
     // library, guide or numbers: those only see playlist_items. `stream_id` is the provider's

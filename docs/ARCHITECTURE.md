@@ -300,7 +300,8 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
 `streamCoordinator.mts`; the original design and its decisions D1–D9 are in `docs/archive/MULTI-PROVIDER-BRIEF-2026-09-30.md`)
 - A provider is a source with `role` `primary` (exactly one with streams) or `backup` (ordered by `priority`), shown as
   cards in Settings → Providers. Account info (`player_api.php`: expiry, connection limit) is read at startup, every 6 h,
-  after a sync and on "Check now"; **a failed read keeps the last good values** and never makes a provider look expired.
+  after a sync and on "Check now"; **a failed read keeps the last good values** and never makes a provider look expired;
+  an end date that passes while the account cannot be read is not held against it (#632). A changed address or login drops the old account's.
   Effective limit = the card's override, else the account's `max_connections`, else 1. Providers that are the same account
   (same origin + login, `accountKey.js`) share one pool at the lowest limit (0181).
 - **Backups never write `playlist_items` or `categories`**, so the library, guide, numbers, sport and favourites can't see
