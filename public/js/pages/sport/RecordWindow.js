@@ -554,7 +554,7 @@ Object.assign(SportsPage.prototype, {
         const already = SportsPage.already(made);
         if (already) return already;
         const clash = Array.isArray(made?.conflictsWith) && made.conflictsWith.length;
-        return clash ? `Set to record on ${c.name}. It clashes with ${made.conflictsWith.map(x => x.title || x).join(', ')}.` : '';
+        return clash ? `Set to record on ${c.name}. ${SportsPage.clashes(clash)}` : '';
     }
 });
 
