@@ -109,10 +109,35 @@ function loginFromPlaylistUrl(url: string): Login | null {
     } catch { return null; }
 }
 
+/** The login its playlist's header named, as last saved; null: none, or not its address's any more and the new one names its own (`former`, loginChanged). */
+function savedLogin(source: Source): Login | null {
+    const saved = getDb().prepare<[number], { m3u_login: string | null }>('SELECT m3u_login FROM provider_accounts WHERE source_id = ?').get(source.id)?.m3u_login;
+    if (!saved) return null;
+    try {
+        const l = JSON.parse(saved);
+        const login: Login = { url: l?.url, username: l?.username, password: l?.password };
+        return !login.url || !login.username || !login.password || (l.former && loginFromPlaylistUrl(source.url)) ? null : login;
+    } catch { return null; }
+}
+
+/** How many of a source's channels are looked at for a login: a playlist can begin with lines that are no channel. */
+const LOOK_AT = 300;
+/** #667: the login in the stream addresses of its stored channels, those of a backup too. Only the first ones: this is asked often. */
+function loginInStreams(sourceId: number): Login | null {
+    const rows = getDb().prepare<{ id: number; n: number }, { url: string | null }>(`SELECT * FROM (SELECT COALESCE(stream_url, json_extract(data, '$.stream_url')) AS url
+            FROM playlist_items WHERE source_id = @id AND type = 'live' LIMIT @n)
+        UNION ALL SELECT * FROM (SELECT url_data AS url FROM backup_channels WHERE source_id = @id LIMIT @n)`).all({ id: sourceId, n: LOOK_AT });
+    for (const { url } of rows) {
+        const login = loginFromStreamUrl(url);
+        if (login) return login;
+    }
+    return null;
+}
+
 /**
  * The Xtream login for a source: an xtream source's own; an m3u source's from the
- * playlist header if the last sync saw one, else from its first /live/<u>/<p>/<id>
- * stream URL, else from its own get.php address. null when none can be derived.
+ * playlist header if the last sync saw one, else from its own get.php address, else
+ * from its first /live/<u>/<p>/<id> stream URL. null when none can be derived.
  */
 export function deriveLogin(source: Source | null | undefined): Login | null {
     if (!source || source.type === 'epg') return null;
@@ -121,29 +146,14 @@ export function deriveLogin(source: Source | null | undefined): Login | null {
             ? { url: withScheme(String(source.url)), username: source.username, password: source.password }
             : null;
     }
-    const db: Db = getDb();
-    const saved = db.prepare<[number], { m3u_login: string | null }>('SELECT m3u_login FROM provider_accounts WHERE source_id = ?').get(source.id)?.m3u_login;
-    if (saved) {
-        try {
-            const l = JSON.parse(saved);
-            const login: Login = { url: l?.url, username: l?.username, password: l?.password };
-            // `former` (loginChanged): the new address is not read yet; what it says itself goes first.
-            if (login.url && login.username && login.password) return (l.former && loginFromPlaylistUrl(source.url)) || login;
-        } catch { /* fall through to the stream URLs */ }
-    }
-    const rows = db.prepare<[number], { stream_url: string }>(`SELECT stream_url FROM playlist_items WHERE source_id = ? AND type = 'live'
-                             AND stream_url LIKE '%/live/%' LIMIT 50`).all(source.id);
-    for (const r of rows) {
-        const l = loginFromStreamUrl(r.stream_url);
-        if (l) return l;
-    }
-    return loginFromPlaylistUrl(source.url);
+    return savedLogin(source) ?? loginFromPlaylistUrl(source.url) ?? loginInStreams(source.id);
 }
 
-/** The login that goes with a playlist just read, not saved yet: its header line's, else the known one unless that is of the address before. */
+/** The login that goes with a playlist just read, not saved yet: its header line's, else the known one unless that is of the address before.
+ * Not that of the stored channels: they are of the playlist before it. */
 export function loginOf(source: Source, line: unknown): Login | null {
     const saved = getDb().prepare<[number], { former: number | null }>("SELECT json_extract(m3u_login, '$.former') AS former FROM provider_accounts WHERE source_id = ?").get(source.id);
-    return parseCredentialsHeader(line) ?? (saved?.former ? loginFromPlaylistUrl(source.url) : deriveLogin(source));
+    return parseCredentialsHeader(line) ?? (saved?.former ? null : savedLogin(source)) ?? loginFromPlaylistUrl(source.url);
 }
 
 /**
@@ -171,6 +181,10 @@ export function noteM3uHeader(sourceId: number, line: unknown): boolean {
  * providers are one account (accountKey.mts) goes by it.
  */
 export function loginChanged(sourceId: number): void {
+    // #667: one known only from the stored channels goes the same way, with them.
+    const known = getDb().prepare<[number], { m3u_login: string | null }>('SELECT m3u_login FROM provider_accounts WHERE source_id = ?').get(sourceId)?.m3u_login;
+    const login = known ? null : loginInStreams(sourceId);
+    if (login) getDb().prepare('INSERT INTO provider_accounts (source_id, m3u_login) VALUES (?, ?) ON CONFLICT(source_id) DO UPDATE SET m3u_login = excluded.m3u_login').run(sourceId, JSON.stringify(login));
     getDb().prepare("UPDATE provider_accounts SET m3u_login = json_set(m3u_login, '$.former', 1), exp_date = NULL, answered_at = NULL WHERE source_id = ?").run(sourceId);
 }
 const loginFields = (s: Source): string => JSON.stringify([s.url, s.username, s.password]);

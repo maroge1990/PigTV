@@ -38,7 +38,8 @@ const userInfo = (over = {}) => ({ user_info: { auth: 1, status: 'Active', exp_d
 before(async () => {
     fake = http.createServer(async (req, res) => {
         requests.push({ url: req.url, ua: req.headers['user-agent'] });
-        const { hang, until } = reply;
+        const { hang, until, route } = reply;
+        if (route) return res.end(route(req.url));
         if (hang) return; // never answers
         if (until) await until; // answers once this is settled, with the reply set by then
         res.statusCode = reply.status || 200;
@@ -265,6 +266,31 @@ test('#632: the login its playlist named holds until the playlist at the new add
     accounts.loginChanged(s.id);
     accounts.noteM3uHeader(s.id, null);
     assert.equal(accounts.deriveLogin(moved), null, 'the playlist of the new address names none');
+});
+
+for (const role of ['primary', 'backup']) test(`#667: a login that only the stream addresses name is found, and goes with them (${role})`, async () => {
+    reset();
+    const { accountKeyFor } = load('services/accountKey.mts'), sync = load('services/syncService.mts').default, read = id => Object.getPrototypeOf(sync).syncSource.call(sync, id); // the real one
+    const list = user => ['#EXTM3U', '#EXTINF:-1,-- NEWS --\nhttp://x.invalid/none', ...[1, 2, 3].map(i => `#EXTINF:-1 group-title="G",C${i}\n${fakeUrl}/live/${user}/p/${i}.ts`)].join('\n');
+    const s = await db.sources.create({ type: 'm3u', name: 'Streams', url: `${fakeUrl}/s1.m3u`, role });
+    const end = Math.floor(Date.now() / 1000) - 60;
+    const answer = user => { reply = { route: url => (url.includes('.m3u') ? list(user) : url.includes('action=') ? '[]' : JSON.stringify(user === 'down' ? null : userInfo({ exp_date: String(end), max_connections: '3' }))) }; };
+    answer('one');
+    await read(s.id);
+    await accounts.refresh(s.id);
+    assert.equal(accounts.deriveLogin(s).username, 'one');
+    assert.ok(accountKeyFor(s));
+    assert.equal(accounts.effectiveLimit(s, accounts.getAccount(s.id)), 3);
+    assert.equal(accounts.isExpired(s, accounts.getAccount(s.id)), true);
+
+    const moved = await db.sources.update(s.id, { url: `${fakeUrl}/s2.m3u` });
+    accounts.loginChanged(s.id); // as the route does
+    assert.equal(accounts.deriveLogin(moved).username, 'one', 'its channels are still the ones on screen');
+    answer('down'); // the new account cannot be read
+    await read(s.id);
+    await accounts.refresh(s.id);
+    assert.equal(accounts.deriveLogin(moved).username, 'down');
+    assert.equal(accounts.isExpired(moved, accounts.getAccount(s.id)), false, 'the old account\'s end date');
 });
 
 test('a provider with no derivable login is a plain error, and unlimited (exp_date null) reads as no expiry', async () => {
