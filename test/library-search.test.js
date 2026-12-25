@@ -265,6 +265,24 @@ test('#57: the index is built on the first search, and rebuilt when a guide swap
     assert.ok(ps.isCurrent());
 });
 
+test('#637: a search needs every word, in each of its lists', async () => {
+    for (const [one, both, list] of [['doctor', 'doctor gardening', 'recordings'], ['drama', 'drama espn', 'channels'], ['boston', 'boston lakers', 'teams'], ['zebra', 'zebra doctor', 'programmes']]) {
+        assert.ok((await search(one))[list].length, `${one} is there`);
+        assert.deepEqual((await search(both))[list], [], both);
+    }
+});
+
+test('#637: a programme that has ended since the index was built is not shown', async () => {
+    const d = sqlite.getDb(), ps = load('services/programmeSearch.mts');
+    const { lastInsertRowid } = d.prepare("INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, gen) VALUES ('ent', 94, ?, ?, 'Pangolin Hour', 0)").run(NOW - H, NOW + H);
+    const found = async () => (await search('pangolin')).programmes.length;
+    assert.equal(await found(), 1);
+    d.prepare('UPDATE epg_programs SET end_time = ? WHERE id = ?').run(Date.now() - 1000, lastInsertRowid); // as time goes by
+    assert.ok(ps.isCurrent(), 'the index still has it');
+    assert.equal(d.prepare("SELECT COUNT(*) AS n FROM epg_search WHERE epg_search MATCH 'pangolin'").get().n, 1);
+    assert.equal(await found(), 0);
+});
+
 test('#634: letters no accent folds are found with plain ones, in programmes as in channels', async () => {
     const add = sqlite.getDb().prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, data, gen) VALUES ('ent', 95, ?, ?, ?, ?, 0)`);
     add.run(NOW + H, NOW + 2 * H, 'Golf: Højgaard at Œuvre', JSON.stringify({ sub: 'Åre og Łódź' }));

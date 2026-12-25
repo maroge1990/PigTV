@@ -113,6 +113,17 @@ test('a fault in the text does not make a whole guide look cut off', async () =>
     assert.equal(listed('New'), CHANNELS * EACH, JSON.stringify(status()));
 });
 
+test('#637: a time is read in the zone it is given in, on its way into the guide too', async () => {
+    const utc = text => parseXmltvDate(text).toISOString();
+    assert.equal(utc('20261225120000 +1100'), '2026-12-25T01:00:00.000Z');
+    assert.equal(utc('20261225003000 +0530'), '2026-12-24T19:00:00.000Z');
+    assert.equal(utc('20261225120000 -0330'), '2026-12-25T15:30:00.000Z');
+    assert.equal(utc('20261225120000'), '2026-12-25T12:00:00.000Z', 'none given: UTC');
+    const sydney = ms => `${new Date(ms + 11 * H).toISOString().replace(/[-:T]/g, '').slice(0, 14)} +1100`;
+    await read(guide('New', [entry('syd', sydney(base), sydney(base + H), 'In Sydney')]));
+    assert.deepEqual(row('In Sydney'), { start: base, stop: base + H });
+});
+
 test('times: seconds may be missing, and what cannot be read is no time', () => {
     assert.equal(parseXmltvDate('202612251230 +0000').toISOString(), '2026-12-25T12:30:00.000Z');
     for (const bad of ['', null, undefined, 'soon', '20261399120000 +0000']) assert.equal(parseXmltvDate(bad), null);

@@ -230,6 +230,18 @@ test('fixtures: event slots never link, even with the same name on both sides', 
     assert.ok(links.indexBackup(trexEpg).byName.get('US|nba06') === undefined, 'nor are they indexed');
 });
 
+test('#637: a shared guide id never links channels of two countries, neither the playlist\'s id nor the provider\'s own', () => {
+    const of = (name, tvgId, raw) => links.describe({ name, group: '', tvgId, raw: raw && { name: raw, epg: 'espn.tv', category: '' } });
+    const linked = (primary, backup) => links.candidatesFor(primary, [{ streamId: '1', f: backup }]).map(c => c.method);
+    // the playlist's
+    assert.deepEqual(linked(of('AU: ESPN', 'espn.tv'), of('AU: ESPN', 'espn.tv')), ['exact']);
+    assert.deepEqual(linked(of('AU: ESPN', 'espn.tv'), of('US: ESPN', 'espn.tv')), []);
+    // the provider's own, with the country in the playlist's name, then only in the provider's
+    assert.deepEqual(linked(of('AU: ESPN', null, 'ESPN'), of('AU: ESPN HD', null, 'ESPN HD')), ['raw-epg']);
+    assert.deepEqual(linked(of('AU: ESPN', null, 'ESPN'), of('US: ESPN', null, 'ESPN')), []);
+    assert.deepEqual(linked(of('ESPN', null, 'AU: ESPN'), of('ESPN', null, 'US: ESPN')), []);
+});
+
 test('fixtures: UHD pairs with UHD (Sky Sports Main Event)', () => {
     const uhd = strong(950402);
     assert.equal(uhd.quality, 'uhd');
