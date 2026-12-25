@@ -1,7 +1,7 @@
-From cd5c5802be56ad4d696c5cbbcf4d2382eb6c0088 Mon Sep 17 00:00:00 2001
+From 256f6ab12bd5dbd3091e809c32768ab72402bece Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 04:48:39 +0000
-Subject: [PATCH 16/17] shared: the answer to a press goes in its time, seen or
+Subject: [PATCH 16/18] shared: the answer to a press goes in its time, seen or
  not
 
 A line at the foot of the screen waits for whatever covers it. Right for a failed booking, wrong for "couldn't be read,

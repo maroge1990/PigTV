@@ -1,7 +1,7 @@
-From 23ff8417fdffcfb1af36dc4304af14518a7b7c68 Mon Sep 17 00:00:00 2001
+From 52cb2fc356b5a23e8eb9cd7db11218840b90a388 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 01:23:52 +0000
-Subject: [PATCH 10/17] Sport: All coming up keeps its rows until something
+Subject: [PATCH 10/18] Sport: All coming up keeps its rows until something
  they show changes
 
 The list built every row again at each redraw, on the main thread (2,430 season games: 325 ms on a Linux machine), a

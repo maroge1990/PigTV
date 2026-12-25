@@ -1,4 +1,4 @@
-From 37609d0e6bda5ad005ae9bb5d4566759fb7c75b0 Mon Sep 17 00:00:00 2001
+From 2689c52b3395339ee447a028ce1a8821e31beced Mon Sep 17 00:00:00 2001
 From: audit <a@b>
 Date: Thu, 24 Dec 2026 17:21:22 +0000
 Subject: [PATCH 1/8] Downloads: the same server at another address keeps them
@@ -23,7 +23,7 @@ Claude-Session: https://claude.ai/code/session_01PPvgnSSCCvoaqhJ24ZuxBL
  7 files changed, 353 insertions(+), 23 deletions(-)
 
 diff --git a/PigKit/Sources/PigBase/Models.swift b/PigKit/Sources/PigBase/Models.swift
-index 22caad4..8f9f25d 100644
+index 25b8cf4..1f94dab 100644
 --- a/PigKit/Sources/PigBase/Models.swift
 +++ b/PigKit/Sources/PigBase/Models.swift
 @@ -10,6 +10,10 @@ package struct ServerInfo: Decodable {
@@ -38,10 +38,10 @@ index 22caad4..8f9f25d 100644
      /// (D-53); decoding ignores it.
      package struct Features: Decodable {
 diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
-index de9f78e..e00b4b2 100644
+index 1cf56b2..60fb032 100644
 --- a/PigKit/Sources/PigState/AppModel.swift
 +++ b/PigKit/Sources/PigState/AppModel.swift
-@@ -185,7 +185,7 @@ final package class AppModel: ChangeSuppressing {
+@@ -188,7 +188,7 @@ final package class AppModel: ChangeSuppressing {
              self.browse?.presenter = presenter
              self.user = user
              #if os(iOS)
@@ -50,17 +50,17 @@ index de9f78e..e00b4b2 100644
              #endif
              canRestore = false
              unreachable = nil
-@@ -297,7 +297,7 @@ final package class AppModel: ChangeSuppressing {
+@@ -305,7 +305,7 @@ final package class AppModel: ChangeSuppressing {
          self.browse?.presenter = presenter
          self.user = resolvedUser
          #if os(iOS)
 -        RecordingDownloads.shared.signedIn(candidate) // a different account's downloads go
 +        RecordingDownloads.shared.signedIn(candidate, username: resolvedUser.username) // a different account's downloads go
          #endif
+         if pendingAlert != nil { openPendingLink() } // C-AD: only an alert waits for a sign-in by hand
          password = ""
-         pairing = nil
 diff --git a/PigKit/Sources/RecordingsCore/RecordingDownloads.swift b/PigKit/Sources/RecordingsCore/RecordingDownloads.swift
-index 56db74f..56f7d1a 100644
+index 3dc281f..ef9c85b 100644
 --- a/PigKit/Sources/RecordingsCore/RecordingDownloads.swift
 +++ b/PigKit/Sources/RecordingsCore/RecordingDownloads.swift
 @@ -10,8 +10,9 @@ import SportCore
@@ -116,7 +116,7 @@ index 56db74f..56f7d1a 100644
      /// Is `scope` one of this server's accounts?
      package static func scope(_ scope: String, isOn address: ServerAddress) -> Bool { scope.hasPrefix("\(address.url.absoluteString)|") }
  
-@@ -401,6 +436,8 @@ final package class RecordingDownloads {
+@@ -403,6 +438,8 @@ final package class RecordingDownloads {
      /// only downloads shown, offline only while the saved sign-in is still that one (Codex review of 412, H2).
      private(set) package var owner: String?
      @ObservationIgnored private var ownerCredential: String?
@@ -125,7 +125,7 @@ index 56db74f..56f7d1a 100644
  
      @ObservationIgnored private let store: RecordingDownloadStore
      @ObservationIgnored private let defaults: UserDefaults
-@@ -426,12 +463,14 @@ final package class RecordingDownloads {
+@@ -428,12 +465,14 @@ final package class RecordingDownloads {
      @ObservationIgnored package var commitRetryDelay: Duration = .seconds(1)
      package static let ownerKey = "pigtv.downloads.owner"
      package static let ownerCredentialKey = "pigtv.downloads.owner.credential"
@@ -140,7 +140,7 @@ index 56db74f..56f7d1a 100644
          if !loadManifest() { retryManifestLater() }
      }
  
-@@ -489,13 +528,21 @@ final package class RecordingDownloads {
+@@ -491,13 +530,21 @@ final package class RecordingDownloads {
      @ObservationIgnored private var purging = false
  
      /// Is this entry the signed-in account's (or nobody signed in yet)?
@@ -164,7 +164,7 @@ index 56db74f..56f7d1a 100644
              // Its transfer stops at once, whether or not the removal can be saved yet (Codex round 13 of #374): it ran on
              // the other account's sign-in.
              let preparation = preparing.removeValue(forKey: item.id)
-@@ -509,6 +556,10 @@ final package class RecordingDownloads {
+@@ -511,6 +558,10 @@ final package class RecordingDownloads {
                  items[item.id]?.resumable = false
                  items[item.id]?.problem = "The download was interrupted. Try again."
              }
@@ -175,7 +175,7 @@ index 56db74f..56f7d1a 100644
              if !remove(items[item.id] ?? item) { all = false }
          }
          return all
-@@ -600,10 +651,13 @@ final package class RecordingDownloads {
+@@ -602,10 +653,13 @@ final package class RecordingDownloads {
          return URLSession(configuration: configuration, delegate: RecordingDownloadDelegate(owner: self), delegateQueue: nil)
      }
  
@@ -190,7 +190,7 @@ index 56db74f..56f7d1a 100644
          for (key, _, task) in running where theirs(key) { task.cancel() }
          guard !manifestUnreadable else { return } // its transfers, files and outcomes are left as they are
          for (key, attempt, task) in running where !theirs(key) {
-@@ -630,7 +684,20 @@ final package class RecordingDownloads {
+@@ -632,7 +686,20 @@ final package class RecordingDownloads {
      // MARK: Reading
  
      package func list(scope: String) -> [RecordingDownload] {
@@ -212,7 +212,7 @@ index 56db74f..56f7d1a 100644
      }
  
      /// The Offline screen: the downloads of the account signed in last, when it is on this server and the saved sign-in
-@@ -641,11 +708,24 @@ final package class RecordingDownloads {
+@@ -643,11 +710,24 @@ final package class RecordingDownloads {
      }
  
      package func item(_ recording: Recording, client: APIClient) -> RecordingDownload? {
@@ -239,7 +239,7 @@ index 56db74f..56f7d1a 100644
      /// The media for a finished download whose file is still there.
      package func media(_ item: RecordingDownload, offline: Bool = false) -> RecordingOfflineMedia? {
          guard item.state == .done, let name = item.fileName else { return nil }
-@@ -672,8 +752,12 @@ final package class RecordingDownloads {
+@@ -674,8 +754,12 @@ final package class RecordingDownloads {
  
      /// A sign-in finished (restored, typed or paired): its account owns the downloads from now on; any other account's
      /// (the saved sign-in was replaced without Sign out) are removed.
@@ -253,7 +253,7 @@ index 56db74f..56f7d1a 100644
          owner = scope
          ownerCredential = client.credentialFingerprint
          defaults.set(scope, forKey: Self.ownerKey)
-@@ -694,22 +778,29 @@ final package class RecordingDownloads {
+@@ -696,22 +780,29 @@ final package class RecordingDownloads {
      /// Cancels the tasks that name another account than the one signed in now (Codex round 15 of #374: read when the scan
      /// is applied, so an older scan never cancels a newer account's download).
      package func cancelTheirs(_ all: [URLSessionTask]) {
@@ -287,7 +287,7 @@ index 56db74f..56f7d1a 100644
              if removing.contains(key), items[key] != nil {
                  restore(key)
                  return
-@@ -718,8 +809,8 @@ final package class RecordingDownloads {
+@@ -720,8 +811,8 @@ final package class RecordingDownloads {
          activate()
          guard RecordingDownloadRules.canDownload(recording), let scope = Self.scope(client), let session else { return }
          if owner != scope || ownerCredential != client.credentialFingerprint { signedIn(client) }
@@ -297,7 +297,7 @@ index 56db74f..56f7d1a 100644
          if let existing = items[key], existing.resumable, let data = store.resumeData(key: key) {
              // Room for the whole file (Codex round 6 of #374): a resume the server cannot honour starts again from zero.
              let left = max(0, existing.expected) + RecordingDownloadRules.committed(Array(items.values), excluding: key)
-@@ -873,6 +964,8 @@ final package class RecordingDownloads {
+@@ -875,6 +966,8 @@ final package class RecordingDownloads {
          ownerCredential = nil
          defaults.removeObject(forKey: Self.ownerKey)
          defaults.removeObject(forKey: Self.ownerCredentialKey)

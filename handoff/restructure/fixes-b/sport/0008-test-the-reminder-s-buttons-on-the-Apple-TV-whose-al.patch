@@ -1,7 +1,7 @@
-From 8dda5363bb9e1e330bc528cef21c0431e390685a Mon Sep 17 00:00:00 2001
+From 1d92aeaa95de1b0b643cb2a43eba05eb4d7fb4bc Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 18:12:50 +0000
-Subject: [PATCH 08/17] test: the reminder's buttons on the Apple TV, whose
+Subject: [PATCH 08/18] test: the reminder's buttons on the Apple TV, whose
  alert lists each twice
 
 Refs maroge1990/PigTV#626

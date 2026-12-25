@@ -1,7 +1,7 @@
-From bd763edf597f445156948356702314d1cd558ae6 Mon Sep 17 00:00:00 2001
+From d351e167670d26eb6c43ae692146bbd9800df557 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 01:43:31 +0000
-Subject: [PATCH 14/17] Sport: a moved game's new listing decides when it is
+Subject: [PATCH 14/18] Sport: a moved game's new listing decides when it is
  asked about, and one under way is never put off
 
 The check of the review's fixes: a game and its broadcast both moved waited for play, past the new build-up.

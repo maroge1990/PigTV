@@ -1,7 +1,7 @@
-From ac659692c497eb652047b9874fbc92971a676ac6 Mon Sep 17 00:00:00 2001
+From 4da84c205ea2c89a3b26c70007ee374d91682958 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 20:57:36 +0000
-Subject: [PATCH 09/17] test: the cancelled reminder is checked with nothing
+Subject: [PATCH 09/18] test: the cancelled reminder is checked with nothing
  playing, and its race has a second to spare
 
 An independent Opus reviewer read the six commits before this one: nothing serious. Two of its small points are about

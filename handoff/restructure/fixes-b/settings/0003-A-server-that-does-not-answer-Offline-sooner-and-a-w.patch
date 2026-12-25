@@ -1,4 +1,4 @@
-From f56d26756092c135aed57d406cf75c1a080c95aa Mon Sep 17 00:00:00 2001
+From 2b3293d6adaf3cae14b395eda3fa5564dfc4831c Mon Sep 17 00:00:00 2001
 From: audit <a@b>
 Date: Fri, 25 Dec 2026 01:23:52 +0000
 Subject: [PATCH 3/8] A server that does not answer: Offline sooner, and a way
@@ -15,21 +15,21 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01PPvgnSSCCvoaqhJ24ZuxBL
 ---
  PigKit/Sources/PigBase/APIClient.swift     |   5 +-
- PigKit/Sources/PigKit/ContentView.swift    |  15 ++-
- PigKit/Sources/PigState/AppModel.swift     |  47 +++++--
- PigKit/Sources/SettingsUI/SignInView.swift |  16 ++-
- PigTVTests/SignInRestoreTests.swift        | 142 ++++++++++++++++++++-
+ PigKit/Sources/PigKit/ContentView.swift    |  15 +-
+ PigKit/Sources/PigState/AppModel.swift     |  49 ++++--
+ PigKit/Sources/SettingsUI/SignInView.swift |  16 +-
+ PigTVTests/SignInRestoreTests.swift        | 179 ++++++++++++++++++++-
  PigTVUITests/OfflineTouchUITests.swift     |  20 +++
  PigTVUITests/OfflineUITests.swift          |   4 +
  TESTING.md                                 |   2 +-
  Tools/test-areas.json                      |   8 +-
  docs/ARCHITECTURE.md                       |   5 +-
  docs/areas/search-settings.md              |   2 +-
- 11 files changed, 244 insertions(+), 22 deletions(-)
+ 11 files changed, 282 insertions(+), 23 deletions(-)
  create mode 100644 PigTVUITests/OfflineTouchUITests.swift
 
 diff --git a/PigKit/Sources/PigBase/APIClient.swift b/PigKit/Sources/PigBase/APIClient.swift
-index e85cf62..62d4a1a 100644
+index 749dd9d..d9d998f 100644
 --- a/PigKit/Sources/PigBase/APIClient.swift
 +++ b/PigKit/Sources/PigBase/APIClient.swift
 @@ -180,8 +180,9 @@ final package class APIClient {
@@ -45,7 +45,7 @@ index e85cf62..62d4a1a 100644
          catch { throw PigTVError.decoding }
      }
 diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
-index d39e72c..4ca54d7 100644
+index 6429d24..d44352b 100644
 --- a/PigKit/Sources/PigKit/ContentView.swift
 +++ b/PigKit/Sources/PigKit/ContentView.swift
 @@ -126,9 +126,9 @@ struct ContentView: View {
@@ -60,7 +60,7 @@ index d39e72c..4ca54d7 100644
              #endif
              if let browse = model.browse, model.loggedIn {
                  splash.landingTitle = LibraryView.title(of: LibraryView.openingTab(sportEnabled: browse.sportEnabled))
-@@ -246,6 +246,8 @@ struct UnreachableView: View {
+@@ -247,6 +247,8 @@ struct UnreachableView: View {
      /// The title and sentence (the server could not be reached, or it answered that it could not sign in yet).
      let notice: OfflineNotice
      @State private var showSignIn = false
@@ -69,7 +69,7 @@ index d39e72c..4ca54d7 100644
      /// When the countdown to the next attempt began (the last attempt, or this screen opening).
      @State private var started = Date()
      /// iPad offline downloads, presented by `ContentView` (the automatic retry waits while they are open).
-@@ -254,7 +256,11 @@ struct UnreachableView: View {
+@@ -255,7 +257,11 @@ struct UnreachableView: View {
  
      var body: some View {
          if showSignIn {
@@ -82,7 +82,7 @@ index d39e72c..4ca54d7 100644
          } else {
              ZStack {
                  PigPageBackground()
-@@ -287,11 +293,12 @@ struct UnreachableView: View {
+@@ -288,11 +294,12 @@ struct UnreachableView: View {
      @ViewBuilder
      private var actions: some View {
          // The ring is hidden from VoiceOver, so the button says a try is under way (as `PigErrorState`).
@@ -97,7 +97,7 @@ index d39e72c..4ca54d7 100644
              showSignIn = true
          }
 diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
-index bdb57f4..8225317 100644
+index 4365e7c..0731885 100644
 --- a/PigKit/Sources/PigState/AppModel.swift
 +++ b/PigKit/Sources/PigState/AppModel.swift
 @@ -26,6 +26,8 @@ final package class AppModel: ChangeSuppressing {
@@ -109,13 +109,14 @@ index bdb57f4..8225317 100644
      /// A saved sign-in exists but the restore could not finish: the Offline screen's title and sentence (the server could
      /// not be reached, or it answered that it could not sign in yet).
      private(set) package var unreachable: OfflineNotice?
-@@ -154,9 +156,16 @@ final package class AppModel: ChangeSuppressing {
+@@ -156,10 +158,17 @@ final package class AppModel: ChangeSuppressing {
      }
      package var loggedIn: Bool { user != nil }
  
 -    package func restore() async {
--        // A link that is not played by this restore is dropped.
--        defer { pendingLink = nil }
+-        // A link that is not played by this restore is dropped. A tapped alert that names its registration is kept
+-        // (for its minute): the Offline screen's retry or a sign-in may still follow it, and it is checked then.
+-        defer { if pendingAlert?.recipient == nil { pendingLink = nil } }
 +    /// #647: how long the check at launch waits for a server that does not answer, before the Offline screen (which goes on
 +    /// trying, with the usual time for each try: a server slow to wake still signs in). It was 35 s behind the splash.
 +    package static let launchTimeout: TimeInterval = 8
@@ -123,13 +124,14 @@ index bdb57f4..8225317 100644
 +    /// `timeout`: how long each request may go unanswered (nil: the client's own).
 +    package func restore(timeout: TimeInterval? = nil) async {
 +        // A link that is not played by this restore is dropped, but for a server that could not be reached (#647): the Offline
-+        // screen's next try, within the link's minute, plays it.
++        // screen's next try, within the link's minute, plays it. A tapped alert goes by its own rule, as a sign-in by hand opens
++        // it too: one that names its registration is kept, for its minute, and checked then; any other is dropped.
 +        var keepsLink = false
-+        defer { if !keepsLink { pendingLink = nil } }
++        defer { if pendingAlert.map({ $0.recipient == nil }) ?? !keepsLink { pendingLink = nil } }
          guard !authBusy, !serverText.isEmpty, !loggedIn else { return }
          authBusy = true
          defer { authBusy = false }
-@@ -166,16 +175,19 @@ final package class AppModel: ChangeSuppressing {
+@@ -169,16 +178,19 @@ final package class AppModel: ChangeSuppressing {
              let address = try ServerAddress(serverText)
              guard let token = try keychain.token(for: address) else { return }
              canRestore = true
@@ -152,7 +154,7 @@ index bdb57f4..8225317 100644
              let authenticated = APIClient(address: address, token: token, info: info, accountID: user.id)
              watchRefusals(authenticated)
              self.client = authenticated
-@@ -209,6 +221,7 @@ final package class AppModel: ChangeSuppressing {
+@@ -217,6 +229,7 @@ final package class AppModel: ChangeSuppressing {
              switch Self.restoreOutcome(error) {
              case .offline(let notice):
                  unreachable = notice
@@ -160,7 +162,7 @@ index bdb57f4..8225317 100644
              case .signIn:
                  unreachable = nil
                  noteSignInFailure(error, words: words, retry: .saved)
-@@ -218,8 +231,8 @@ final package class AppModel: ChangeSuppressing {
+@@ -226,8 +239,8 @@ final package class AppModel: ChangeSuppressing {
  
      /// Where a restore that did not finish goes (pure, `SignInRestoreTests`).
      package enum RestoreOutcome: Equatable {
@@ -171,7 +173,7 @@ index bdb57f4..8225317 100644
          /// next attempt finishes once the server is back (it may be starting up or updating).
          case offline(OfflineNotice)
          /// Sign in, with the note saying why (a refused saved sign-in, a server too old or not PigTV, an account
-@@ -234,6 +247,9 @@ final package class AppModel: ChangeSuppressing {
+@@ -242,6 +255,9 @@ final package class AppModel: ChangeSuppressing {
                                                : OfflineNotice.unreachableMessage))
          }
          if case PigTVError.http(let status) = error, (500..<600).contains(status) { return .offline(.notReady) }
@@ -181,7 +183,7 @@ index bdb57f4..8225317 100644
          return .signIn
      }
  
-@@ -386,7 +402,16 @@ final package class AppModel: ChangeSuppressing {
+@@ -395,7 +411,16 @@ final package class AppModel: ChangeSuppressing {
          }
      }
  
@@ -199,7 +201,7 @@ index bdb57f4..8225317 100644
      /// #374: the saved sign-in for the server in `serverText`, as a fingerprint (never the token): the Offline screen shows
      /// downloads only while it is the one their owner signed in with.
      package func savedCredentialFingerprint() -> String? {
-@@ -394,6 +419,7 @@ final package class AppModel: ChangeSuppressing {
+@@ -403,6 +428,7 @@ final package class AppModel: ChangeSuppressing {
          return APIClient.fingerprint(token: token)
      }
  
@@ -207,7 +209,7 @@ index bdb57f4..8225317 100644
      package func logout(chooseServer: Bool = false) async {
          if let currentPlayback { await endPlayback(currentPlayback) }
          guard !playbackBusy else { return }
-@@ -1643,6 +1669,9 @@ nonisolated package struct OfflineNotice: Equatable, Sendable {
+@@ -1686,6 +1712,9 @@ nonisolated package struct OfflineNotice: Equatable, Sendable {
      /// kept and the screen keeps trying; nothing on the sign-in form would help.
      package static let notReady = OfflineNotice(title: "Your server isn’t ready yet",
                                          message: "It may be starting up or updating, and your sign-in is kept.")
@@ -266,7 +268,7 @@ index 59061ff..82bc8ae 100644
      }
  }
 diff --git a/PigTVTests/SignInRestoreTests.swift b/PigTVTests/SignInRestoreTests.swift
-index 8ead746..3eb557b 100644
+index 8ead746..6f524b4 100644
 --- a/PigTVTests/SignInRestoreTests.swift
 +++ b/PigTVTests/SignInRestoreTests.swift
 @@ -1,5 +1,6 @@
@@ -276,7 +278,7 @@ index 8ead746..3eb557b 100644
  @testable import PigState
  @testable import RecordingsCore
  @testable import SportUI
-@@ -236,14 +237,151 @@ final class SignInRestoreTests: XCTestCase {
+@@ -236,14 +237,188 @@ final class SignInRestoreTests: XCTestCase {
                         .offline(OfflineNotice(title: OfflineNotice.unreachableTitle,
                                                message: OfflineNotice.timedOutMessage)))
          // N11: the page says one line under its title.
@@ -357,6 +359,43 @@ index 8ead746..3eb557b 100644
 +        let playback = try XCTUnwrap(model.playback, "the card's channel plays")
 +        XCTAssertEqual(playback.channel.stableId, "a")
 +        await model.endPlayback(playback)
++    }
++
++    /// C-AD with #647: a tapped alert is opened by a sign-in by hand too, so the Offline screen keeps only one that names its
++    /// registration (checked against the account then); any other is dropped, as before #647.
++    func testTheOfflineScreenKeepsOnlyAnAlertThatNamesItsRegistration() async throws {
++        for named in [true, false] {
++            let away = Locked(true)
++            let live = try LocalHTTPServer { request in
++                if away.value { return .json(#"{"error":"Starting"}"#, status: 503) }
++                switch request.path {
++                case "/api/info": return .json(Self.info)
++                case "/api/auth/me": return .json(#"{"id":1,"username":"mark","role":"admin"}"#)
++                default: return .json("[]")
++                }
++            }
++            defer { live.stop() }
++            let address = try ServerAddress(live.baseURL)
++            let keychain = KeychainStore()
++            try keychain.save(token: "fixture-token", for: address)
++            defer { try? keychain.remove(for: address) }
++            let defaults = UserDefaults.standard
++            let before = [AlertCenter.installKey, AlertCenter.ownerKey].map { ($0, defaults.string(forKey: $0)) }
++            defer { for (key, value) in before { defaults.set(value, forKey: key) } }
++            defaults.set("this-device", forKey: AlertCenter.installKey)
++            defaults.set(AlertCenter.scope(server: address.url, account: 1), forKey: AlertCenter.ownerKey)
++            let model = AppModel()
++            model.serverText = live.baseURL
++            model.open(AlertTap(kind: "recordingProblem", recipient: named ? "this-device" : nil))
++            await model.restore()
++            XCTAssertEqual(model.unreachable, .notReady)
++            model.requestedTab = nil
++            away.value = false
++            await model.restore()
++            XCTAssertTrue(model.loggedIn)
++            for _ in 0..<(named ? 300 : 100) where model.requestedTab == nil { try await Task.sleep(for: .milliseconds(10)) }
++            XCTAssertEqual(model.requestedTab, named ? "recordings" : nil)
++        }
 +    }
 +
 +    /// Review of #647. Before: "Use a different server" during a try left the form, and its Back, dead until the try ended.

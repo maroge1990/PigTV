@@ -1,7 +1,7 @@
-From 725e3a21de949c1da1d0d4581afed2d137dda965 Mon Sep 17 00:00:00 2001
+From 63f34d4d0387c7127d009248dd8085d262e0fc42 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 18:12:50 +0000
-Subject: [PATCH 07/17] test: the Top Shelf's games to come start in the future
+Subject: [PATCH 07/18] test: the Top Shelf's games to come start in the future
 
 Refs maroge1990/PigTV#621
 

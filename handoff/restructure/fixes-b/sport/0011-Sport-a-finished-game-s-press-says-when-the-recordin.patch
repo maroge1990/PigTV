@@ -1,7 +1,7 @@
-From 5c3f48f1764fe7633cd66c224fb71b527cde24f9 Mon Sep 17 00:00:00 2001
+From 103513de4a3ba358f17d1820ecd9996705d5bd8f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 04:41:55 +0000
-Subject: [PATCH 11/17] Sport: a finished game's press says when the recordings
+Subject: [PATCH 11/18] Sport: a finished game's press says when the recordings
  can't be read
 
 A finished game, or a banner's Watch, pressed while the recordings list can't be read: before, nothing happened. The line
@@ -39,10 +39,10 @@ index f76d0b4..2abe272 100644
                    !(recordingId.map { browse.recordingRemovalKeys.contains(PendingRemoval.key(.recording, $0)) } ?? false),
                    let play = SportFrontBannerRules.play(action, gameId: gameId, recordingId: recordingId,
 diff --git a/PigKit/Sources/SportUI/SportGameCard.swift b/PigKit/Sources/SportUI/SportGameCard.swift
-index b9d6bbc..e1bc44f 100644
+index e9e97c8..a206274 100644
 --- a/PigKit/Sources/SportUI/SportGameCard.swift
 +++ b/PigKit/Sources/SportUI/SportGameCard.swift
-@@ -196,12 +196,20 @@ package enum SportGamePress {
+@@ -199,12 +199,20 @@ package enum SportGamePress {
      private static func choose(from browse: BrowseModel, app: AppModel,
                                 _ rule: @escaping ([Recording]) -> SportCardRules.Select) -> Task<Void, Never> {
          Task {

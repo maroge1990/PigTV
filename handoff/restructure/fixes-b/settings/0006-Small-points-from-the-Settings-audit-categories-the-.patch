@@ -1,4 +1,4 @@
-From b50fccd6ad0011977abd81851ee7c3fd2b94c30c Mon Sep 17 00:00:00 2001
+From 99b58147b803c2fe7d7165b1b0d3179f742e423a Mon Sep 17 00:00:00 2001
 From: audit <a@b>
 Date: Fri, 25 Dec 2026 01:27:17 +0000
 Subject: [PATCH 6/8] Small points from the Settings audit: categories, the
@@ -24,10 +24,10 @@ Claude-Session: https://claude.ai/code/session_01PPvgnSSCCvoaqhJ24ZuxBL
  8 files changed, 147 insertions(+), 5 deletions(-)
 
 diff --git a/PigKit/Sources/GuideUI/GuideView.swift b/PigKit/Sources/GuideUI/GuideView.swift
-index 9015491..84e7bae 100644
+index a7fd84e..72c9c58 100644
 --- a/PigKit/Sources/GuideUI/GuideView.swift
 +++ b/PigKit/Sources/GuideUI/GuideView.swift
-@@ -397,6 +397,10 @@ package struct GuideView: View {
+@@ -399,6 +399,10 @@ package struct GuideView: View {
          if state.isStale {
              PigStaleNotice(since: state.staleSince, retry: { await model.retryGuide() }, identifier: "guide.stale")
                  .padding(.horizontal, PigSpacing.l)
@@ -107,7 +107,7 @@ index af092e3..38085b7 100644
          if let server { return (server.position_sec ?? 0, server.watched ?? false) }
          return (local, false)
 diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
-index 4fe7037..ae15d15 100644
+index 4d53907..6f9e4ff 100644
 --- a/PigKit/Sources/PigState/AppModel.swift
 +++ b/PigKit/Sources/PigState/AppModel.swift
 @@ -41,6 +41,9 @@ final package class AppModel: ChangeSuppressing {
@@ -120,7 +120,7 @@ index 4fe7037..ae15d15 100644
      /// C-AB: the categories are as the server last confirmed them (false while a change made here is being saved: the
      /// Guide's stored filter falls back to All only on a confirmed list).
      private(set) package var categoriesSettled = true
-@@ -229,6 +232,12 @@ final package class AppModel: ChangeSuppressing {
+@@ -237,6 +240,12 @@ final package class AppModel: ChangeSuppressing {
          }
      }
  
@@ -133,7 +133,7 @@ index 4fe7037..ae15d15 100644
      /// Where a restore that did not finish goes (pure, `SignInRestoreTests`).
      package enum RestoreOutcome: Equatable {
          /// The Offline screen, which retries every 20 s: the server could not be reached, it answered with a server error
-@@ -585,6 +594,7 @@ final package class AppModel: ChangeSuppressing {
+@@ -597,6 +606,7 @@ final package class AppModel: ChangeSuppressing {
          // The Top Shelf stays as it was, as at a launch 401 (Sign out clears it).
          clearSession(clearingTopShelf: false)
          canRestore = true
@@ -141,7 +141,7 @@ index 4fe7037..ae15d15 100644
          noteSignInFailure(PigTVError.unauthorised, words: .saved, retry: .saved)
      }
  
-@@ -611,6 +621,7 @@ final package class AppModel: ChangeSuppressing {
+@@ -624,6 +634,7 @@ final package class AppModel: ChangeSuppressing {
          categories = []
          hiddenCategories = []
          categoriesLoaded = false
@@ -149,7 +149,7 @@ index 4fe7037..ae15d15 100644
          categoriesSettled = true
          categoriesReading = false
          categoriesReadAt = nil
-@@ -640,16 +651,25 @@ final package class AppModel: ChangeSuppressing {
+@@ -653,16 +664,25 @@ final package class AppModel: ChangeSuppressing {
              categoriesReadAt = Date()
          } catch {
              guard !Task.isCancelled, self.client === client, !UserMessage.isCancellation(error) else { return }
@@ -244,10 +244,10 @@ index 82bc8ae..3ff1b3d 100644
          case .password?: return { Task { await model.login() } }
          case .pairing?: return { model.startPairing() }
 diff --git a/PigTVTests/SignInRestoreTests.swift b/PigTVTests/SignInRestoreTests.swift
-index 3eb557b..b333424 100644
+index 6f524b4..e1ff80a 100644
 --- a/PigTVTests/SignInRestoreTests.swift
 +++ b/PigTVTests/SignInRestoreTests.swift
-@@ -419,6 +419,86 @@ final class SignInRestoreTests: XCTestCase {
+@@ -456,6 +456,86 @@ final class SignInRestoreTests: XCTestCase {
          XCTAssertNil(model.signInError, "never on a fresh sign-in form after Sign out")
      }
  

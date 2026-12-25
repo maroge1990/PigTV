@@ -1,4 +1,4 @@
-From 8af900e190c7efc512c532dc0b590a77b402447a Mon Sep 17 00:00:00 2001
+From e12c6dc8a004ba8211af70750a4721a61d6606bb Mon Sep 17 00:00:00 2001
 From: audit <a@b>
 Date: Fri, 25 Dec 2026 04:54:33 +0000
 Subject: [PATCH 7/8] Sign out keeps the downloads; Settings can delete another
@@ -21,10 +21,10 @@ Claude-Session: https://claude.ai/code/session_01PPvgnSSCCvoaqhJ24ZuxBL
  .../RecordingsCore/RecordingDownloads.swift   | 413 ++++++++++----
  .../RecordingsUI/RecordingDownloadsView.swift |   2 +-
  PigKit/Sources/SettingsUI/SettingsView.swift  | 107 ++++
- PigTVTests/RecordingDownloadsTests.swift      | 524 +++++++++++++-----
+ PigTVTests/RecordingDownloadsTests.swift      | 528 +++++++++++++-----
  PigTVTests/SettingsPhoneTests.swift           |  25 +
  docs/ARCHITECTURE.md                          |  11 +-
- 8 files changed, 852 insertions(+), 260 deletions(-)
+ 8 files changed, 856 insertions(+), 260 deletions(-)
 
 diff --git a/PigKit/Package.swift b/PigKit/Package.swift
 index 060d205..500232b 100644
@@ -40,19 +40,19 @@ index 060d205..500232b 100644
  ]
  
 diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
-index ae15d15..4eb0065 100644
+index 6f9e4ff..00a920a 100644
 --- a/PigKit/Sources/PigState/AppModel.swift
 +++ b/PigKit/Sources/PigState/AppModel.swift
-@@ -323,7 +323,7 @@ final package class AppModel: ChangeSuppressing {
+@@ -331,7 +331,7 @@ final package class AppModel: ChangeSuppressing {
          self.browse?.presenter = presenter
          self.user = resolvedUser
          #if os(iOS)
 -        RecordingDownloads.shared.signedIn(candidate, username: resolvedUser.username) // a different account's downloads go
 +        RecordingDownloads.shared.signedIn(candidate, username: resolvedUser.username) // a different account's downloads are not shown
          #endif
+         if pendingAlert != nil { openPendingLink() } // C-AD: only an alert waits for a sign-in by hand
          password = ""
-         pairing = nil
-@@ -485,6 +485,30 @@ final package class AppModel: ChangeSuppressing {
+@@ -494,6 +494,30 @@ final package class AppModel: ChangeSuppressing {
          return APIClient.fingerprint(token: token)
      }
  
@@ -83,8 +83,8 @@ index ae15d15..4eb0065 100644
      /// `chooseServer`: signed out from "Use a different server", so Sign in asks for the server first.
      package func logout(chooseServer: Bool = false) async {
          if let currentPlayback { await endPlayback(currentPlayback) }
-@@ -498,7 +522,7 @@ final package class AppModel: ChangeSuppressing {
-         do {
+@@ -508,7 +532,7 @@ final package class AppModel: ChangeSuppressing {
+             AlertCenter.shared.signedOut() // C-AD: this account's alerts stop on this device
              if let client { try keychain.remove(for: client.address) }
              #if os(iOS)
 -            RecordingDownloads.shared.removeAll() // offline downloads belong to the signed-in account
@@ -93,7 +93,7 @@ index ae15d15..4eb0065 100644
              clearSession()
              if chooseServer { signInAtServer = true }
 diff --git a/PigKit/Sources/RecordingsCore/RecordingDownloads.swift b/PigKit/Sources/RecordingsCore/RecordingDownloads.swift
-index 56f7d1a..8ea6924 100644
+index ef9c85b..d45a8c1 100644
 --- a/PigKit/Sources/RecordingsCore/RecordingDownloads.swift
 +++ b/PigKit/Sources/RecordingsCore/RecordingDownloads.swift
 @@ -9,9 +9,10 @@ import SportCore
@@ -232,7 +232,7 @@ index 56f7d1a..8ea6924 100644
      package func removeEverything() {
          let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
          for name in names { try? FileManager.default.removeItem(at: file(name)) }
-@@ -436,8 +470,15 @@ final package class RecordingDownloads {
+@@ -438,8 +472,15 @@ final package class RecordingDownloads {
      /// only downloads shown, offline only while the saved sign-in is still that one (Codex review of 412, H2).
      private(set) package var owner: String?
      @ObservationIgnored private var ownerCredential: String?
@@ -250,7 +250,7 @@ index 56f7d1a..8ea6924 100644
  
      @ObservationIgnored private let store: RecordingDownloadStore
      @ObservationIgnored private let defaults: UserDefaults
-@@ -456,22 +497,59 @@ final package class RecordingDownloads {
+@@ -458,22 +499,59 @@ final package class RecordingDownloads {
      @ObservationIgnored private var unwritten: [String: String] = [:]
      /// Outcome files written since the last manifest save.
      @ObservationIgnored private var outcomesKept = false
@@ -314,7 +314,7 @@ index 56f7d1a..8ea6924 100644
      }
  
      /// Reads the manifest into `items`, with the outcomes it missed. False (and `manifestUnreadable`) when it is there but
-@@ -483,6 +561,7 @@ final package class RecordingDownloads {
+@@ -485,6 +563,7 @@ final package class RecordingDownloads {
              return false
          }
          manifestUnreadable = false
@@ -322,7 +322,7 @@ index 56f7d1a..8ea6924 100644
          for item in loaded { items[item.id] = item }
          for item in store.savedLeftovers() { leftovers["\(item.id)#\(item.attempt)"] = item } // an earlier launch's
          // Outcomes the manifest missed (a finished, refused or stopped transfer whose manifest save failed: Codex final
-@@ -490,17 +569,19 @@ final package class RecordingDownloads {
+@@ -492,17 +571,19 @@ final package class RecordingDownloads {
          let missed = store.outcomes()
          for outcome in missed where items[outcome.id]?.attempt == outcome.attempt { items[outcome.id] = outcome }
          let removed = store.removals()
@@ -348,7 +348,7 @@ index 56f7d1a..8ea6924 100644
          return true
      }
  
-@@ -509,9 +590,8 @@ final package class RecordingDownloads {
+@@ -511,9 +592,8 @@ final package class RecordingDownloads {
      /// (`adopt`), and becomes the download only if that attempt is still the current one; any other is swept.
      package func retryManifest() {
          guard manifestUnreadable, loadManifest() else { return }
@@ -360,7 +360,7 @@ index 56f7d1a..8ea6924 100644
          guard activated, let session else { return } // activate() matches them once it runs
          session.getAllTasks { [weak self] all in
              guard let self else { return }
-@@ -525,44 +605,42 @@ final package class RecordingDownloads {
+@@ -527,44 +607,42 @@ final package class RecordingDownloads {
      }
  
      @ObservationIgnored package var manifestRetryDelay: Duration = .seconds(5)
@@ -436,7 +436,7 @@ index 56f7d1a..8ea6924 100644
      }
  
      /// Files of removed downloads that could not be deleted yet, by key and attempt (Codex round 13 of #374).
-@@ -583,19 +661,19 @@ final package class RecordingDownloads {
+@@ -585,19 +663,19 @@ final package class RecordingDownloads {
          return leftovers.isEmpty
      }
  
@@ -463,7 +463,7 @@ index 56f7d1a..8ea6924 100644
              }
          }
      }
-@@ -619,7 +697,7 @@ final package class RecordingDownloads {
+@@ -621,7 +699,7 @@ final package class RecordingDownloads {
      package func activate() {
          guard !activated else { return }
          activated = true
@@ -472,7 +472,7 @@ index 56f7d1a..8ea6924 100644
          self.session = session
          session.getAllTasks { [weak self] all in
              guard let self else { return }
-@@ -651,13 +729,17 @@ final package class RecordingDownloads {
+@@ -653,13 +731,17 @@ final package class RecordingDownloads {
          return URLSession(configuration: configuration, delegate: RecordingDownloadDelegate(owner: self), delegateQueue: nil)
      }
  
@@ -493,7 +493,7 @@ index 56f7d1a..8ea6924 100644
          for (key, _, task) in running where theirs(key) { task.cancel() }
          guard !manifestUnreadable else { return } // its transfers, files and outcomes are left as they are
          for (key, attempt, task) in running where !theirs(key) {
-@@ -684,9 +766,8 @@ final package class RecordingDownloads {
+@@ -686,9 +768,8 @@ final package class RecordingDownloads {
      // MARK: Reading
  
      package func list(scope: String) -> [RecordingDownload] {
@@ -505,7 +505,7 @@ index 56f7d1a..8ea6924 100644
          // #645: a recording finished at one address and stopped at another is there: only the finished one is listed.
          return RecordingDownloadRules.ordered(theirs.filter { item in
              item.state != .failed || !theirs.contains { $0.state == .done && RecordingDownloadRules.isSame($0.recording, item.recording) }
-@@ -708,22 +789,22 @@ final package class RecordingDownloads {
+@@ -710,22 +791,22 @@ final package class RecordingDownloads {
      }
  
      package func item(_ recording: Recording, client: APIClient) -> RecordingDownload? {
@@ -535,7 +535,7 @@ index 56f7d1a..8ea6924 100644
      }
  
      /// The media for a finished download whose file is still there.
-@@ -750,19 +831,39 @@ final package class RecordingDownloads {
+@@ -752,19 +833,39 @@ final package class RecordingDownloads {
  
      // MARK: Changing
  
@@ -581,7 +581,7 @@ index 56f7d1a..8ea6924 100644
          cancelOthersTransfers()
      }
  
-@@ -789,11 +890,24 @@ final package class RecordingDownloads {
+@@ -791,11 +892,24 @@ final package class RecordingDownloads {
      /// May this recording's download start (or start again)? Not while it is there or on its way. #645: one that stopped at
      /// this server's other address goes first, as its resume data asks there: it starts again at this one.
      package func mayStart(_ recording: Recording, client: APIClient) -> Bool {
@@ -607,7 +607,7 @@ index 56f7d1a..8ea6924 100644
      /// Starts (or restarts) a download: the server prepares the file, then the transfer runs in the background.
      package func download(_ recording: Recording, client: APIClient) {
          // An unreadable list takes no new download: nothing could be saved, so nothing is asked of the server either.
-@@ -808,9 +922,12 @@ final package class RecordingDownloads {
+@@ -810,9 +924,12 @@ final package class RecordingDownloads {
          }
          activate()
          guard RecordingDownloadRules.canDownload(recording), let scope = Self.scope(client), let session else { return }
@@ -621,7 +621,7 @@ index 56f7d1a..8ea6924 100644
          if let existing = items[key], existing.resumable, let data = store.resumeData(key: key) {
              // Room for the whole file (Codex round 6 of #374): a resume the server cannot honour starts again from zero.
              let left = max(0, existing.expected) + RecordingDownloadRules.committed(Array(items.values), excluding: key)
-@@ -832,6 +949,7 @@ final package class RecordingDownloads {
+@@ -834,6 +951,7 @@ final package class RecordingDownloads {
          if let existing = items[key] { store.remove(existing) } // a failed attempt's leftovers
          let expected = Int64(recording.file_size_bytes ?? 0)
          var item = RecordingDownload(recording: recording, scope: scope, state: .preparing, expected: expected)
@@ -629,7 +629,7 @@ index 56f7d1a..8ea6924 100644
          let others = RecordingDownloadRules.committed(Array(items.values), excluding: key)
          guard RecordingDownloadRules.hasRoom(expected: expected + others, available: store.availableBytes()) else {
              item.state = .failed
-@@ -914,7 +1032,7 @@ final package class RecordingDownloads {
+@@ -916,7 +1034,7 @@ final package class RecordingDownloads {
          unwritten[item.id] = nil
          if !store.remove(current) { // removed, but a file is still there: deleted again until it goes
              keepLeftover(current)
@@ -638,7 +638,7 @@ index 56f7d1a..8ea6924 100644
          }
          return true
      }
-@@ -948,26 +1066,79 @@ final package class RecordingDownloads {
+@@ -950,26 +1068,79 @@ final package class RecordingDownloads {
      /// The Undo toast's words: "Download removed: The Chase".
      nonisolated package static func removedWords(_ item: RecordingDownload) -> String { "Download removed: \(item.recording.title)" }
  
@@ -747,7 +747,7 @@ index ed9c8eb..a0c054c 100644
      static func progress(_ item: RecordingDownload?) -> String {
          guard let item, item.state == .downloading, let fraction = item.fraction else { return "Preparing…" }
 diff --git a/PigKit/Sources/SettingsUI/SettingsView.swift b/PigKit/Sources/SettingsUI/SettingsView.swift
-index be81669..56baaf3 100644
+index a7768d0..0b54feb 100644
 --- a/PigKit/Sources/SettingsUI/SettingsView.swift
 +++ b/PigKit/Sources/SettingsUI/SettingsView.swift
 @@ -7,6 +7,7 @@ import PigShared
@@ -758,7 +758,7 @@ index be81669..56baaf3 100644
  import SportCore
  import SportUI
  
-@@ -825,6 +826,9 @@ struct SettingsAccountPage: View {
+@@ -837,6 +838,9 @@ struct SettingsAccountPage: View {
          SettingsPageBody(title: "Account", showsTitle: showsTitle) {
              #if os(iOS)
              if PadIdiom.isPad { padAccount } else { accountRows }
@@ -768,7 +768,7 @@ index be81669..56baaf3 100644
              #else
              accountRows
              #endif
-@@ -997,6 +1001,12 @@ struct SettingsAccountPage: View {
+@@ -1009,6 +1013,12 @@ struct SettingsAccountPage: View {
                   : "You will need to pair or sign in again on this device.")
                  .font(SettingsType.confirmBody).foregroundStyle(Color.pigSecondary)
                  .fixedSize(horizontal: false, vertical: true)
@@ -781,7 +781,7 @@ index be81669..56baaf3 100644
              HStack(spacing: PigSpacing.s) {
                  confirmButtons(reason)
              }
-@@ -1019,6 +1029,103 @@ struct SettingsAccountPage: View {
+@@ -1031,6 +1041,103 @@ struct SettingsAccountPage: View {
      }
  }
  
@@ -886,7 +886,7 @@ index be81669..56baaf3 100644
  // explanation. #405: the app's switch (`PigSwitch`), never "On"/"Off" words: on
  // the TV a surface row (Select flips it), on touch the whole row is tapped.
 diff --git a/PigTVTests/RecordingDownloadsTests.swift b/PigTVTests/RecordingDownloadsTests.swift
-index b44ca0a..88a1220 100644
+index b44ca0a..338308d 100644
 --- a/PigTVTests/RecordingDownloadsTests.swift
 +++ b/PigTVTests/RecordingDownloadsTests.swift
 @@ -25,6 +25,14 @@ final class RecordingDownloadsTests: XCTestCase {
@@ -1159,7 +1159,7 @@ index b44ca0a..88a1220 100644
      }
  
      /// Finished at one address, stopped at the other: the list has the finished one only, and nothing starts again.
-@@ -430,20 +570,163 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -430,20 +570,167 @@ final class RecordingDownloadsTests: XCTestCase {
          XCTAssertFalse(model.mayStart(try recording(1), client: tailnet))
      }
  
@@ -1219,12 +1219,16 @@ index b44ca0a..88a1220 100644
 +        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.hasSuffix(".resume") })
 +        XCTAssertEqual(store.load().map(\.state), [.failed, .failed, .failed], "saved")
 +        XCTAssertFalse(store.load().contains(where: \.resumable))
-+        // Its finish arrives late: nothing is kept.
++        // Its finish arrives late: nothing is kept, and no alert says it finished (C-AD).
++        model.onFinished = { XCTFail("told of \($0)") }
 +        let landed = FileManager.default.temporaryDirectory.appendingPathComponent("landed-\(UUID().uuidString)")
 +        try Data([2]).write(to: landed)
 +        model.adopt(landed, key: running.id, attempt: "now")
 +        XCTAssertEqual(model.items[running.id]?.state, .failed)
-+        XCTAssertNil(store.size(RecordingDownloadRules.fileName(key: running.id, attempt: "now")))
++        let name = RecordingDownloadRules.fileName(key: running.id, attempt: "now")
++        XCTAssertNil(store.size(name))
++        model.finished(running.id, attempt: "now", name: name, size: 1)
++        XCTAssertEqual(model.items[running.id]?.state, .failed, "nobody is signed in: not theirs to finish")
 +        model.signedIn(home, username: "viewer")
 +        XCTAssertEqual(model.item(try recording(2), client: home)?.problem, "The download was interrupted. Try again.")
 +        XCTAssertTrue(model.mayStart(try recording(1), client: home))
@@ -1331,7 +1335,7 @@ index b44ca0a..88a1220 100644
      }
  
      /// A transfer on its way carries on for the same server, and stops (its entry kept) where the server is not known.
-@@ -454,7 +737,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -454,7 +741,7 @@ final class RecordingDownloadsTests: XCTestCase {
              var item = RecordingDownload(recording: try recording(1), scope: scope, state: .downloading)
              item.attempt = "now"
              store.save([item])
@@ -1340,7 +1344,7 @@ index b44ca0a..88a1220 100644
              let home = try client(atHome, server: known ? "one" : nil)
              model.signedIn(home, username: "viewer")
              let task = URLSession.shared.downloadTask(with: try XCTUnwrap(URL(string: "https://example.invalid/media.mp4")))
-@@ -479,7 +762,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -479,7 +766,7 @@ final class RecordingDownloadsTests: XCTestCase {
          item.resumable = true
          store.save([item])
          store.saveResumeData(Data([9]), key: item.id)
@@ -1349,7 +1353,7 @@ index b44ca0a..88a1220 100644
          let home = try client(atHome, server: "one")
          model.signedIn(home, username: "viewer")
          XCTAssertTrue(model.mayStart(try recording(1), client: home))
-@@ -499,7 +782,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -499,7 +786,7 @@ final class RecordingDownloadsTests: XCTestCase {
          var item = RecordingDownload(recording: try recording(1), scope: scope, state: .downloading, expected: 100)
          item.attempt = "new"
          store.save([item])
@@ -1358,7 +1362,7 @@ index b44ca0a..88a1220 100644
          let model = RecordingDownloads(store: store, defaults: defaults)
          store.saveResumeData(Data([9]), key: item.id)
  
-@@ -523,8 +806,8 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -523,8 +810,8 @@ final class RecordingDownloadsTests: XCTestCase {
          XCTAssertEqual(model.items[item.id]?.fileName, newName)
          XCTAssertNil(store.resumeData(key: item.id))
  
@@ -1369,7 +1373,7 @@ index b44ca0a..88a1220 100644
          let lateName = RecordingDownloadRules.fileName(key: item.id, attempt: "late")
          store.prepare()
          try Data([3]).write(to: store.file(lateName))
-@@ -541,7 +824,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -541,7 +828,7 @@ final class RecordingDownloadsTests: XCTestCase {
          var item = RecordingDownload(recording: try recording(1), scope: scope, state: .downloading)
          item.attempt = "now"
          store.save([item])
@@ -1378,7 +1382,7 @@ index b44ca0a..88a1220 100644
          let model = RecordingDownloads(store: store, defaults: defaults)
          let tmp = FileManager.default.temporaryDirectory
          let late = tmp.appendingPathComponent("late-\(UUID().uuidString)")
-@@ -566,7 +849,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -566,7 +853,7 @@ final class RecordingDownloadsTests: XCTestCase {
      /// Codex review of 412 (M3): the session can finish delivering before iOS hands over its completion handler (it is
      /// reconnected at launch): the handler is then called as soon as it comes, else once the events are handled.
      func testBackgroundCompletionIsCalledOnceTheEventsAreHandled() throws {
@@ -1387,7 +1391,7 @@ index b44ca0a..88a1220 100644
          let model = RecordingDownloads(store: RecordingDownloadStore(folder: folder), defaults: defaults)
          var calls = 0
          model.eventsFinished()
-@@ -591,7 +874,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -591,7 +878,7 @@ final class RecordingDownloadsTests: XCTestCase {
              var item = RecordingDownload(recording: try recording(1), scope: scope, state: .downloading, expected: 100)
              item.attempt = "now"
              XCTAssertTrue(store.save([item]))
@@ -1396,7 +1400,7 @@ index b44ca0a..88a1220 100644
              model.commitRetryDelay = .milliseconds(1)
              let saved = try blockManifest(folder)
  
-@@ -605,7 +888,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -605,7 +892,7 @@ final class RecordingDownloadsTests: XCTestCase {
  
              // Relaunch: the old manifest (still "downloading") is back; the refusal's words win, then the manifest has them.
              try unblockManifest(folder, saved)
@@ -1405,7 +1409,7 @@ index b44ca0a..88a1220 100644
              XCTAssertEqual(relaunched.items[item.id]?.state, .failed)
              XCTAssertEqual(relaunched.items[item.id]?.problem, RecordingDownloadRules.problem(status: 403))
              XCTAssertEqual(store.load().first?.problem, RecordingDownloadRules.problem(status: 403), "folded into the manifest")
-@@ -621,7 +904,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -621,7 +908,7 @@ final class RecordingDownloadsTests: XCTestCase {
          var item = RecordingDownload(recording: try recording(1), scope: scope, state: .downloading)
          item.attempt = "now"
          XCTAssertTrue(store.save([item]))
@@ -1414,7 +1418,7 @@ index b44ca0a..88a1220 100644
          model.commitRetryDelay = .milliseconds(200)
          let saved = try blockManifest(folder)
          try Data([1]).write(to: store.outcomesFolder) // the outcome folder's name taken by a file
-@@ -640,7 +923,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -640,7 +927,7 @@ final class RecordingDownloadsTests: XCTestCase {
          second.attempt = "two"
          second.state = .downloading
          XCTAssertTrue(store.save([second]))
@@ -1423,7 +1427,7 @@ index b44ca0a..88a1220 100644
          stuck.commitRetryDelay = .milliseconds(1)
          _ = try blockManifest(folder)
          var stuckCalls = 0
-@@ -658,7 +941,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -658,7 +945,7 @@ final class RecordingDownloadsTests: XCTestCase {
          var item = RecordingDownload(recording: try recording(1), scope: scope, state: .downloading)
          item.attempt = "now"
          XCTAssertTrue(store.save([item]))
@@ -1432,7 +1436,7 @@ index b44ca0a..88a1220 100644
          model.commitRetryDelay = .milliseconds(200)
          let saved = try blockManifest(folder)
          try Data([1]).write(to: store.outcomesFolder) // the outcome folder's name taken by a file
-@@ -672,7 +955,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -672,7 +959,7 @@ final class RecordingDownloadsTests: XCTestCase {
          XCTAssertEqual(calls, 1, "told once the outcome's own file held")
          XCTAssertEqual(store.outcomes().first?.problem, RecordingDownloadRules.problem(status: 403))
          try unblockManifest(folder, saved)
@@ -1441,7 +1445,7 @@ index b44ca0a..88a1220 100644
          XCTAssertEqual(relaunched.items[item.id]?.problem, RecordingDownloadRules.problem(status: 403))
      }
  
-@@ -684,7 +967,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -684,7 +971,7 @@ final class RecordingDownloadsTests: XCTestCase {
          var item = RecordingDownload(recording: try recording(1), scope: scope, state: .downloading)
          item.attempt = "now"
          XCTAssertTrue(store.save([item]))
@@ -1450,7 +1454,7 @@ index b44ca0a..88a1220 100644
          let saved = try blockManifest(folder)
          let landed = FileManager.default.temporaryDirectory.appendingPathComponent("landed-\(UUID().uuidString)")
          try Data([2, 2, 2]).write(to: landed)
-@@ -695,7 +978,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -695,7 +982,7 @@ final class RecordingDownloadsTests: XCTestCase {
          model.remove(done)
          XCTAssertFalse(FileManager.default.fileExists(atPath: media.path), "the file went")
          try unblockManifest(folder, saved)
@@ -1459,7 +1463,7 @@ index b44ca0a..88a1220 100644
          XCTAssertNil(relaunched.items[item.id], "not brought back")
          XCTAssertTrue(store.load().isEmpty, "and the manifest says so")
      }
-@@ -711,7 +994,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -711,7 +998,7 @@ final class RecordingDownloadsTests: XCTestCase {
          _ = try store.adopt(source, name: name)
          item.fileName = name
          XCTAssertTrue(store.save([item]))
@@ -1468,7 +1472,7 @@ index b44ca0a..88a1220 100644
          let saved = try blockManifest(folder)
          try Data([1]).write(to: store.outcomesFolder) // the record's folder name taken by a file
          XCTAssertFalse(model.remove(item))
-@@ -720,7 +1003,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -720,7 +1007,7 @@ final class RecordingDownloadsTests: XCTestCase {
          XCTAssertTrue(FileManager.default.fileExists(atPath: store.file(name).path), "its file is kept")
          try FileManager.default.removeItem(at: store.outcomesFolder)
          try unblockManifest(folder, saved)
@@ -1477,7 +1481,7 @@ index b44ca0a..88a1220 100644
          XCTAssertEqual(relaunched.items[item.id]?.state, .done, "and it plays after a relaunch")
      }
  
-@@ -760,7 +1043,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -760,7 +1047,7 @@ final class RecordingDownloadsTests: XCTestCase {
      /// Codex round 6 of #374: each send settles only its own revision: an older send that lands after a newer save never
      /// clears it, and a newer send that fails leaves it waiting.
      func testAnOlderSendNeverSettlesANewerPosition() throws {
@@ -1486,7 +1490,7 @@ index b44ca0a..88a1220 100644
          let key = "pigtv.resume.ab.7"
          let b = try XCTUnwrap(RecordingResume.beginSend(10, resumeKey: key, keep: true, defaults: defaults))
          let c = try XCTUnwrap(RecordingResume.beginSend(20, resumeKey: key, keep: true, defaults: defaults))
-@@ -789,7 +1072,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -789,7 +1076,7 @@ final class RecordingDownloadsTests: XCTestCase {
      }
  
      /// Codex round 7 of #374: a manifest that is there but cannot be read deletes nothing: no file is swept, nothing is
@@ -1495,7 +1499,7 @@ index b44ca0a..88a1220 100644
      func testAnUnreadableManifestDeletesNothing() throws {
          let store = RecordingDownloadStore(folder: folder)
          let scope = RecordingDownloadRules.scope(address: address, accountID: 1)
-@@ -803,21 +1086,40 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -803,21 +1090,40 @@ final class RecordingDownloadsTests: XCTestCase {
          let manifest = folder.appendingPathComponent("manifest.json")
          let garbage = Data("{not json".utf8)
          try garbage.write(to: manifest)
@@ -1543,7 +1547,7 @@ index b44ca0a..88a1220 100644
      }
  
      /// Codex round 10 of #374: a transfer that finishes while the manifest cannot be read is kept under its attempt's own
-@@ -831,7 +1133,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -831,7 +1137,7 @@ final class RecordingDownloadsTests: XCTestCase {
          let manifest = folder.appendingPathComponent("manifest.json")
          let good = try Data(contentsOf: manifest)
          try Data("{not json".utf8).write(to: manifest) // a read fails once
@@ -1552,7 +1556,7 @@ index b44ca0a..88a1220 100644
          XCTAssertTrue(model.manifestUnreadable)
          let tmp = FileManager.default.temporaryDirectory
          let landed = tmp.appendingPathComponent("landed-\(UUID().uuidString)")
-@@ -858,8 +1160,8 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -858,8 +1164,8 @@ final class RecordingDownloadsTests: XCTestCase {
      }
  
      /// Codex sign-off of round 10 of #374: another account signed in while the list could not be read; once it reads, the
@@ -1563,7 +1567,7 @@ index b44ca0a..88a1220 100644
          let store = RecordingDownloadStore(folder: folder)
          var item = RecordingDownload(recording: try recording(1), scope: RecordingDownloadRules.scope(address: address, accountID: 1),
                                       state: .downloading)
-@@ -877,57 +1179,20 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -877,57 +1183,20 @@ final class RecordingDownloadsTests: XCTestCase {
          try good.write(to: manifest)
          model.retryManifest()
          model.reattach([])
@@ -1628,7 +1632,7 @@ index b44ca0a..88a1220 100644
          let defaults = try XCTUnwrap(UserDefaults(suiteName: "downloads-\(UUID().uuidString)"))
          defaults.set(RecordingDownloadRules.scope(address: address, accountID: 2), forKey: RecordingDownloads.ownerKey)
          try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path) // nothing can be written
-@@ -938,17 +1203,16 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -938,17 +1207,16 @@ final class RecordingDownloadsTests: XCTestCase {
          let relaunched = RecordingDownloads(store: store, defaults: defaults)
          relaunched.manifestRetryDelay = .milliseconds(100)
          relaunched.reattach([])
@@ -1651,7 +1655,7 @@ index b44ca0a..88a1220 100644
      func testAnAccountSwitchStopsTheOtherAccountsTransferEvenWhenNothingCanBeWritten() throws {
          let store = RecordingDownloadStore(folder: folder)
          var item = RecordingDownload(recording: try recording(1), scope: RecordingDownloadRules.scope(address: address, accountID: 1),
-@@ -963,12 +1227,12 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -963,12 +1231,12 @@ final class RecordingDownloadsTests: XCTestCase {
          XCTAssertEqual(model.items[item.id]?.state, .downloading)
  
          try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
@@ -1666,7 +1670,7 @@ index b44ca0a..88a1220 100644
      }
  
      /// Codex round 13 of #374: a removal saved in its own record while the download's file cannot be deleted yet; the file
-@@ -983,7 +1247,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -983,7 +1251,7 @@ final class RecordingDownloadsTests: XCTestCase {
          item.fileName = name
          try Data([2, 2, 2]).write(to: store.file(name))
          XCTAssertTrue(store.save([item]))
@@ -1675,7 +1679,7 @@ index b44ca0a..88a1220 100644
          model.manifestRetryDelay = .milliseconds(100)
          try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path) // the sibling stays writable
          defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
-@@ -1026,7 +1290,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -1026,7 +1294,7 @@ final class RecordingDownloadsTests: XCTestCase {
          XCTAssertTrue(store.saveRemoval(key: item.id, attempt: "now")) // saved before the app was killed
          try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
          defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
@@ -1684,7 +1688,7 @@ index b44ca0a..88a1220 100644
          model.manifestRetryDelay = .milliseconds(100)
          XCTAssertNil(model.items[item.id])
          XCTAssertTrue(FileManager.default.fileExists(atPath: store.file(name).path))
-@@ -1049,7 +1313,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -1049,7 +1317,7 @@ final class RecordingDownloadsTests: XCTestCase {
          try Data([1]).write(to: store.outcomesFolder)
          defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
          model.signedIn(APIClient(address: address, token: "t", accountID: 2))
@@ -1693,7 +1697,7 @@ index b44ca0a..88a1220 100644
          model.signedIn(APIClient(address: address, token: "t", accountID: 1))
          XCTAssertEqual(model.items[item.id]?.state, .failed, "not stuck in Preparing: it can be downloaded again")
      }
-@@ -1069,7 +1333,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -1069,7 +1337,7 @@ final class RecordingDownloadsTests: XCTestCase {
          XCTAssertTrue(store.saveRemoval(key: item.id, attempt: "now"))
          try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
          defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
@@ -1702,7 +1706,7 @@ index b44ca0a..88a1220 100644
          do { _ = RecordingDownloads(store: store, defaults: defaults) } // replayed, file still there, then killed
          // The manifest save held (it no longer names the download, and the removal record went): only the leftover record
          // knows the file is still to delete.
-@@ -1124,7 +1388,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -1124,7 +1392,7 @@ final class RecordingDownloadsTests: XCTestCase {
          let store = RecordingDownloadStore(folder: folder)
          store.prepare()
          try Data("{not json".utf8).write(to: folder.appendingPathComponent("manifest.json"))
@@ -1711,7 +1715,7 @@ index b44ca0a..88a1220 100644
          let server = try FakePigTVServer()
          defer { server.http.stop() }
          model.download(try recording(1), client: try server.client())
-@@ -1162,7 +1426,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -1162,7 +1430,7 @@ final class RecordingDownloadsTests: XCTestCase {
          var item = RecordingDownload(recording: try recording(1), scope: scope, state: .downloading, expected: 4_000_000_000)
          item.attempt = "now"
          XCTAssertTrue(store.save([item]))
@@ -1720,7 +1724,7 @@ index b44ca0a..88a1220 100644
          model.stopped(item.id, attempt: "now", error: URLError(.cancelled), resumeData: nil)
          XCTAssertEqual(model.items[item.id]?.state, .failed)
          XCTAssertEqual(RecordingDownloadRules.committed(Array(model.items.values), excluding: "other"), 0, "its room given back")
-@@ -1253,7 +1517,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -1253,7 +1521,7 @@ final class RecordingDownloadsTests: XCTestCase {
          old.state = .failed
          old.problem = "old"
          XCTAssertTrue(store.saveOutcome(old))
@@ -1729,7 +1733,7 @@ index b44ca0a..88a1220 100644
          XCTAssertEqual(model.items[item.id]?.attempt, "new")
          XCTAssertNil(model.items[item.id]?.problem)
          XCTAssertTrue(store.outcomes().isEmpty, "cleared once the manifest is saved")
-@@ -1270,7 +1534,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -1270,7 +1538,7 @@ final class RecordingDownloadsTests: XCTestCase {
  
      /// Codex round 4 of #374: a queued offline send whose position a newer save settled meanwhile sends nothing.
      func testAQueuedOfflineSendSettledMeanwhileSendsNothing() async throws {
@@ -1738,7 +1742,7 @@ index b44ca0a..88a1220 100644
          let key = "pigtv.resume.ab.6"
          RecordingResume.setPending(40, resumeKey: key, defaults: defaults)
          let queued = try XCTUnwrap(RecordingResume.pending(key, defaults: defaults))
-@@ -1290,7 +1554,7 @@ final class RecordingDownloadsTests: XCTestCase {
+@@ -1290,7 +1558,7 @@ final class RecordingDownloadsTests: XCTestCase {
      /// Codex final check of 419 (M6): the offline position is its own record with a revision; a send clears only the
      /// revision it sent, never a newer offline save.
      func testAnOfflinePositionIsClearedOnlyByTheRevisionSent() throws {

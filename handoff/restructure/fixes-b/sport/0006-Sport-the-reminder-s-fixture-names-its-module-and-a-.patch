@@ -1,7 +1,7 @@
-From 49fb131227c1d25cba6de9eca160cd658f5e12bc Mon Sep 17 00:00:00 2001
+From 6719c7955e69158f653c2a4c0011d3fb0691d822 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 17:12:40 +0000
-Subject: [PATCH 06/17] Sport: the reminder's fixture names its module, and a
+Subject: [PATCH 06/18] Sport: the reminder's fixture names its module, and a
  test that a cancelled watch never acts for a reminder
 
 Refs maroge1990/PigTV#626

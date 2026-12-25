@@ -1,0 +1,83 @@
+From a3695d19a71619f9770c70ca5a1b7d4230e78a37 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 09:51:56 +0000
+Subject: [PATCH 2/2] shared: a finished download is announced only while the
+ account with alerts on is signed in
+
+Refs maroge1990/PigTV#487
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVUDpyVMLczwKtYhur
+---
+ PigKit/Sources/PigState/AlertCenter.swift |  6 +++++-
+ PigTVTests/AlertTests.swift               | 16 ++++++++++++++++
+ 2 files changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/PigKit/Sources/PigState/AlertCenter.swift b/PigKit/Sources/PigState/AlertCenter.swift
+index 5d40d08..8563b5e 100644
+--- a/PigKit/Sources/PigState/AlertCenter.swift
++++ b/PigKit/Sources/PigState/AlertCenter.swift
+@@ -44,6 +44,8 @@ final package class AlertCenter {
+     package static let registeredKey = "pigtv.alerts.registered"
+     /// The number of the last write of this device's registration; the server refuses an older one than it has seen.
+     package static let numberKey = "pigtv.alerts.number"
++    /// Whose sign-in this device holds (none after a sign-out), for what happens before the session is restored.
++    package static let sessionKey = "pigtv.alerts.session"
+ 
+     /// The account's switches, from the server. Nil until read (or the server can't send any).
+     private(set) package var settings: AlertSettings?
+@@ -151,6 +153,7 @@ final package class AlertCenter {
+         if client !== self.client { newSession() }
+         self.client = client
+         owner = client.accountID.map { Self.scope(server: client.address.url, account: $0) }
++        defaults.set(owner, forKey: Self.sessionKey)
+         message = nil
+         // Another account or server than the one that switched alerts on: that registration ends here.
+         if system.supported, let held = defaults.string(forKey: Self.ownerKey), held != owner, retire() != nil {
+@@ -209,6 +212,7 @@ final package class AlertCenter {
+         }
+         self.client = nil
+         owner = nil
++        defaults.removeObject(forKey: Self.sessionKey)
+         token = nil
+         deviceOn = false
+         message = nil
+@@ -428,7 +432,7 @@ final package class AlertCenter {
+     /// A download finished. Nothing of the recording is named: a title can give a result away on a locked screen.
+     package func downloadFinished(_ key: String, inFront: Bool) {
+         guard system.supported, !inFront, downloadsOn, let held = defaults.string(forKey: Self.ownerKey),
+-              owner == nil || owner == held else { return }
++              defaults.string(forKey: Self.sessionKey) == held else { return }
+         system.post(id: "download:\(key)", title: "Download finished", body: "It’s ready to watch offline.",
+                     kind: "downloadFinished")
+     }
+diff --git a/PigTVTests/AlertTests.swift b/PigTVTests/AlertTests.swift
+index 47d466a..9ffe525 100644
+--- a/PigTVTests/AlertTests.swift
++++ b/PigTVTests/AlertTests.swift
+@@ -61,6 +61,22 @@ final class AlertTests: XCTestCase {
+         XCTAssertTrue(try SourceFiles.text("ContentView.swift").contains(".closesForOutsidePlay { offlineDownloads = nil }"))
+     }
+ 
++    func testADownloadAfterSigningOutIsNotToldButOneBeforeTheSessionIsBackIs() async throws {
++        let server = try server()
++        defer { server.stop() }
++        let system = FakeSystem()
++        let store = defaults()
++        let center = AlertCenter(system: system, defaults: store)
++        await center.signedIn(try client(server))
++        await center.setDevice(on: true)
++        AlertCenter(system: system, defaults: store).downloadFinished("a", inFront: false) // woken for the download
++        XCTAssertEqual(system.posted.count, 1)
++        center.signedOut()
++        center.downloadFinished("b", inFront: false)
++        AlertCenter(system: system, defaults: store).downloadFinished("c", inFront: false)
++        XCTAssertEqual(system.posted.count, 1)
++    }
++
+     func testAPayloadIsRead() {
+         let userInfo: [AnyHashable: Any] = ["pigtv": ["kind": "gameStarting", "gameId": "afl:1+2", "to": "abc"]]
+         let tap = AlertTap(userInfo: userInfo, action: .record)
+-- 
+2.43.0
+

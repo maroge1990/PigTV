@@ -1,7 +1,7 @@
-From 581db71e58afa3e19b88baf37d9b47f4405eb72b Mon Sep 17 00:00:00 2001
+From b5543c182a8acc6f3f4efb461000b1911abed282 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 16:54:15 +0000
-Subject: [PATCH 02/17] Sport: "Remind me" asks when the game starts, with a
+Subject: [PATCH 02/18] Sport: "Remind me" asks when the game starts, with a
  Watch button
 
 Mark, 24 Dec: "Ask first". It played the game over whatever was on, a recording or another game included, and at once when
@@ -30,7 +30,7 @@ Claude-Session: https://claude.ai/code/session_01PPvgnVi6Fd3uJXCQXi552t
  create mode 100644 PigTVUITests/WatchReminderUITests.swift
 
 diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
-index 5d0d827..640af52 100644
+index 1510a9d..7862db6 100644
 --- a/PigKit/Sources/PigKit/ContentView.swift
 +++ b/PigKit/Sources/PigKit/ContentView.swift
 @@ -48,6 +48,7 @@ struct ContentView: View {
@@ -191,7 +191,7 @@ index 0000000..004ed2f
 +}
 +#endif
 diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
-index c6f618e..9aab621 100644
+index f1eaf86..ac19dc7 100644
 --- a/PigKit/Sources/PigState/AppModel.swift
 +++ b/PigKit/Sources/PigState/AppModel.swift
 @@ -139,6 +139,9 @@ final package class AppModel: ChangeSuppressing {
@@ -204,7 +204,7 @@ index c6f618e..9aab621 100644
  
      /// R11: predictive channel warming (the policy lives in `ChannelWarmer`).
      @ObservationIgnored private(set) lazy package var warmer = ChannelWarmer { [weak self] target in await self?.sendWarm(target) ?? false }
-@@ -1111,7 +1114,7 @@ final package class AppModel: ChangeSuppressing {
+@@ -1133,7 +1136,7 @@ final package class AppModel: ChangeSuppressing {
          #if os(tvOS)
          let before = currentPlayback // the step-down goes only on the play made below
          #endif
@@ -213,7 +213,7 @@ index c6f618e..9aab621 100644
          // 1.10.0 (Codex): the game and list the switch leaves, for the iPad's Last channel.
          if let shownPlayback, shownPlayback.channel.id != chosen.id {
              leavingContext = PlayContext(channelID: shownPlayback.channel.id, sportPlay: sportPlay, zapList: zapList)
-@@ -1208,27 +1211,75 @@ final package class AppModel: ChangeSuppressing {
+@@ -1230,27 +1233,75 @@ final package class AppModel: ChangeSuppressing {
              playSportEvent(event, channel: chosen)
              return
          }
@@ -297,7 +297,7 @@ index c6f618e..9aab621 100644
      }
  
      /// `reportingFailure` false (#54, a refused session's teardown): a release the server did not confirm is not shown.
-@@ -1518,7 +1569,7 @@ nonisolated package struct FeedAiring: Equatable, Sendable {
+@@ -1543,7 +1594,7 @@ nonisolated package struct FeedAiring: Equatable, Sendable {
      package let end: Date
  }
  
@@ -306,7 +306,7 @@ index c6f618e..9aab621 100644
  nonisolated package struct PendingWatch: Equatable, Sendable {
      package let eventID: String
      package let title: String
-@@ -1526,6 +1577,17 @@ nonisolated package struct PendingWatch: Equatable, Sendable {
+@@ -1551,6 +1602,17 @@ nonisolated package struct PendingWatch: Equatable, Sendable {
      package let at: Date
  }
  
@@ -325,20 +325,22 @@ index c6f618e..9aab621 100644
  nonisolated package struct OfflineNotice: Equatable, Sendable {
      package let title: String
 diff --git a/PigKit/Sources/SportUI/SportGameCard.swift b/PigKit/Sources/SportUI/SportGameCard.swift
-index 4291403..b9d6bbc 100644
+index a0aa334..e9e97c8 100644
 --- a/PigKit/Sources/SportUI/SportGameCard.swift
 +++ b/PigKit/Sources/SportUI/SportGameCard.swift
-@@ -30,8 +30,8 @@ final package class SportRecordFlow: ObservableObject {
+@@ -30,10 +30,10 @@ final package class SportRecordFlow: ObservableObject {
          app?.recordWhenListed(game, team: team, presenter: presenter)
      }
  
 -    /// #345: the hold menu's Remind me: watch the preferred channel when it starts.
--    package func remind(_ event: SportEvent) { app?.watchWhenStarts(event, now: Date()) }
 +    /// #345: the hold menu's Remind me: asks whether to watch the preferred channel when it starts (PigTV#626).
-+    package func remind(_ event: SportEvent) { app?.remindWhenStarts(event, now: Date()) }
+     package func remind(_ event: SportEvent, card: String? = nil) {
+         app?.tellServer(reminder: event, on: true, card: card) // C-AD: asked for by name, so the server keeps it too
+-        app?.watchWhenStarts(event, now: Date())
++        app?.remindWhenStarts(event, now: Date())
+     }
  
      /// The menu's RECORD items for a card: the same items as the Guide's (`ProgrammeMenu`), for its best channel.
-     /// `team`: the follow the menu is for (#49), so "Record every <team> game" is that team's.
 diff --git a/PigTVTests/WatchReminderTests.swift b/PigTVTests/WatchReminderTests.swift
 new file mode 100644
 index 0000000..7677f74
@@ -587,10 +589,10 @@ index a969742..659f877 100644
   }
  }
 diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
-index 35034ce..b004805 100644
+index 4c0824a..d0119ff 100644
 --- a/docs/ARCHITECTURE.md
 +++ b/docs/ARCHITECTURE.md
-@@ -604,7 +604,8 @@ controls are not used for live play.
+@@ -608,7 +608,8 @@ controls are not used for live play.
    which is the coverage after the game; else a partial one, the longest; always from the beginning, no Resume
    question), else nothing; a finished F1 session likewise (never a channel still airing after it). A session card's word says the same ("Watch", "Record" or nothing). The
    hold menu (`SportCardMenu`): live → Watch another channel (the channel picker, when more than one channel name is on

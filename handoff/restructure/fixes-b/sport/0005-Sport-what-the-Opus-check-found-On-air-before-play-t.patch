@@ -1,7 +1,7 @@
-From 3244849223254fd2a100f12c736f04779fcce586 Mon Sep 17 00:00:00 2001
+From 0ef5ca305222b539f982cb8004d362c56116a733 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 17:12:40 +0000
-Subject: [PATCH 05/17] Sport: what the Opus check found: "On air" before play
+Subject: [PATCH 05/18] Sport: what the Opus check found: "On air" before play
  too with no scores feed, and Coming up never spoken as live
 
 Refs maroge1990/PigTV#621

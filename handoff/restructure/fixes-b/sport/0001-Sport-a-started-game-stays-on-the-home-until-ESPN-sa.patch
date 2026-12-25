@@ -1,7 +1,7 @@
-From 98fee19ec4f8c3c2fa7addf13b4f9204095012ef Mon Sep 17 00:00:00 2001
+From 4a14a91192bb729217717fbfc47b9ccf69dff992 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 16:51:58 +0000
-Subject: [PATCH 01/17] Sport: a started game stays on the home until ESPN says
+Subject: [PATCH 01/18] Sport: a started game stays on the home until ESPN says
  it is live
 
 From its listed start until ESPN said play had begun (or while ESPN went unread), a game was in neither Live now nor
@@ -403,10 +403,10 @@ index 0000000..05f594f
 +    }
 +}
 diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
-index 2db59da..35034ce 100644
+index 3dcfa9c..4c0824a 100644
 --- a/docs/ARCHITECTURE.md
 +++ b/docs/ARCHITECTURE.md
-@@ -573,7 +573,9 @@ controls are not used for live play.
+@@ -577,7 +577,9 @@ controls are not used for live play.
    a side with no colour takes the league's (plum with no league). Neither side with a colour, a single event (F1, UFC,
    tennis, golf) and a Catch up card keep the league gradient (with the rose tint on a followed game); the line art
    (#424) draws over either. Catch up is built from the shared recordings list; Live now

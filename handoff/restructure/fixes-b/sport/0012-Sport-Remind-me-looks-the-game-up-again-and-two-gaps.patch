@@ -1,7 +1,7 @@
-From 719651d0ab1c8f286d67a4725398fb5a221788b0 Mon Sep 17 00:00:00 2001
+From a3107dbe742e4d468b5afc037007fabce476bfaf Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 01:31:51 +0000
-Subject: [PATCH 12/17] Sport: "Remind me" looks the game up again, and two
+Subject: [PATCH 12/18] Sport: "Remind me" looks the game up again, and two
  gaps in Coming up
 
 - At the start, and on the reminder's Watch, the game is looked up again (the front page's card, else the events):
@@ -24,22 +24,22 @@ Claude-Session: https://claude.ai/code/session_01PPvgnVi6Fd3uJXCQXi552t
  .../Sources/SportCore/SportHomeColumns.swift  |  5 +-
  PigKit/Sources/SportCore/SportHomeRules.swift |  6 +-
  .../Sources/SportCore/SportStartCheck.swift   | 71 ++++++++++++++
- PigKit/Sources/SportUI/SportGameCard.swift    |  9 +-
+ PigKit/Sources/SportUI/SportGameCard.swift    | 13 ++-
  PigKit/Sources/SportUI/SportPages.swift       |  4 +-
  .../Sources/SportUI/SportScheduleViews.swift  |  4 +-
  PigTVTests/SportStartCheckTests.swift         | 92 ++++++++++++++++++
  PigTVTests/SportStartGapTests.swift           | 36 +++++++
  PigTVTests/WatchReminderTests.swift           | 73 +++++++++++++-
  docs/areas/sport.md                           |  4 +-
- 12 files changed, 373 insertions(+), 32 deletions(-)
+ 12 files changed, 375 insertions(+), 34 deletions(-)
  create mode 100644 PigKit/Sources/SportCore/SportStartCheck.swift
  create mode 100644 PigTVTests/SportStartCheckTests.swift
 
 diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
-index 8cf95f4..6a5867f 100644
+index 39c3d3e..c5ed98c 100644
 --- a/PigKit/Sources/PigState/AppModel.swift
 +++ b/PigKit/Sources/PigState/AppModel.swift
-@@ -1200,7 +1200,8 @@ final package class AppModel: ChangeSuppressing {
+@@ -1222,7 +1222,8 @@ final package class AppModel: ChangeSuppressing {
      /// "Watch <channel> when it starts": plays at once when the event starts
      /// within five minutes (or is on), else waits for its start while the
      /// app stays in the foreground (backgrounding or signing out cancels).
@@ -49,7 +49,7 @@ index 8cf95f4..6a5867f 100644
          guard let chosen = channel ?? event.best else { return }
          // Apple 89 (Codex round 2): an airing that has ended is never waited for (it would tune what follows).
          guard SportRows.channelAction(event, on: chosen, now: now) != .ended else { return }
-@@ -1211,22 +1212,29 @@ final package class AppModel: ChangeSuppressing {
+@@ -1233,22 +1234,29 @@ final package class AppModel: ChangeSuppressing {
              playSportEvent(event, channel: chosen)
              return
          }
@@ -86,7 +86,7 @@ index 8cf95f4..6a5867f 100644
              app.askedWatch = asked
              // The question goes with the airing: Watch could no longer play it.
              app.pendingWatchTask = Task { [weak app] in
-@@ -1238,17 +1246,27 @@ final package class AppModel: ChangeSuppressing {
+@@ -1260,17 +1268,27 @@ final package class AppModel: ChangeSuppressing {
      }
  
      /// The question's answer. Watch plays the reminder's channel, only while it airs the game (`WatchOn.play`, checked
@@ -120,7 +120,7 @@ index 8cf95f4..6a5867f 100644
      }
  
      /// #14: a play not started from the page in front: a page may be open when it comes.
-@@ -1260,19 +1278,55 @@ final package class AppModel: ChangeSuppressing {
+@@ -1282,19 +1300,55 @@ final package class AppModel: ChangeSuppressing {
          }
      }
  
@@ -181,7 +181,7 @@ index 8cf95f4..6a5867f 100644
      }
  
      /// Drops a watch or a reminder that is waiting, and a reminder's question on screen.
-@@ -1582,6 +1636,8 @@ nonisolated package struct PendingWatch: Equatable, Sendable {
+@@ -1607,6 +1661,8 @@ nonisolated package struct PendingWatch: Equatable, Sendable {
  nonisolated package struct WatchReminder: Equatable, Sendable {
      package let event: SportEvent
      package let channel: SportEventChannel
@@ -321,19 +321,23 @@ index 0000000..84ae839
 +    }
 +}
 diff --git a/PigKit/Sources/SportUI/SportGameCard.swift b/PigKit/Sources/SportUI/SportGameCard.swift
-index e1bc44f..203f074 100644
+index a206274..bf371ca 100644
 --- a/PigKit/Sources/SportUI/SportGameCard.swift
 +++ b/PigKit/Sources/SportUI/SportGameCard.swift
-@@ -31,7 +31,7 @@ final package class SportRecordFlow: ObservableObject {
+@@ -31,9 +31,9 @@ final package class SportRecordFlow: ObservableObject {
      }
  
      /// #345: the hold menu's Remind me: asks whether to watch the preferred channel when it starts (PigTV#626).
--    package func remind(_ event: SportEvent) { app?.remindWhenStarts(event, now: Date()) }
-+    package func remind(_ event: SportEvent, gameID: String?) { app?.remindWhenStarts(event, gameID: gameID, now: Date()) }
+-    package func remind(_ event: SportEvent, card: String? = nil) {
+-        app?.tellServer(reminder: event, on: true, card: card) // C-AD: asked for by name, so the server keeps it too
+-        app?.remindWhenStarts(event, now: Date())
++    package func remind(_ event: SportEvent, gameID: String?) {
++        app?.tellServer(reminder: event, on: true, card: gameID) // C-AD: asked for by name, so the server keeps it too
++        app?.remindWhenStarts(event, gameID: gameID, now: Date())
+     }
  
      /// The menu's RECORD items for a card: the same items as the Guide's (`ProgrammeMenu`), for its best channel.
-     /// `team`: the follow the menu is for (#49), so "Record every <team> game" is that team's.
-@@ -167,7 +167,10 @@ package enum SportGamePress {
+@@ -170,7 +170,10 @@ package enum SportGamePress {
          case .playRecording, .playRecordingFromStart:
              play(choice, app: app)
          case .none:
@@ -345,11 +349,11 @@ index e1bc44f..203f074 100644
          }
      }
  
-@@ -293,7 +296,7 @@ struct SportCardMenu: View {
+@@ -296,7 +299,7 @@ struct SportCardMenu: View {
                  .accessibilityIdentifier("menu.\(row.id)")
              }
              if hold.remind {
--                PigHoldButton("Remind me") { flow.remind(shown) }
+-                PigHoldButton("Remind me") { flow.remind(shown, card: game?.id ?? card) }
 +                PigHoldButton("Remind me") { flow.remind(shown, gameID: game?.id ?? card) }
                      .accessibilityIdentifier("menu.remind")
              }

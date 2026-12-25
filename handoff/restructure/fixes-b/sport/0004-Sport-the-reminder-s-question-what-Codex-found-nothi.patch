@@ -1,7 +1,7 @@
-From 6c93afa5d78ea218cb0acd748d431ad3c3f464ed Mon Sep 17 00:00:00 2001
+From 367860a8129143097ae8bad38fefed8c870b4a3e Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 17:03:21 +0000
-Subject: [PATCH 04/17] Sport: the reminder's question, what Codex found:
+Subject: [PATCH 04/18] Sport: the reminder's question, what Codex found:
  nothing late or cancelled shows
 
 A cancelled timer or a queued update never acts, and the keys go back only when the question had them. The screen tests ask
@@ -101,10 +101,10 @@ index 004ed2f..5e0aea7 100644
                                          endTime: start + 3 * 3_600_000,
                                          channels: [SportEventChannel(sourceId: row.sourceId, rawID: row.rawID, name: row.name)]))
 diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
-index 9aab621..8cf95f4 100644
+index ac19dc7..39c3d3e 100644
 --- a/PigKit/Sources/PigState/AppModel.swift
 +++ b/PigKit/Sources/PigState/AppModel.swift
-@@ -1231,7 +1231,7 @@ final package class AppModel: ChangeSuppressing {
+@@ -1253,7 +1253,7 @@ final package class AppModel: ChangeSuppressing {
              // The question goes with the airing: Watch could no longer play it.
              app.pendingWatchTask = Task { [weak app] in
                  do { try await Task.sleep(for: .seconds(max(0, asked.ends.timeIntervalSinceNow))) } catch { return }
@@ -113,7 +113,7 @@ index 9aab621..8cf95f4 100644
                  app.cancelPendingWatch()
              }
          }
-@@ -1268,7 +1268,8 @@ final package class AppModel: ChangeSuppressing {
+@@ -1290,7 +1290,8 @@ final package class AppModel: ChangeSuppressing {
          pendingWatchTask = Task { [weak self] in
              let wait = max(0, pending.at.timeIntervalSinceNow)
              do { try await Task.sleep(for: .seconds(wait)) } catch { return }

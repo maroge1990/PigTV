@@ -1,4 +1,4 @@
-From dc9c13535be5d5bba6b627f39b8581639a68b3f2 Mon Sep 17 00:00:00 2001
+From 3289ace8432da97982ea2f6df98faabf67ad4541 Mon Sep 17 00:00:00 2001
 From: audit <a@b>
 Date: Fri, 25 Dec 2026 01:20:53 +0000
 Subject: [PATCH 2/8] A channel is named by its own identity wherever the app
@@ -322,10 +322,10 @@ index 749fe45..045770f 100644
      var body: some View {
          TimelineView(.periodic(from: .now, by: 30)) { context in
 diff --git a/PigKit/Sources/GuideUI/GuideView.swift b/PigKit/Sources/GuideUI/GuideView.swift
-index 58d4425..9015491 100644
+index 6f03e0a..a7fd84e 100644
 --- a/PigKit/Sources/GuideUI/GuideView.swift
 +++ b/PigKit/Sources/GuideUI/GuideView.swift
-@@ -851,7 +851,7 @@ package struct GuideView: View {
+@@ -853,7 +853,7 @@ package struct GuideView: View {
          // D-44 (Apple 110): Search is its own page now; the rows are no longer filtered by channel name.
          let search = ""
          let onlyFavourites = filter == "favourites"
@@ -334,7 +334,7 @@ index 58d4425..9015491 100644
          // C-AB: All leaves the account's hidden categories out (Favourites and a chosen category do not).
          let hidden = app.hiddenCategories
          // Small guides (and the very first rows) are filtered at once; a large
-@@ -859,7 +859,7 @@ package struct GuideView: View {
+@@ -861,7 +861,7 @@ package struct GuideView: View {
          // newer inputs arrived meanwhile.
          if rows.isEmpty || guide.count < GuideRowsInput.offMainThreshold {
              rows = GuideRowFilter.rows(from: guide, categories: categories, search: search,
@@ -343,7 +343,7 @@ index 58d4425..9015491 100644
              rowsWindow = window
              rowsVersion += 1
              return
-@@ -867,7 +867,7 @@ package struct GuideView: View {
+@@ -869,7 +869,7 @@ package struct GuideView: View {
          rowsRefresh = Task { @MainActor in
              let filtered = await Task.detached(priority: .userInitiated) {
                  GuideRowFilter.rows(from: guide, categories: categories, search: search,
@@ -352,7 +352,7 @@ index 58d4425..9015491 100644
              }.value
              guard !Task.isCancelled, lastRowsInput == input else { return }
              rowsRefresh = nil
-@@ -1102,7 +1102,8 @@ package struct GuideView: View {
+@@ -1104,7 +1104,8 @@ package struct GuideView: View {
          case .recordEvery:
              guard let programme = target.programme else { return .stays(error: nil) }
              guard await model.addRule(RuleBody(kind: "series", match: programme.title, sourceId: channel.sourceId,
@@ -363,10 +363,10 @@ index 58d4425..9015491 100644
              }
              return .closes {}
 diff --git a/PigKit/Sources/PigBase/APIClient.swift b/PigKit/Sources/PigBase/APIClient.swift
-index 9e7485a..e85cf62 100644
+index 12af94f..749dd9d 100644
 --- a/PigKit/Sources/PigBase/APIClient.swift
 +++ b/PigKit/Sources/PigBase/APIClient.swift
-@@ -252,6 +252,19 @@ final package class APIClient {
+@@ -255,6 +255,19 @@ final package class APIClient {
                 let code = serverError?.code, ["cancelling", "slotTaken"].contains(code) {
                  throw PigTVError.scheduleRefused(code: code, scheduleId: serverError?.scheduleId)
              }
@@ -494,10 +494,10 @@ index bc725c8..4f6ae7f 100644
 +    }
 +}
 diff --git a/PigKit/Sources/PigBase/Models.swift b/PigKit/Sources/PigBase/Models.swift
-index 8f9f25d..36015a1 100644
+index 1f94dab..63927c6 100644
 --- a/PigKit/Sources/PigBase/Models.swift
 +++ b/PigKit/Sources/PigBase/Models.swift
-@@ -176,7 +176,20 @@ package struct Channel: Decodable, Identifiable, Equatable {
+@@ -178,7 +178,20 @@ package struct Channel: Decodable, Identifiable, Equatable {
      // Durable local key: the reorder-stable identity when the server sends
      // one, else the position-based id. Also equal for every listing of a
      // channel that appears in several categories.
@@ -519,7 +519,7 @@ index 8f9f25d..36015a1 100644
      package enum CodingKeys: String, CodingKey {
          case rawID = "id", sourceId, name, logo, category, now, next, stableId, number, unavailable, measured
      }
-@@ -468,6 +481,9 @@ package struct ResolveBody: Encodable {
+@@ -470,6 +483,9 @@ package struct ResolveBody: Encodable {
      /// #348: the C-I event id of the game the play came from (a Sport card, Watch another channel, the hero); absent
      /// otherwise. The server uses it only when that event is live and lists the channel.
      package var eventId: String? = nil
@@ -529,7 +529,7 @@ index 8f9f25d..36015a1 100644
  
      package init(
          sourceId: Int,
-@@ -475,8 +491,10 @@ package struct ResolveBody: Encodable {
+@@ -477,8 +493,10 @@ package struct ResolveBody: Encodable {
          capabilities: [String: Bool],
          force: Bool = false,
          audioEncode: Bool? = nil,
@@ -657,7 +657,7 @@ index a0b3658..03df1e0 100644
  }
  
 diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
-index e00b4b2..bdb57f4 100644
+index 60fb032..4365e7c 100644
 --- a/PigKit/Sources/PigState/AppModel.swift
 +++ b/PigKit/Sources/PigState/AppModel.swift
 @@ -105,10 +105,10 @@ final package class AppModel: ChangeSuppressing {
@@ -674,7 +674,7 @@ index e00b4b2..bdb57f4 100644
          if !saved.isEmpty { return saved }
          return browse.map { model in model.playableChannels(model.guide) } ?? []
      }
-@@ -726,22 +726,23 @@ final package class AppModel: ChangeSuppressing {
+@@ -750,22 +750,23 @@ final package class AppModel: ChangeSuppressing {
      /// The channel a link names: the guide's row when loaded, else one built
      /// from the link's own fields.
      package func channel(for link: PigTVLink.Play) -> Channel {
@@ -704,7 +704,7 @@ index e00b4b2..bdb57f4 100644
          } else {
              playOverCovers { $0.beginPlayback(channel) }
          }
-@@ -848,7 +849,7 @@ final package class AppModel: ChangeSuppressing {
+@@ -872,7 +873,7 @@ final package class AppModel: ChangeSuppressing {
      package func beginPlayback(_ channel: Channel, origin: String? = nil, airing: FeedAiring? = nil) {
          // #372 (Codex sign-off of 405): never a channel the loaded guide draws as a section heading, whichever page asked
          // (the Guide's own Search host and its detail pages called this without the check).
@@ -713,7 +713,7 @@ index e00b4b2..bdb57f4 100644
          if afterStartOverRelease({ $0.beginPlayback(channel, origin: origin, airing: airing) }) { return }
          cancelHandoff() // #178: whatever starts now wins over a play still waiting for pages to close
          guard closingPlayback != nil || (!playbackBusy && currentPlayback == nil), !sessionEnding, let client else { return }
-@@ -909,14 +910,14 @@ final package class AppModel: ChangeSuppressing {
+@@ -933,14 +934,14 @@ final package class AppModel: ChangeSuppressing {
                          onSwitch: (@MainActor () -> Void)? = nil) -> Bool {
          // #372 (Codex check of 412): a switch from an active player (a Top Shelf link, Last channel) refuses a heading too,
          // before anything changes: the current play goes on.
@@ -730,7 +730,7 @@ index e00b4b2..bdb57f4 100644
                      app.previousChannel = left
                      app.zapList = list
                      app.sportPlay = sport
-@@ -931,7 +932,7 @@ final package class AppModel: ChangeSuppressing {
+@@ -955,7 +956,7 @@ final package class AppModel: ChangeSuppressing {
          }) { return true }
          cancelHandoff() // #178
          // #613: only from a play on screen: a switch opens no player.
@@ -739,7 +739,7 @@ index e00b4b2..bdb57f4 100644
          previousChannel = old.channel
          previousContext = leavingContext ?? PlayContext(channelID: old.channel.id, sportPlay: sportPlay, zapList: zapList)
          leavingContext = nil
-@@ -975,7 +976,7 @@ final package class AppModel: ChangeSuppressing {
+@@ -999,7 +1000,7 @@ final package class AppModel: ChangeSuppressing {
      /// built (Codex review of 320: the server filters on `eventId` exactly, so a made-up one would lose its own
      /// inference).
      package static func fallbackEventID(sportPlay: SportPlay?, zapList: [Channel], channel: Channel) -> String? {
@@ -748,7 +748,7 @@ index e00b4b2..bdb57f4 100644
          else { return nil }
          return sportPlay.serverEventID
      }
-@@ -1048,7 +1049,7 @@ final package class AppModel: ChangeSuppressing {
+@@ -1072,7 +1073,7 @@ final package class AppModel: ChangeSuppressing {
      package func goToChannel(numberText: String) -> Bool {
          guard let number = Int(numberText.trimmingCharacters(in: .whitespacesAndNewlines)), number > 0,
                let channel = channel(number: number) else { return false }
@@ -757,7 +757,7 @@ index e00b4b2..bdb57f4 100644
          return true
      }
  
-@@ -1057,7 +1058,7 @@ final package class AppModel: ChangeSuppressing {
+@@ -1081,7 +1082,7 @@ final package class AppModel: ChangeSuppressing {
          // #372: never onto a divider channel (the Guide's section headings).
          let list = playerZapList
          guard !list.isEmpty else { return }
@@ -766,16 +766,16 @@ index e00b4b2..bdb57f4 100644
          let next = list[((index + step) % list.count + list.count) % list.count]
          switchPlayback(to: next)
      }
-@@ -1088,7 +1089,7 @@ final package class AppModel: ChangeSuppressing {
-         #endif
-         if pendingWatch?.eventID == event.id || askedWatch?.event.id == event.id { cancelPendingWatch() }
+@@ -1115,7 +1116,7 @@ final package class AppModel: ChangeSuppressing {
+             ReminderAlertGate.drop()
+         }
          // 1.10.0 (Codex): the game and list the switch leaves, for the iPad's Last channel.
 -        if let shownPlayback, shownPlayback.channel.id != chosen.id {
 +        if let shownPlayback, !shownPlayback.channel.isSameListing(as: chosen) {
              leavingContext = PlayContext(channelID: shownPlayback.channel.id, sportPlay: sportPlay, zapList: zapList)
          }
          zapList = channels
-@@ -1104,7 +1105,7 @@ final package class AppModel: ChangeSuppressing {
+@@ -1131,7 +1132,7 @@ final package class AppModel: ChangeSuppressing {
          let bounded = pick?.feed ?? (withinAiring ? channel : nil)
          let airing = bounded.map { FeedAiring(start: event.start(on: $0), end: event.end(on: $0)) }
          if let shownPlayback {
@@ -784,7 +784,7 @@ index e00b4b2..bdb57f4 100644
          } else {
              beginPlayback(chosen, origin: origin, airing: airing)
          }
-@@ -1116,7 +1117,7 @@ final package class AppModel: ChangeSuppressing {
+@@ -1143,7 +1144,7 @@ final package class AppModel: ChangeSuppressing {
              // with no automatic step-down.
              model.stepDown = pick.stepDown.compactMap { feed -> PlaybackModel.StepDownFeed? in
                  let channel = browse.playable(feed)

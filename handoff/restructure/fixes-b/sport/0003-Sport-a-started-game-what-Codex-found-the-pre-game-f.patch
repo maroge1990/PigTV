@@ -1,7 +1,7 @@
-From 1ef973648ff57f19b48d77408adfa2cae4378050 Mon Sep 17 00:00:00 2001
+From a4f6f0bb2a7c3a07fbbc8a1bb68bcdaa735dd2e3 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 17:03:20 +0000
-Subject: [PATCH 03/17] Sport: a started game, what Codex found: the pre-game
+Subject: [PATCH 03/18] Sport: a started game, what Codex found: the pre-game
  flag, and All coming up's pages
 
 A game flagged on air before play needs a channel airing it once its start has passed, and never reads "Live". The server's

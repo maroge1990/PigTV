@@ -1,7 +1,7 @@
-From 31d9afcf8ca4eac656571be3d7477a2aba4a4465 Mon Sep 17 00:00:00 2001
+From 3023ccc4117a53a31bdad5211077de7840221b67 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 01:48:38 +0000
-Subject: [PATCH 15/17] tests: the reminder's screen test names the Guide too
+Subject: [PATCH 15/18] tests: the reminder's screen test names the Guide too
 
 It looks for guide.grid since #626's second review, so the test picker must know that a Guide change can break it.
 

@@ -1,4 +1,4 @@
-From a6d81ce9541b32964476d651b8a06e50f4597c79 Mon Sep 17 00:00:00 2001
+From a7545b302c9be6f15dde0d0fdc54a91cccc977bf Mon Sep 17 00:00:00 2001
 From: audit <a@b>
 Date: Fri, 25 Dec 2026 06:16:24 +0000
 Subject: [PATCH 8/8] The Apple TV home screen cards say "On now", not "Live"
@@ -14,7 +14,7 @@ Claude-Session: https://claude.ai/code/session_01PPvgnSSCCvoaqhJ24ZuxBL
  2 files changed, 9 insertions(+), 8 deletions(-)
 
 diff --git a/PigKit/Sources/PigState/TopShelfCards.swift b/PigKit/Sources/PigState/TopShelfCards.swift
-index f9e3d21..fcae1d0 100644
+index f9e3d21..de97d26 100644
 --- a/PigKit/Sources/PigState/TopShelfCards.swift
 +++ b/PigKit/Sources/PigState/TopShelfCards.swift
 @@ -50,7 +50,7 @@ nonisolated package enum TopShelfCardLayout {
@@ -42,7 +42,7 @@ index f9e3d21..fcae1d0 100644
 -                    // S1 (D-85): the red dot and "Live" in the live-text red, no badge.
 -                    PigLiveLabel(text: "Live", font: .system(size: PigType.body, weight: .semibold), identifier: "topshelf.live")
 +                    // S1 (D-85): the red dot and words in the live-text red, no badge. "On now", whatever is on (Mark, 25 Dec
-+                    // 2026): "Live" is for a live broadcast.
++                    // 2026): the word Live is for a live broadcast.
 +                    PigLiveLabel(text: "On now", font: .system(size: PigType.body, weight: .semibold), identifier: "topshelf.live")
                  }
                  if !content.line.isEmpty {

@@ -1,4 +1,4 @@
-From ef9a2d08cc014d849f0cda0e9542c1665c57174f Mon Sep 17 00:00:00 2001
+From 6f9feb97fc96fde8bfdf77c94da43fad7fc3a179 Mon Sep 17 00:00:00 2001
 From: audit <a@b>
 Date: Fri, 25 Dec 2026 01:25:23 +0000
 Subject: [PATCH 4/8] Pairing goes on through a dropped check and a trip to the
@@ -36,10 +36,10 @@ index f30ef9e..2a88395 100644
      package static let channelGoneText = "This channel is no longer in the channel list, so nothing was scheduled. Refresh, then choose another channel."
      /// #479: nothing was made because the server is reading its lists again.
 diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
-index 4ca54d7..7e1e33d 100644
+index d44352b..571b338 100644
 --- a/PigKit/Sources/PigKit/ContentView.swift
 +++ b/PigKit/Sources/PigKit/ContentView.swift
-@@ -652,6 +652,7 @@ struct AppRootCover: ViewModifier {
+@@ -653,6 +653,7 @@ struct AppRootCover: ViewModifier {
      @discardableResult
      static func sceneChanged(to phase: ScenePhase, model: AppModel,
                               exportOnBackground: (BrowseModel) -> Void = { AppFreshness.exportOnBackground($0) }) -> Task<Void, Never>? {
@@ -48,10 +48,10 @@ index 4ca54d7..7e1e33d 100644
          if phase == .background {
              model.presenter.commitPendingUndo() // #49: an action waiting on its Undo is done before the app is suspended
 diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
-index 8225317..4fe7037 100644
+index 0731885..4d53907 100644
 --- a/PigKit/Sources/PigState/AppModel.swift
 +++ b/PigKit/Sources/PigState/AppModel.swift
-@@ -301,6 +301,7 @@ final package class AppModel: ChangeSuppressing {
+@@ -309,6 +309,7 @@ final package class AppModel: ChangeSuppressing {
          let resolvedUser: User
          if let user { resolvedUser = user }
          else { resolvedUser = try await probe.request("auth/me") }
@@ -59,7 +59,7 @@ index 8225317..4fe7037 100644
          let candidate = APIClient(address: address, token: token, info: info, accountID: resolvedUser.id)
          watchRefusals(candidate)
          try keychain.save(token: token, for: address)
-@@ -346,23 +347,36 @@ final package class AppModel: ChangeSuppressing {
+@@ -355,23 +356,36 @@ final package class AppModel: ChangeSuppressing {
                  try Task.checkCancellation()
                  guard generation == authGeneration else { return }
                  pairing = pair
@@ -108,7 +108,7 @@ index 8225317..4fe7037 100644
                  throw PigTVError.message("The pairing code expired. Request another code.")
              } catch {
                  if generation == authGeneration, !Task.isCancelled { recordAuthFailure(error, step: .pairing) }
-@@ -370,6 +384,49 @@ final package class AppModel: ChangeSuppressing {
+@@ -379,6 +393,49 @@ final package class AppModel: ChangeSuppressing {
          }
      }
  
@@ -158,7 +158,7 @@ index 8225317..4fe7037 100644
      package func cancelPairing() {
          authGeneration = UUID()
          pairingTask?.cancel()
-@@ -1383,7 +1440,8 @@ final package class AppModel: ChangeSuppressing {
+@@ -1422,7 +1479,8 @@ final package class AppModel: ChangeSuppressing {
      }
  
      package func background() async {
@@ -167,7 +167,7 @@ index 8225317..4fe7037 100644
 +        if pairing == nil { cancelPairing() }
          // Returning to the foreground never starts playback by itself.
          cancelPendingWatch()
-         cancelHandoff() // #178: nor does a Top Shelf or timer play that was waiting for pages to close
+         ReminderAlertGate.wait(for: nil, asks: false) // the app can't ask now: an alert held back for it shows
 diff --git a/PigTVTests/ChannelIdentityTests.swift b/PigTVTests/ChannelIdentityTests.swift
 index 56fe607..c91699d 100644
 --- a/PigTVTests/ChannelIdentityTests.swift

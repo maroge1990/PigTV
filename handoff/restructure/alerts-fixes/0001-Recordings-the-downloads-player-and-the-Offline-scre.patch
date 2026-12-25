@@ -1,0 +1,61 @@
+From f13bdf4bed23b403613ab3c2117aba2a8ec7ac23 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 09:51:56 +0000
+Subject: [PATCH 1/2] Recordings: the downloads player and the Offline screen's
+ downloads close for a tapped alert
+
+Refs maroge1990/PigTV#487
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnVUDpyVMLczwKtYhur
+---
+ PigKit/Sources/PigKit/ContentView.swift                  | 1 +
+ PigKit/Sources/RecordingsUI/RecordingDownloadsView.swift | 2 ++
+ PigTVTests/AlertTests.swift                              | 6 ++++++
+ 3 files changed, 9 insertions(+)
+
+diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
+index 1510a9d..c2a7f6a 100644
+--- a/PigKit/Sources/PigKit/ContentView.swift
++++ b/PigKit/Sources/PigKit/ContentView.swift
+@@ -116,6 +116,7 @@ struct ContentView: View {
+             }
+             .pigPopUpOverPage()
+         }
++        .closesForOutsidePlay { offlineDownloads = nil } // nor over the Offline screen's downloads
+         #endif
+         #if os(tvOS)
+         .buttonStyle(PigSecondaryButtonStyle())
+diff --git a/PigKit/Sources/RecordingsUI/RecordingDownloadsView.swift b/PigKit/Sources/RecordingsUI/RecordingDownloadsView.swift
+index c940d62..fa4b01d 100644
+--- a/PigKit/Sources/RecordingsUI/RecordingDownloadsView.swift
++++ b/PigKit/Sources/RecordingsUI/RecordingDownloadsView.swift
+@@ -73,6 +73,8 @@ package struct RecordingDownloadsPage: View {
+         .fullScreenCover(item: $playing) { play in
+             RecordingPlayerScreen(recording: play.recording, client: play.client, download: play.media)
+         }
++        // A play started from outside (a tapped alert) cannot show over this cover.
++        .closesForOutsidePlay { playing = nil }
+     }
+ 
+     private func row(_ item: RecordingDownload) -> some View {
+diff --git a/PigTVTests/AlertTests.swift b/PigTVTests/AlertTests.swift
+index 650305c..47d466a 100644
+--- a/PigTVTests/AlertTests.swift
++++ b/PigTVTests/AlertTests.swift
+@@ -55,6 +55,12 @@ final class AlertTests: XCTestCase {
+         server.requests.filter { $0.method == "PUT" && $0.path.hasPrefix("/api/alerts/devices/") }
+     }
+ 
++    /// A cover left up hides the player a tapped alert opens, which is then given up.
++    func testTheDownloadsCoversCloseForAPlayFromOutside() throws {
++        XCTAssertTrue(try SourceFiles.text("RecordingDownloadsView.swift").contains(".closesForOutsidePlay { playing = nil }"))
++        XCTAssertTrue(try SourceFiles.text("ContentView.swift").contains(".closesForOutsidePlay { offlineDownloads = nil }"))
++    }
++
+     func testAPayloadIsRead() {
+         let userInfo: [AnyHashable: Any] = ["pigtv": ["kind": "gameStarting", "gameId": "afl:1+2", "to": "abc"]]
+         let tap = AlertTap(userInfo: userInfo, action: .record)
+-- 
+2.43.0
+

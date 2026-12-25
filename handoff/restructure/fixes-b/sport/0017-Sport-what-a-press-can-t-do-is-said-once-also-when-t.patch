@@ -1,7 +1,7 @@
-From 75bfb6654ab71dab65defcf625884bc06dea87bd Mon Sep 17 00:00:00 2001
+From 298695993e986cda87ba3de3c6af9e378dc7a249 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 04:48:39 +0000
-Subject: [PATCH 17/17] Sport: what a press can't do is said once, also when
+Subject: [PATCH 17/18] Sport: what a press can't do is said once, also when
  the game's broadcast has ended
 
 A started game whose channel has finished showing it did nothing when pressed, as one with no channel did.
@@ -36,10 +36,10 @@ index 7de3bc0..46259d4 100644
      package static let startedUnlistedWords = "There is no channel to watch this game on right now."
  
 diff --git a/PigKit/Sources/SportUI/SportGameCard.swift b/PigKit/Sources/SportUI/SportGameCard.swift
-index 203f074..21089c5 100644
+index bf371ca..06ffadd 100644
 --- a/PigKit/Sources/SportUI/SportGameCard.swift
 +++ b/PigKit/Sources/SportUI/SportGameCard.swift
-@@ -169,7 +169,7 @@ package enum SportGamePress {
+@@ -172,7 +172,7 @@ package enum SportGamePress {
          case .none:
              // PigTV#652: nothing to watch, and too late to set to record: say so (before, a press did nothing).
              if SportCardRules.startedUnlisted(game, now: Date()) {
@@ -48,7 +48,7 @@ index 203f074..21089c5 100644
              }
          }
      }
-@@ -210,7 +210,7 @@ package enum SportGamePress {
+@@ -213,7 +213,7 @@ package enum SportGamePress {
      /// PigTV#623: the recordings list could not be read at the press, so nothing plays: say so (before, a press did nothing).
      static func tellUnread(_ app: AppModel, _ browse: BrowseModel) {
          guard !browse.isRetired, app.browse === browse else { return }

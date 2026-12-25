@@ -1,7 +1,7 @@
-From 370815ea6557bb9ccaa5bd831491f9f986a067cb Mon Sep 17 00:00:00 2001
+From 77f8372a24b36e5dfdfc333584a67b11a607019b Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 01:40:08 +0000
-Subject: [PATCH 13/17] Sport: the review's points on #622 and #652
+Subject: [PATCH 13/18] Sport: the review's points on #622 and #652
 
 - A postponed game whose card says only `unknown` (ESPN is read every 15 minutes when nothing is due) asks nothing: the
   guide has it on now, yet the server gives no channel for it.
@@ -27,10 +27,10 @@ Claude-Session: https://claude.ai/code/session_01PPvgnVi6Fd3uJXCQXi552t
  6 files changed, 124 insertions(+), 48 deletions(-)
 
 diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
-index 6a5867f..995d27c 100644
+index c5ed98c..f94a763 100644
 --- a/PigKit/Sources/PigState/AppModel.swift
 +++ b/PigKit/Sources/PigState/AppModel.swift
-@@ -1212,7 +1212,7 @@ final package class AppModel: ChangeSuppressing {
+@@ -1234,7 +1234,7 @@ final package class AppModel: ChangeSuppressing {
              playSportEvent(event, channel: chosen)
              return
          }
@@ -39,7 +39,7 @@ index 6a5867f..995d27c 100644
              app.pendingWatchTask = nil
              app.playFromOutside(event, channel: channel)
          }
-@@ -1220,21 +1220,27 @@ final package class AppModel: ChangeSuppressing {
+@@ -1242,21 +1242,27 @@ final package class AppModel: ChangeSuppressing {
  
      /// PigTV#626 (Mark, 24 Dec 2026: "Ask first"): "Remind me": at the start a question with a Watch button, never a
      /// switch by itself, whatever is playing (before, it left a recording or another game for it). Nothing is asked when
@@ -72,7 +72,7 @@ index 6a5867f..995d27c 100644
              app.askedWatch = asked
              // The question goes with the airing: Watch could no longer play it.
              app.pendingWatchTask = Task { [weak app] in
-@@ -1247,22 +1253,26 @@ final package class AppModel: ChangeSuppressing {
+@@ -1269,22 +1275,26 @@ final package class AppModel: ChangeSuppressing {
  
      /// The question's answer. Watch plays the reminder's channel, only while it airs the game (`WatchOn.play`, checked
      /// again just before its resolve); one that no longer does plays nothing and says so. PigTV#652: the game is looked up
@@ -104,7 +104,7 @@ index 6a5867f..995d27c 100644
                  return
              }
              self.playFromOutside(current, channel: channel, withinAiring: true)
-@@ -1281,8 +1291,8 @@ final package class AppModel: ChangeSuppressing {
+@@ -1303,8 +1313,8 @@ final package class AppModel: ChangeSuppressing {
      /// Runs `then` at the event's start on the channel, unless cancelled first (`cancelPendingWatch`). PigTV#652: the game is
      /// looked up again then: over, cancelled or postponed, nothing runs; moved later, it waits for that (three times at
      /// most); else `then` gets it as it is now.
@@ -115,7 +115,7 @@ index 6a5867f..995d27c 100644
          let pending = PendingWatch(eventID: event.id, title: event.title, channelName: channel.name, at: event.start(on: channel))
          pendingWatch = pending
          pendingWatchTask = Task { [weak self] in
-@@ -1290,14 +1300,14 @@ final package class AppModel: ChangeSuppressing {
+@@ -1312,14 +1322,14 @@ final package class AppModel: ChangeSuppressing {
              do { try await Task.sleep(for: .seconds(wait)) } catch { return }
              // Cancelled as it woke: a newer one for the same game may be waiting, and equal to this one.
              guard !Task.isCancelled, self?.pendingWatch == pending,
@@ -133,7 +133,7 @@ index 6a5867f..995d27c 100644
              case .later, .off:
                  self.pendingWatchTask = nil
              }
-@@ -1307,14 +1317,15 @@ final package class AppModel: ChangeSuppressing {
+@@ -1329,14 +1339,15 @@ final package class AppModel: ChangeSuppressing {
      /// How long a reminder waits for the server before it takes the game as it was.
      package static var lookAgainLimit: Duration = .seconds(5)
  
@@ -154,7 +154,7 @@ index 6a5867f..995d27c 100644
                      return (front, nil)
                  }
                  let events: SportEventsResponse? = try? await client.decodedOffMain("sports/events",
-@@ -1326,7 +1337,8 @@ final package class AppModel: ChangeSuppressing {
+@@ -1348,7 +1359,8 @@ final package class AppModel: ChangeSuppressing {
              group.cancelAll()
              return first
          }
@@ -164,7 +164,7 @@ index 6a5867f..995d27c 100644
      }
  
      /// Drops a watch or a reminder that is waiting, and a reminder's question on screen.
-@@ -1636,13 +1648,14 @@ nonisolated package struct PendingWatch: Equatable, Sendable {
+@@ -1661,13 +1673,14 @@ nonisolated package struct PendingWatch: Equatable, Sendable {
  nonisolated package struct WatchReminder: Equatable, Sendable {
      package let event: SportEvent
      package let channel: SportEventChannel
