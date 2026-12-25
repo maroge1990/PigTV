@@ -61,19 +61,22 @@ export async function moveOn(entry: CaptureEntry, stopTime: StopTime): Promise<v
     if (trying.has(recordingId) || stays() || Date.now() < (entry.lookAt ?? 0)) return;
     trying.add(recordingId);
     let trial: Trial | null = null;
+    // A look at the stream is cut short with its recording: its ffmpeg would go on for up to checkMs.
+    const gone = new AbortController();
+    const watch = setInterval(() => { if (stays()) gone.abort(); }, tuning.lookMs);
     try {
         const settings = await settingsDb.get(), route = await routeFor(schedule, entry.route.candidates);
         const now = Date.now(), copies = [...route.candidates, ...(route.held ?? [])].filter(c => streamKey(c) !== streamKey(own) && providerRouting.onlyDropped(c) && !hasWrongSound(c)
             && now >= (tried.get(mark(c)) ?? 0) && now - failedAt(c) >= tuning.restMs && isFree(c, settings));
         if (!copies.length || newestPieces(entry.outputPath, tuning.seconds).length === 0) return;
-        const format = await formatOfRecording(entry.segmented.workDir), wrong = format ? await wrongWith(entry.outputPath, format) : undefined;
+        const format = await formatOfRecording(entry.segmented.workDir), wrong = format ? await wrongWith(entry.outputPath, format, gone.signal) : undefined;
         if (!wrong) entry.lookAt = Date.now() + tuning.everyMs;
         if (!wrong || stays()) return;
         for (const c of copies) if ((trial = openTrial(c, settings))) break; // null: somebody's after all
         if (!trial) { entry.lookAt = Date.now() + tuning.everyMs; return; }
         const { copy } = trial;
         entry.proc.once('close', () => { if (!entry.moveTo || !trial!.feed) trial!.letGo(); });
-        const bad = await tryIt(trial, { entry, route, settings, format, stays });
+        const bad = await tryIt(trial, { entry, route, settings, format, stays, gone: gone.signal });
         if (trial.over() || stays()) return; // stopped, or its connection was wanted: not the copy's doing
         tried.set(mark(copy), Date.now() + tuning.againMs);
         if (bad) {
@@ -81,7 +84,7 @@ export async function moveOn(entry: CaptureEntry, stopTime: StopTime): Promise<v
             return;
         }
         // Looked at again: what was black or silent some seconds ago may have been a scene that both have, over by now.
-        const still = await wrongWith(entry.outputPath, format);
+        const still = await wrongWith(entry.outputPath, format, gone.signal);
         if (!still) {
             tried.delete(mark(copy)); // nothing is wrong with the copy
             entry.lookAt = Date.now() + tuning.everyMs;
@@ -91,12 +94,14 @@ export async function moveOn(entry: CaptureEntry, stopTime: StopTime): Promise<v
         if (trial.over() || stays()) return;
         // The gap counts from now: ffmpeg writes in blocks, and what it still holds is written as it ends.
         if (Date.now() - (entry.lastGrowthAt ?? 0) < tuning.aliveMs) entry.lastGrowthAt = Date.now();
+        clearInterval(watch);
         entry.moveTo = copy;
         stopStallWatch(entry);
         console.warn(`[Recordings] #${recordingId}: ${copy.providerName} is free and good; it goes on there, as ${own.providerName}, which had dropped out, ${still}`);
         await closeCapture(entry);
         await entry.exited; // the next part has joined the feed
     } catch (err) { console.error(`[Recordings] #${recordingId} could not try another copy: ${(err as Error).message}`); } finally {
+        clearInterval(watch);
         trial?.letGo();
         trying.delete(recordingId);
     }
@@ -118,12 +123,12 @@ async function codecsIn(epochDir: string): Promise<media.Codecs> {
 }
 
 /** What is wrong with the newest seconds an epoch recorded; null when nothing, undefined when that cannot be said (now). */
-async function wrongWith(epochDir: string, format: string): Promise<string | null | undefined> {
+async function wrongWith(epochDir: string, format: string, signal: AbortSignal): Promise<string | null | undefined> {
     const pieces = newestPieces(epochDir, tuning.seconds), codecs = pieces.length ? await codecsIn(epochDir) : {}, has = formatOf(codecs);
     if (!has) return undefined;
     if (has !== format) return `is in another format (${has}, not ${format})`;
     // In the recording's format and without a picture: it is a channel that never had one (radio).
-    const lacking = await checks.lacks(pieces, tuning.seconds, tuning.checkMs, { seen: Boolean(codecs.video) });
+    const lacking = await checks.lacks(pieces, tuning.seconds, tuning.checkMs, { seen: Boolean(codecs.video), signal });
     return lacking ? `has ${lacking}` : lacking;
 }
 
@@ -170,7 +175,7 @@ function openTrial(copy: Candidate, settings: Settings): Trial | null {
 }
 
 /** Reads the copy as a capture would, into a folder of its own; what is wrong with it, or null. */
-async function tryIt(trial: Trial, { entry, route, settings, format, stays }: { entry: CaptureEntry; route: Route; settings: Settings; format: string; stays: () => boolean }): Promise<string | null> {
+async function tryIt(trial: Trial, { entry, route, settings, format, stays, gone }: { entry: CaptureEntry; route: Route; settings: Settings; format: string; stays: () => boolean; gone: AbortSignal }): Promise<string | null> {
     const { copy, signal } = trial, deadlineAt = Date.now() + tuning.withinMs;
     const over = (): boolean => { if (!trial.over() && stays()) trial.letGo(); return trial.over(); };
     const look = (): Promise<unknown> => new Promise(r => { setTimeout(r, tuning.lookMs); });
@@ -210,7 +215,7 @@ async function tryIt(trial: Trial, { entry, route, settings, format, stays }: { 
         const slow = setTimeout(() => proc.kill('SIGKILL'), 3000);
         await closed;
         clearTimeout(slow);
-        const wrong = await wrongWith(trial.dir, format);
+        const wrong = await wrongWith(trial.dir, format, AbortSignal.any([gone, signal]));
         if (over()) return null;
         return wrong === undefined ? 'could not be checked' : wrong ?? (lost() ? 'broke off' : null);
     } finally { clearInterval(watch); }

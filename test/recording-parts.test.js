@@ -651,3 +651,16 @@ test('the row says that the original is kept only once it is in its place on the
     assert.equal(rec.error.match(/original is kept/g).length, 1);
     await engine.deleteRecording(id);
 });
+
+test('the look at a capture\'s newest seconds ends at once when it is told to', { skip: skip || (process.platform === 'win32' && 'a shell script') }, async () => {
+    const stuck = path.join(sandbox, 'stuck-look'), real = media.tools.ffmpegPath, end = new AbortController();
+    fs.writeFileSync(stuck, '#!/bin/sh\nexec sleep 60\n', { mode: 0o755 });
+    media.tools.ffmpegPath = stuck;
+    try {
+        const at = Date.now();
+        const looked = parts.lacks(['a.ts'], 4, 5000, { signal: end.signal });
+        setTimeout(() => end.abort(), 100);
+        assert.equal(await looked, undefined);
+        assert.ok(Date.now() - at < 3000, `${Date.now() - at} ms`);
+    } finally { media.tools.ffmpegPath = real; }
+});

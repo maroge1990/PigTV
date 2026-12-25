@@ -171,6 +171,24 @@ test('radio, which never has a picture, is kept too: no copy is opened for it', 
     assert.deepEqual([asked.copy0, parts(s), rowOf(s).error], [undefined, 1, null]);
 });
 
+test('a cancel cuts the look at a stream short', { skip }, async () => {
+    const s = await onMain(['good'], true);
+    const real = move.checks.lacks;
+    let began = false, cut = false;
+    // A check that answers only once it is cut short (or long after).
+    move.checks.lacks = async (pieces, seconds, waitMs, options) => new Promise((resolve) => {
+        began = true;
+        const late = setTimeout(() => resolve(undefined), 8000);
+        options.signal?.addEventListener('abort', () => { clearTimeout(late); cut = true; resolve(undefined); }, { once: true });
+    });
+    try {
+        await engine.tick();
+        await until(() => began, 'looking');
+        await engine.cancelScheduled(s.id);
+        await until(() => cut, 'cut short', 2000);
+    } finally { move.checks.lacks = real; }
+});
+
 test('a feed somebody else opened and has left is not kept open by a trial', { skip }, async () => {
     const s = await onMain(['good'], true);
     const other = await ingest.subscribe({ pool: coordinator.poolOf(copies[0].id), url: `${base}/copy0`, providerId: copies[0].id, purpose: 'viewer', owner: 'device:x' });
