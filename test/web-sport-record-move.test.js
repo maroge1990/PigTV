@@ -44,7 +44,7 @@ test('Record on Kayo 5 for a game set on Stan Sport 2: Change recording of it; R
         { sourceId: 2, channelItemId: '505', stableId: 'k5', channelName: 'Kayo 5', programStart: h.nxt.start + H, programEnd: h.nxt.start + 3 * H }]],
     '#329: the server moves the schedule (game and padding kept); never a schedule then a cancel');
     assert.equal(h.b.document.body.querySelector('dialog'), null);
-    assert.equal(h.b.context.toasts.at(-1)[0], 'Now recording on Kayo 5 instead of Stan Sport 2.');
+    assert.equal(h.b.context.toasts.length, 0, '#682: a move that works says nothing');
 });
 
 test('the move is refused: nothing else is sent, the recording on Stan Sport 2 stays, and the page says so', async () => {

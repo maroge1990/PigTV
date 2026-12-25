@@ -462,13 +462,12 @@ Object.assign(SportsPage.prototype, {
         st.busy = true; st.error = null; w?.redraw();
         const was = (st.airings[st.index] && st.airings[st.index].c.name) || from.channel_name || 'the other channel';
         const c = to.c;
-        let moved;
         try {
             // #329 (Codex round 1): one request, one transaction on the server: the schedule itself moves (its game, padding
             // and id kept), or nothing changes (already recording, finished, or the channel refused)
             // 1080 (#329, Codex round 2): with the channel's stable id, so a lineup sync since the page loaded moves it to
             // that channel wherever it is now listed, or refuses (409), never to whatever took its old position
-            moved = await API.recordings.moveScheduled(from.id, { sourceId: Number(c.sourceId), channelItemId: c.id,
+            await API.recordings.moveScheduled(from.id, { sourceId: Number(c.sourceId), channelItemId: c.id,
                 ...(c.stableId ? { stableId: String(c.stableId) } : {}), channelName: c.name, programStart: to.start, programEnd: to.end });
         } catch (err) {
             st.busy = false;
@@ -477,10 +476,8 @@ Object.assign(SportsPage.prototype, {
             if (this.window === w) w.redraw(); else UI.toast(st.error, { kind: 'error' });
             return;
         }
-        const text = `Now recording on ${(moved && moved.channel_name) || c.name} instead of ${was}.`;
         st.busy = false;
-        if (this.window === w) this.closeWindow();
-        UI.toast(text);
+        if (this.window === w) this.closeWindow(); // #682: a move that works says nothing
         this.refresh();
     },
 
