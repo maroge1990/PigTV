@@ -357,7 +357,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The device polls its code until someone approves it; the token is handed over once */
+        /** The device polls its code until someone approves it; the token is handed over once, and again to the same asker if that answer was lost */
         get: operations["getDevicesPairPoll"];
         put?: never;
         post?: never;

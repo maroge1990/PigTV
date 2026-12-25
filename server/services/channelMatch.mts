@@ -241,7 +241,7 @@ export const rawFeed = (raw: RawRow | null | undefined): string | null => (raw &
 export const feedsDiffer = (a: string | null, b: string | null): boolean => a !== null && b !== null && a !== b;
 
 /** What the raw rules compare for one channel's raw row ({ name, epg, category }), or null. */
-export function describeRaw(raw: RawRow | null | undefined): RawFeatures | null {
+function describeRaw(raw: RawRow | null | undefined): RawFeatures | null {
     if (!raw || !raw.name) return null;
     return {
         feed: rawFeed(raw),

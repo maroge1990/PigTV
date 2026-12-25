@@ -43,3 +43,24 @@ test('pairing: a device removed, or signed out by a new password, before it coll
     await db.users.update(admin.id, { passwordHash: 'y' });
     assert.deepEqual(deviceAuth.pollPairing(two.code), { status: 'expired' });
 });
+
+test('#655: a device whose answer was lost is handed its sign-in again, and nobody else is', async () => {
+    const paired = async () => { const { code } = deviceAuth.startPairing({}); return { code, ...deviceAuth.approvePairing(code, await db.users.getById(admin.id)) }; };
+    const tv = '10.0.0.5 PigTV/90 (tvOS 26.1; AppleTV14,1)';
+    const one = await paired();
+    assert.equal(deviceAuth.pollPairing(one.code, tv).status, 'approved');
+    assert.equal(deviceAuth.pollPairing(one.code, '10.0.0.9 PigTV/90 (tvOS 26.1; AppleTV14,1)').status, 'claimed', 'another address');
+    assert.equal(deviceAuth.pollPairing(one.code, null).status, 'claimed', 'nothing to tell it by');
+    const again = deviceAuth.pollPairing(one.code, tv);
+    assert.equal(again.status, 'approved');
+    assert.equal(jwt.decode(again.token).deviceId, one.deviceId);
+    deviceAuth.touchDevice(one.deviceId);
+    assert.equal(deviceAuth.pollPairing(one.code, tv).status, 'claimed', 'it has used its sign-in');
+    const two = await paired();
+    deviceAuth.pollPairing(two.code, tv);
+    const real = Date.now;
+    try {
+        Date.now = () => real() + 3 * 60e3;
+        assert.equal(deviceAuth.pollPairing(two.code, tv).status, 'claimed', 'long after');
+    } finally { Date.now = real; }
+});

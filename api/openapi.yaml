@@ -833,7 +833,7 @@ paths:
   /api/devices/pair/poll:
     get:
       operationId: getDevicesPairPoll
-      summary: The device polls its code until someone approves it; the token is handed over once
+      summary: The device polls its code until someone approves it; the token is handed over once, and again to the same asker if that answer was lost
       tags:
         - Devices
       x-pigtv-clients:

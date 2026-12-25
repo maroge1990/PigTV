@@ -219,6 +219,9 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   The Apple client's `"PigTV tvOS"`/`"PigTV iOS"` and `"tvOS"`/`"iOS"` are kept as sent.
 - `GET /api/devices/pair/poll` hands a sign-in over once, when it is collected. A device the account removes after approving
   it and before it has collected answers `expired`, as a code past its ten minutes does: start again with a new code.
+  Every later poll answers `claimed`, with one exception (#655): the answer that carried the sign-in can be lost on the way, so
+  for two minutes the same asker (address and `X-PigTV-Client`) is handed the sign-in again, while the device has not used
+  it. So a poll that fails is worth asking again until the code expires.
 - **What accounts and settings accept (#655).** A new or changed user name is kept without spaces around it and has 1 to 64
   characters (one from before keeps working); a taken name is **409**, an unknown user **404**. `PUT /api/settings` saves nothing
   and answers **400** `{error}`, a sentence for the person, when a value is not one the setting can have.

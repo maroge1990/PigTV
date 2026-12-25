@@ -133,14 +133,7 @@ async function detectQuickSync(): Promise<Hardware> {
         // Check if Intel GPU exists
         let hasIntelGpu = false;
 
-        if (os.platform() === 'win32') {
-            // Windows: Check via WMIC
-            const result = execSync(
-                'wmic path win32_VideoController get name',
-                { timeout: 5000, encoding: 'utf-8', windowsHide: true }
-            );
-            hasIntelGpu = result.toLowerCase().includes('intel');
-        } else if (os.platform() === 'linux') {
+        if (os.platform() === 'linux') {
             // Linux: Check lspci
             try {
                 const result = execSync('lspci | grep -i "vga\\|display" | grep -i intel', {
@@ -171,53 +164,9 @@ async function detectQuickSync(): Promise<Hardware> {
     }
 }
 
-/**
- * Detect AMD AMF support (Windows only)
- * Linux AMD uses VAAPI (detected separately)
- */
+/** AMF is Windows-only, and PigTV runs in a Linux image, where an AMD GPU is found as VAAPI. Still answered, for the status page. */
 async function detectAMF(): Promise<Hardware> {
-    if (os.platform() !== 'win32') {
-        // On Linux, AMD GPUs use VAAPI which is detected separately
-        return { available: false, reason: 'AMF is Windows-only (Linux uses VAAPI)' };
-    }
-
-    try {
-        // Windows: Check via WMIC for AMD/Radeon
-        const result = execSync(
-            'wmic path win32_VideoController get name',
-            { timeout: 5000, encoding: 'utf-8', windowsHide: true }
-        );
-
-        const lowerResult = result.toLowerCase();
-        const hasAmdGpu = lowerResult.includes('amd') || lowerResult.includes('radeon');
-
-        if (!hasAmdGpu) {
-            return { available: false, reason: 'No AMD GPU found' };
-        }
-
-        // Extract GPU name for display
-        const lines = result.trim().split('\n').filter(l => l.trim());
-        let gpuName = 'AMD GPU';
-        for (const line of lines) {
-            const trimmed = line.trim();
-            if (trimmed.toLowerCase().includes('amd') || trimmed.toLowerCase().includes('radeon')) {
-                gpuName = trimmed;
-                break;
-            }
-        }
-
-        console.log(`[HwDetect] AMD GPU detected: ${gpuName}`);
-
-        return {
-            available: true,
-            name: gpuName,
-            encoder: 'h264_amf',
-            decoder: 'h264'  // AMF has limited decode support, often uses software
-        };
-    } catch (err) {
-        console.log('[HwDetect] AMF not available');
-        return { available: false };
-    }
+    return { available: false, reason: 'AMF is Windows-only (Linux uses VAAPI)' };
 }
 
 /**
