@@ -1,4 +1,4 @@
-From 2dd8d89607a1c91ab654cdbf2607d0742aae1f9d Mon Sep 17 00:00:00 2001
+From 38535588c81a09f814e592b848b98142e7cee7ff Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 01:25:11 +0000
 Subject: [PATCH 2/7] Sport: the old banners go
@@ -1799,7 +1799,7 @@ index 2abe272b..99ae1ac9 100644
              case .delete: browse.deleteWithUndo(recording, presenter: app.presenter)
              default: break
 diff --git a/PigKit/Sources/SportUI/SportHomePage.swift b/PigKit/Sources/SportUI/SportHomePage.swift
-index 2126ce5c..d2906736 100644
+index dd0f9978..14166caa 100644
 --- a/PigKit/Sources/SportUI/SportHomePage.swift
 +++ b/PigKit/Sources/SportUI/SportHomePage.swift
 @@ -624,15 +624,9 @@ struct SportHomePage: View {
@@ -1821,7 +1821,7 @@ index 2126ce5c..d2906736 100644
                                             comingUpLimit: limits.comingUp) {
          case .card(let column)?:
 diff --git a/PigTV.xcodeproj/project.pbxproj b/PigTV.xcodeproj/project.pbxproj
-index 72dc5694..b821dc17 100644
+index 3babe378..a06456b3 100644
 --- a/PigTV.xcodeproj/project.pbxproj
 +++ b/PigTV.xcodeproj/project.pbxproj
 @@ -107,7 +107,6 @@
@@ -3718,10 +3718,10 @@ index eb1f33a0..2ff62ad0 100644
      path="$(src "$name")"
      SOURCES="$SOURCES $path"
 diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
-index 87ee0293..4169ba2a 100644
+index 64aebf70..6d597267 100644
 --- a/docs/ARCHITECTURE.md
 +++ b/docs/ARCHITECTURE.md
-@@ -582,7 +582,7 @@ controls are not used for live play.
+@@ -583,7 +583,7 @@ controls are not used for live play.
    `HideScoresModelTests`, `SportSpoiler*Tests`. The server's sport pages (C-P, C-Q, C-S, C-T, C-V) are for earlier versions
    of the app: this one reads none of them (#624).
  
@@ -3730,10 +3730,10 @@ index 87ee0293..4169ba2a 100644
  
  - **Sport home (1.14.0, SPEC-sport-home)**: on Apple TV and iPad `SportFrontView` draws `SportHomePage`: three columns
    (Catch up, Live now, Coming up; stacked on an iPad in portrait), three cards each (four on a 13-inch iPad in
-@@ -622,11 +622,9 @@ controls are not used for live play.
-   list. All live games and All coming up are sheets of rows (`SportPhoneListRow`; Coming up's carry the competition
-   over the two sides); a filter opens its choices as a sheet over the list, and a weekend's sessions come up over it.
-   A hold opens the card's menu as a sheet (`pigHoldMenu`), never one with nothing in it (`SportCardMenu.offers`).
+@@ -628,11 +628,9 @@ controls are not used for live play.
+ - **All coming up › All events, a competition chosen (#544)**: the sport and league filters offer every followed competition,
+   with rows or not (`SportScheduleRules.competitions`), and a chosen one has pages of its own (`league=`, C-AC: its whole
+   season, where the list without one stops at 14 days). They own the list's paging, its spinner and its Try again.
 -- **Follow cards' data (D-84, Apple 421)**: one card per follow from C-Z (`SportBanners`,
 -  `SportFrontBannerModels.swift`), built from C-R (`SportFrontBannerRules.fallback`) when the server has no
 -  `sportFrontBanners` flag or C-Z has not answered. Pure rules (`SportFrontBannerRules`): the shown event and session,
@@ -3746,7 +3746,7 @@ index 87ee0293..4169ba2a 100644
    pages, the cricket page's other competitions, F1's session tiles, the iPhone's carousel and rows), pure in
    `SportCardRules`, decided again at the press (`SportGamePress`). Live means on air on any of its channels: select
 diff --git a/docs/areas/sport.md b/docs/areas/sport.md
-index b6ac0ac5..b438bf12 100644
+index d0f7ea9b..b78c3f40 100644
 --- a/docs/areas/sport.md
 +++ b/docs/areas/sport.md
 @@ -6,7 +6,7 @@ The Sport tab, follows and hide-scores. The server decides what is a game; the a

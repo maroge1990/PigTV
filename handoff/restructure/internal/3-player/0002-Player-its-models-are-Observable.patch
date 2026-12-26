@@ -1,4 +1,4 @@
-From 1582200495d587b3fa3aa450b2dfcc724ee5872b Mon Sep 17 00:00:00 2001
+From 738bf8990e6c721f4a973fca5e9ee8e59e3d9a0a Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 01:33:02 +0000
 Subject: [PATCH 2/2] Player: its models are @Observable
@@ -13,24 +13,24 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01PPvgnTpmYCJLvrmHtSpA3m
 ---
  PigKit/Sources/PigKit/ContentView.swift       |   4 +-
- PigKit/Sources/PigState/PlaybackModel.swift   | 194 +++++++++---------
+ PigKit/Sources/PigState/PlaybackModel.swift   | 196 +++++++++---------
  PigKit/Sources/PlayerUI/CustomPlayer.swift    |   8 +-
  PigKit/Sources/PlayerUI/PadPlayerChrome.swift |  11 +-
  PigKit/Sources/PlayerUI/PadPlayerViews.swift  |   2 +-
  PigKit/Sources/PlayerUI/PlaybackWindow.swift  |   3 +-
  PigKit/Sources/PlayerUI/PlayerShared.swift    |   8 +-
  .../PlayerUI/PlayerThumbnailStore.swift       |  26 +--
- .../Sources/PlayerUI/RecordingPlayback.swift  | 142 +++++++------
+ .../Sources/PlayerUI/RecordingPlayback.swift  | 140 +++++++------
  PigKit/Sources/PlayerUI/RecordingPlayer.swift |   6 +-
  .../PlayerUI/RecordingTouchChrome.swift       |   6 +-
  PigTVTests/SourceShapeTests.swift             |   7 +-
  12 files changed, 220 insertions(+), 197 deletions(-)
 
 diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
-index 1d0c6d18..86e9e12d 100644
+index eb06d798..4b160bee 100644
 --- a/PigKit/Sources/PigKit/ContentView.swift
 +++ b/PigKit/Sources/PigKit/ContentView.swift
-@@ -398,7 +398,7 @@ struct PlayerHost: View {
+@@ -399,7 +399,7 @@ struct PlayerHost: View {
  }
  
  struct PlayerScreen: View {
@@ -39,7 +39,7 @@ index 1d0c6d18..86e9e12d 100644
      let app: AppModel
      @Environment(\.dismiss) private var dismiss
      /// tvOS: the button that holds focus in the tuning, reconnecting, error and conflict states. Without a claim the
-@@ -408,7 +408,7 @@ struct PlayerScreen: View {
+@@ -409,7 +409,7 @@ struct PlayerScreen: View {
      @State private var lastInput = Date()
      /// Codex review of 406: a finger on a control or the scrub bar keeps the controls up.
      @State private var hold = PlayerControlHold()
@@ -49,10 +49,10 @@ index 1d0c6d18..86e9e12d 100644
      @Environment(\.verticalSizeClass) private var verticalSizeClass
      /// 1.10.0 (SPEC-1.10.0 P1, P6): the card, pills, transport and open list. Build 31: PigTV's controls are the only
 diff --git a/PigKit/Sources/PigState/PlaybackModel.swift b/PigKit/Sources/PigState/PlaybackModel.swift
-index addf7bb7..6a748903 100644
+index 14fa9e99..5da1fa0f 100644
 --- a/PigKit/Sources/PigState/PlaybackModel.swift
 +++ b/PigKit/Sources/PigState/PlaybackModel.swift
-@@ -1,33 +1,33 @@
+@@ -1,36 +1,36 @@
  import Foundation
  import AVKit
 -import Combine
@@ -76,6 +76,10 @@ index addf7bb7..6a748903 100644
      /// #348: the C-I event of the game this play came from (sent with the resolve as `eventId`); nil for any other play.
 -    package var eventID: String?
 +    @ObservationIgnored package var eventID: String?
+     /// #687: the game and channels this play's player was closed with (`AppModel.sportPlay(of:)`), for its closing movement
+     /// only; nil for any other play. The next play has its own model, so it never takes them over (#613).
+-    package var closedWith: PlayContext?
++    @ObservationIgnored package var closedWith: PlayContext?
      /// #348: the channel (and its guide) the server played instead (`fallback.to`); AppModel looks it up in the guide.
      /// nil: one is built from the answer's own fields.
 -    package var fallbackChannel: ((ResolveFallback.Side) -> (Channel, [GuideProgramme])?)?
@@ -95,7 +99,7 @@ index addf7bb7..6a748903 100644
      package struct StepDownFeed {
          package let channel: Channel
          package let programmes: [GuideProgramme]
-@@ -38,23 +38,23 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+@@ -41,23 +41,23 @@ final package class PlaybackModel: ObservableObject, Identifiable {
      /// game running long is never cut off). Codex R2 #5: also the automatic choice's own airing and a Quality choice's
      /// (set by AppModel), checked just before the resolve, after the previous stream's release; nil for a channel the
      /// viewer named elsewhere (checked at the press).
@@ -125,7 +129,7 @@ index addf7bb7..6a748903 100644
  
      /// 1.12.0 Codex R2 #6: a switch (Quality, a zap, This game): `old` stops, and its stream is released, before this
      /// play resolves. When the server does not confirm that release, nothing is resolved: this play takes over the
-@@ -85,10 +85,10 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+@@ -88,10 +88,10 @@ final package class PlaybackModel: ObservableObject, Identifiable {
          return true
      }
  
@@ -139,7 +143,7 @@ index addf7bb7..6a748903 100644
          didSet {
              #if os(tvOS)
              // #35: a play that ends in an error gives the TV back its default mode, even with no player view up (a
-@@ -99,137 +99,137 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+@@ -102,137 +102,137 @@ final package class PlaybackModel: ObservableObject, Identifiable {
      }
      // #35 (Apple 401, 399 Codex round 1): a conflict's decision screen shows no picture: the previous channel's mode
      // inherited by a channel change is given back.
@@ -344,7 +348,7 @@ index addf7bb7..6a748903 100644
  
      /// `pressedAt` (#36, Apple 401): the press on ZapClock's clock when it came before the model (a Watch that waited
      /// for a page to close); nil: now, the model is made at the press (AppModel's beginPlayback and switchPlayback).
-@@ -254,7 +254,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+@@ -257,7 +257,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
      // True once playback sits more than 20 s behind the live edge (after a
      // pause or rewind), polled from the conflict loop so the UI can offer
      // "Go to live".
@@ -353,7 +357,7 @@ index addf7bb7..6a748903 100644
      package func updateLiveEdge() {
          guard let item = player.currentItem, let range = item.seekableTimeRanges.last?.timeRangeValue else {
              behindLive = false; return
-@@ -362,7 +362,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+@@ -365,7 +365,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
  
      /// Codex round 2: one loose seek in flight at a time (`PlayerSeekQueue`); its completion, for this item only, sends
      /// the latest waiting target.
@@ -362,7 +366,7 @@ index addf7bb7..6a748903 100644
  
      private func sendTransportSeek(_ send: PlayerSeekQueue.Send) {
          let tolerance = send.exact ? CMTime.zero : CMTime(seconds: 1, preferredTimescale: 600)
-@@ -400,11 +400,11 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+@@ -403,11 +403,11 @@ final package class PlaybackModel: ObservableObject, Identifiable {
          }
      }
  
@@ -379,7 +383,7 @@ index addf7bb7..6a748903 100644
      // A choice worth showing exists only when there is more than one audio
      // option or any subtitles; otherwise the button stays hidden (no dead UI).
      package var hasTrackChoice: Bool { audioTracks.count > 1 || !subtitleTracks.isEmpty }
-@@ -414,11 +414,11 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+@@ -417,11 +417,11 @@ final package class PlaybackModel: ObservableObject, Identifiable {
      nonisolated package static func trackKey(_ group: String, index: Int) -> String { "\(group).\(index)" }
  
      /// PigTV #616: the viewer's choices in this play, chosen again in each new item (a reconnect starts on the stream's own).
@@ -394,7 +398,7 @@ index addf7bb7..6a748903 100644
  
      package func loadTracks() async {
          guard let item = player.currentItem else { return }
-@@ -541,7 +541,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+@@ -544,7 +544,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
          }
          return items
      }
@@ -403,7 +407,7 @@ index addf7bb7..6a748903 100644
      // Re-issue the metadata when the programme changes so swipe-up stays current.
      package func refreshMetadata() {
          let start = programme()?.startTime
-@@ -1368,7 +1368,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+@@ -1371,7 +1371,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
  
      // MARK: #268 sync marker (Labs)
  
@@ -413,7 +417,7 @@ index addf7bb7..6a748903 100644
      /// What the player knows now, for a sync marker. Reads only; playback is untouched.
      package func syncMarkerState(now: Date = Date()) -> SyncMarker.State {
 diff --git a/PigKit/Sources/PlayerUI/CustomPlayer.swift b/PigKit/Sources/PlayerUI/CustomPlayer.swift
-index 8fab5b9e..36c0a891 100644
+index eb440853..959cf703 100644
 --- a/PigKit/Sources/PlayerUI/CustomPlayer.swift
 +++ b/PigKit/Sources/PlayerUI/CustomPlayer.swift
 @@ -44,7 +44,7 @@ enum PlayerChrome: Equatable {
@@ -453,7 +457,7 @@ index 8fab5b9e..36c0a891 100644
      var body: some View {
          Text(stats?.line ?? " ")
 diff --git a/PigKit/Sources/PlayerUI/PadPlayerChrome.swift b/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
-index cd5aed48..99e72fbd 100644
+index 341253e8..65429c6d 100644
 --- a/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
 +++ b/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
 @@ -35,7 +35,7 @@ struct PadScreen {
@@ -466,7 +470,7 @@ index cd5aed48..99e72fbd 100644
      /// Not observed (audit R05): the controls draw the favourite heart and the EPG logo fallback.
      package let browse: BrowseModel
 @@ -57,6 +57,8 @@ package struct PadLivePlayerChrome: View {
-     private var sportMode: Bool { app.playerShowsGames }
+     private var sportMode: Bool { app.showsGames(for: playback) }
  
      package var body: some View {
 +        // The icon reads the player itself, inside the timeline: a pause nobody here pressed (a call, Siri) redraws it from here.
@@ -535,7 +539,7 @@ index daad469d..6812603c 100644
      /// playback (set at launch, see PigTVAppDelegate). The iPhone simulator
      /// always reports false; the iPad simulator and devices report true.
 diff --git a/PigKit/Sources/PlayerUI/PlayerShared.swift b/PigKit/Sources/PlayerUI/PlayerShared.swift
-index 22bb6a17..37bf1da0 100644
+index 1029f84c..65673832 100644
 --- a/PigKit/Sources/PlayerUI/PlayerShared.swift
 +++ b/PigKit/Sources/PlayerUI/PlayerShared.swift
 @@ -110,7 +110,7 @@ package struct BufferingPill: View {
@@ -563,7 +567,7 @@ index 22bb6a17..37bf1da0 100644
 -    @ObservedObject package var playback: PlaybackModel
 +    package let playback: PlaybackModel
      package let browse: BrowseModel?
-     /// `AppModel.sportPlay?.eventID`: the play came from Sport (TC2), nil for every other play.
+     /// `AppModel.sportPlay(of:)`'s event: the play came from Sport (TC2), nil for every other play.
      package var sportEventID: String? = nil
 @@ -241,7 +241,7 @@ package struct TuningCard: View {
      }
@@ -637,7 +641,7 @@ index 2e4d50cf..eff6069f 100644
      init(client: APIClient, recordingID: Int) {
          self.client = client
 diff --git a/PigKit/Sources/PlayerUI/RecordingPlayback.swift b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
-index 10ab515d..6f599882 100644
+index f34a5b8b..e29e106a 100644
 --- a/PigKit/Sources/PlayerUI/RecordingPlayback.swift
 +++ b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
 @@ -15,16 +15,16 @@ import SportCore
@@ -796,7 +800,7 @@ index 10ab515d..6f599882 100644
                  self.updateStartTimer(generation: generation)
                  self.updateStallTimer(generation: generation)
              }
-@@ -718,7 +724,12 @@ final class RecordingPlayerModel: ObservableObject {
+@@ -719,7 +725,12 @@ final class RecordingPlayerModel: ObservableObject {
          watchingLive && player.currentItem?.duration.isNumeric != true ? time : RecordingTimeline.shortOfTheEnd(time, current: timeline.elapsed, end: timeline.end)
      }
  
@@ -810,7 +814,7 @@ index 10ab515d..6f599882 100644
  
      /// #378: the transport's bounds: the recording's start to its seekable end; `current` overrides where the play is (a
      /// scan's own position, ahead of the seeks it has asked for).
-@@ -753,9 +764,9 @@ final class RecordingPlayerModel: ObservableObject {
+@@ -754,9 +765,9 @@ final class RecordingPlayerModel: ObservableObject {
      }
  
      /// The player's transport is scanning or scrubbing (set by the view): auto-skip waits. Cleared with the item.
@@ -822,28 +826,23 @@ index 10ab515d..6f599882 100644
      private var transportSeeks: Int { (seekQueue.inFlight == nil ? 0 : 1) + (seekQueue.waiting == nil ? 0 : 1) }
  
      /// Auto-skip acts only in ordinary playback: playing, the transport at rest and none of its seeks landing. Pure.
-@@ -765,12 +776,12 @@ final class RecordingPlayerModel: ObservableObject {
- 
-     func play() {
+@@ -768,13 +779,13 @@ final class RecordingPlayerModel: ObservableObject {
          player.play()
+         // PigTV #685: its pause ended the start's wait, and one played on from at once may never be reported.
+         if rateObservation != nil, !hasPlayed, error == nil, startTimer == nil { armStartTimer(generation: generation) }
 -        objectWillChange.send()
 +        pauseRevision &+= 1
      }
  
      func pause() {
          player.pause()
+         endStartWait()
 -        objectWillChange.send()
 +        pauseRevision &+= 1
      }
  
-     // MARK: Go to live (#335)
-@@ -836,16 +847,16 @@ final class RecordingPlayerModel: ObservableObject {
- 
-     func togglePause() {
-         if player.rate == 0 { player.play() } else { player.pause() }
--        objectWillChange.send()
-+        pauseRevision &+= 1
-     }
+     /// PigTV #685: the viewer's pause ends the start's wait itself. Asked whether it is paused as the time runs out, the
+@@ -853,11 +864,11 @@ final class RecordingPlayerModel: ObservableObject {
  
      // MARK: Audio and subtitle tracks (K18, as PlaybackModel's R09)
  
@@ -860,7 +859,7 @@ index 10ab515d..6f599882 100644
      /// A choice worth showing: more than one audio option, or any subtitles (else the button stays hidden).
      var hasTrackChoice: Bool { audioTracks.count > 1 || !subtitleTracks.isEmpty }
  
-@@ -972,8 +983,18 @@ final class RecordingPlayerModel: ObservableObject {
+@@ -984,8 +995,18 @@ final class RecordingPlayerModel: ObservableObject {
      }
  }
  
@@ -880,7 +879,7 @@ index 10ab515d..6f599882 100644
      @Environment(\.dismiss) private var dismiss
      @Environment(\.pigRecordingPlayerCover) private var cover
      /// Runs after the player has stopped and saved its position (the caller
-@@ -985,9 +1006,10 @@ package struct RecordingPlayerScreen: View {
+@@ -997,9 +1018,10 @@ package struct RecordingPlayerScreen: View {
      package init(recording: Recording, client: APIClient, fromStart: Bool = false, fromLive: Bool = false, noLive: Bool = false,
           fromBeginning: Bool = false, resumeAt: Double? = nil, download: RecordingOfflineMedia? = nil,
           onClose: (() -> Void)? = nil) {
@@ -894,7 +893,7 @@ index 10ab515d..6f599882 100644
          self.onClose = onClose
      }
  
-@@ -1054,7 +1076,7 @@ package struct RecordingPlayerScreen: View {
+@@ -1066,7 +1088,7 @@ package struct RecordingPlayerScreen: View {
              model.start()
              #endif
          }

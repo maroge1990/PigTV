@@ -1,4 +1,4 @@
-From b4e8c57f7f79dd7b4ef01d606f45c1dd3113a500 Mon Sep 17 00:00:00 2001
+From 71c5cb64597532bac7429a8e6e900c0becbd9d0f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 01:29:03 +0000
 Subject: [PATCH 4/7] Sport: its models are @Observable
@@ -33,11 +33,11 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTpmYCJLvrmHtSpA3m
  .../Sources/SportCore/SportFrontModel.swift   | 42 ++++++++---------
  .../SportUI/SettingsSportHomeView.swift       | 24 +++++-----
  .../SportUI/SportFollowSettingsView.swift     | 29 ++++++------
- PigKit/Sources/SportUI/SportHomePage.swift    | 29 +++++++-----
+ PigKit/Sources/SportUI/SportHomePage.swift    | 32 ++++++++-----
  PigKit/Sources/SportUI/SportPages.swift       |  6 +--
  .../Sources/SportUI/SportScheduleViews.swift  |  4 +-
  PigTVTests/SourceShapeTests.swift             |  7 ---
- 18 files changed, 156 insertions(+), 157 deletions(-)
+ 18 files changed, 159 insertions(+), 157 deletions(-)
 
 diff --git a/PigKit/Sources/PigState/SportPages+PigState.swift b/PigKit/Sources/PigState/SportPages+PigState.swift
 index da0a7e9e..c3130c1b 100644
@@ -106,7 +106,7 @@ index da0a7e9e..c3130c1b 100644
      package func claimPopUps(_ layer: UUID) { popUpLayer = layer }
  
 diff --git a/PigKit/Sources/PlayerUI/PlayerShared.swift b/PigKit/Sources/PlayerUI/PlayerShared.swift
-index db784de4..22bb6a17 100644
+index 5a09811a..1029f84c 100644
 --- a/PigKit/Sources/PlayerUI/PlayerShared.swift
 +++ b/PigKit/Sources/PlayerUI/PlayerShared.swift
 @@ -531,10 +531,10 @@ struct PlayerRowPanel: ViewModifier {
@@ -124,7 +124,7 @@ index db784de4..22bb6a17 100644
  
      var body: some View { content(PlayerGames.current(front: front, preferences: preferences)) }
 diff --git a/PigKit/Sources/RecordingsUI/RecordedPage.swift b/PigKit/Sources/RecordingsUI/RecordedPage.swift
-index 977c3b1a..bf4c987a 100644
+index ecdae4ab..caed1174 100644
 --- a/PigKit/Sources/RecordingsUI/RecordedPage.swift
 +++ b/PigKit/Sources/RecordingsUI/RecordedPage.swift
 @@ -186,7 +186,7 @@ struct RecordedPage<Other: View>: View {
@@ -146,7 +146,7 @@ index 977c3b1a..bf4c987a 100644
  
      // MARK: What the page reads
 diff --git a/PigKit/Sources/RecordingsUI/ScheduledSection.swift b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
-index 54e1126b..4768f85a 100644
+index 1a87c576..3d706065 100644
 --- a/PigKit/Sources/RecordingsUI/ScheduledSection.swift
 +++ b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
 @@ -119,7 +119,7 @@ struct RuleRequest: Identifiable {
@@ -158,7 +158,7 @@ index 54e1126b..4768f85a 100644
      /// The bookings, as the strip counts them (RecordedPage).
      let bookings: [ScheduledRecording]
      /// The iPhone's rows: two lines and the time, no columns.
-@@ -575,7 +575,7 @@ private struct ChooseInsteadCard: View {
+@@ -585,7 +585,7 @@ private struct ChooseInsteadCard: View {
  struct RecordingsRecurringSection: View {
      let model: BrowseModel
      let presenter: AppPresenter
@@ -168,7 +168,7 @@ index 54e1126b..4768f85a 100644
      @State private var request: RuleRequest?
      @State private var after = PigPopUpDeferredChoice<@MainActor () -> Void>()
 diff --git a/PigKit/Sources/SearchUI/SearchTab.swift b/PigKit/Sources/SearchUI/SearchTab.swift
-index 0a853b7f..3d0bcb69 100644
+index a99ba7b7..46ceda83 100644
 --- a/PigKit/Sources/SearchUI/SearchTab.swift
 +++ b/PigKit/Sources/SearchUI/SearchTab.swift
 @@ -234,7 +234,7 @@ package struct SearchTabPage: View {
@@ -201,7 +201,7 @@ index 0a853b7f..3d0bcb69 100644
          let item = SearchTabItem.team(team)
          let key = item.ownID
 diff --git a/PigKit/Sources/SearchUI/SearchTouchModel.swift b/PigKit/Sources/SearchUI/SearchTouchModel.swift
-index 8047c484..1405dd78 100644
+index 607ac12a..593efbc3 100644
 --- a/PigKit/Sources/SearchUI/SearchTouchModel.swift
 +++ b/PigKit/Sources/SearchUI/SearchTouchModel.swift
 @@ -211,8 +211,12 @@ private struct SearchTouchUpkeep: ViewModifier {
@@ -799,7 +799,7 @@ index 1cdaf965..2a22dd30 100644
      }
  }
 diff --git a/PigKit/Sources/SportUI/SportHomePage.swift b/PigKit/Sources/SportUI/SportHomePage.swift
-index d2906736..7a54353a 100644
+index 14166caa..40e0619d 100644
 --- a/PigKit/Sources/SportUI/SportHomePage.swift
 +++ b/PigKit/Sources/SportUI/SportHomePage.swift
 @@ -264,11 +264,22 @@ struct SportLaneCards: Layout {
@@ -838,7 +838,17 @@ index d2906736..7a54353a 100644
      }
  
      /// Scores hidden when the answer or the account's preference says so (#278), as every Sport page decides it.
-@@ -420,9 +431,9 @@ struct SportHomePage: View {
+@@ -349,6 +360,9 @@ struct SportHomePage: View {
+     }
+ 
+     var body: some View {
++        // What the full list's pop-up is drawn from: SwiftUI draws it with the page's values as this body last ran, so the
++        // body follows them. Without it a Top Shelf link's list opened on its first game (`arrival` was still nil).
++        let _ = (arrival, sport, order, generation, model.labels)
+         TimelineView(.periodic(from: .now, by: 30)) { context in
+             #if os(iOS)
+             if SportFrontView.phone(width: sizeClass) {
+@@ -420,9 +434,9 @@ struct SportHomePage: View {
          .onChange(of: app.presenter.idle) { _, idle in
              if idle { listUncovered(sportPageUp: presenter?.presented != nil) }
          }
@@ -850,7 +860,7 @@ index d2906736..7a54353a 100644
          .onReceive(NotificationCenter.default.publisher(for: .pigCloseCovers)) { _ in
              chosen = nil
              pendingMenu = nil
-@@ -437,12 +448,6 @@ struct SportHomePage: View {
+@@ -437,12 +451,6 @@ struct SportHomePage: View {
          !app.presenter.idle || sportPageUp
      }
  
@@ -893,10 +903,10 @@ index ce76325c..0ca50367 100644
      let browse: BrowseModel
      let dismissed: () -> Void
 diff --git a/PigKit/Sources/SportUI/SportScheduleViews.swift b/PigKit/Sources/SportUI/SportScheduleViews.swift
-index 9032a1d7..bed89e6b 100644
+index 4e120ae7..4a682eea 100644
 --- a/PigKit/Sources/SportUI/SportScheduleViews.swift
 +++ b/PigKit/Sources/SportUI/SportScheduleViews.swift
-@@ -834,9 +834,9 @@ private struct PlannedNotice {
+@@ -890,9 +890,9 @@ private struct PlannedNotice {
      let words: String
  }
  

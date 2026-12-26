@@ -1,4 +1,4 @@
-From 618dede34946e7e5a6284a78e10b1fdf5faa61d5 Mon Sep 17 00:00:00 2001
+From 2873832163efb08f0e23d64a44afa792a536fb30 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 01:22:36 +0000
 Subject: [PATCH 1/7] Sport: the old sport pages' models go; Hide scores has
@@ -123,10 +123,10 @@ similarity index 100%
 rename from PigKit/Sources/PigBase/SportFixtureModels+PigBase.swift
 rename to PigKit/Sources/PigBase/FixtureText.swift
 diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
-index 571b338c..1d0c6d18 100644
+index 334aa1ab..eb06d798 100644
 --- a/PigKit/Sources/PigKit/ContentView.swift
 +++ b/PigKit/Sources/PigKit/ContentView.swift
-@@ -645,7 +645,7 @@ struct AppRootCover: ViewModifier {
+@@ -646,7 +646,7 @@ struct AppRootCover: ViewModifier {
          let front = browse.sportFront.front
          let games = front?.games ?? []
          return RecordingSportContext(games: games, known: RecordingTeams.known(games: games, follows: front?.follows ?? []),
@@ -266,10 +266,10 @@ index 1bc55dad..0d78e2fe 100644
          let front = browse.sportFront
          if let at = front.updatedAt, now.timeIntervalSince(at) < sportFrontMaxAge { return }
 diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
-index 00a920aa..329e60f6 100644
+index a21446e4..f1518f40 100644
 --- a/PigKit/Sources/PigState/AppModel.swift
 +++ b/PigKit/Sources/PigState/AppModel.swift
-@@ -1555,19 +1555,13 @@ final package class AppModel: ChangeSuppressing {
+@@ -1573,19 +1573,13 @@ final package class AppModel: ChangeSuppressing {
      // Offline Home fixture (PIGTV_UI_TEST_SCREEN=home): the guide fixture
      // plus favourites, recordings, sport events and logos.
      /// `sportFront`: the server also has the Sport front page (C-R; PIGTV_UI_TEST_SCREEN=front).
@@ -291,7 +291,7 @@ index 00a920aa..329e60f6 100644
          guard let address = try? ServerAddress("http://127.0.0.1:3000"),
                let info = try? JSONDecoder().decode(ServerInfo.self, from: Data((#"{"name":"PigTV","version":"3.9.0","build":"0503","apiVersion":1,"features":{"library":true,"playbackResolve":true,"sportsEvents":true,"guideCategories":true"# + front + "}}").utf8)) else { return }
          let client = APIClient(address: address, token: "fixture", info: info, accountID: 1)
-@@ -1677,8 +1671,7 @@ final package class AppModel: ChangeSuppressing {
+@@ -1695,8 +1689,7 @@ final package class AppModel: ChangeSuppressing {
      package func injectPlayerGamesFixture(_ front: SportFront, playing: String) {
          guard let browse else { return }
          browse.sportFront.setFixture(front)
@@ -302,10 +302,10 @@ index 00a920aa..329e60f6 100644
      }
  
 diff --git a/PigKit/Sources/PigState/BrowseModel.swift b/PigKit/Sources/PigState/BrowseModel.swift
-index e414ee78..255c637f 100644
+index e9b4bdda..b5f6cc13 100644
 --- a/PigKit/Sources/PigState/BrowseModel.swift
 +++ b/PigKit/Sources/PigState/BrowseModel.swift
-@@ -264,16 +264,7 @@ final package class BrowseModel {
+@@ -268,16 +268,7 @@ final package class BrowseModel {
  
      package var sport: SportModel { sportData.sport }
      package var sportEnabled: Bool { sportData.sportEnabled }
@@ -337,7 +337,7 @@ index 74ca7d5d..085e8ed2 100644
          return list(front.front, hidden: hidden, labels: front.labels, sportOrder: front.front?.sportOrder)
      }
 diff --git a/PigKit/Sources/PigState/TopShelfExport.swift b/PigKit/Sources/PigState/TopShelfExport.swift
-index 86691fe3..6ed19f0f 100644
+index a812e7d2..54f967c5 100644
 --- a/PigKit/Sources/PigState/TopShelfExport.swift
 +++ b/PigKit/Sources/PigState/TopShelfExport.swift
 @@ -124,7 +124,7 @@ extension BrowseModel {
@@ -346,11 +346,11 @@ index 86691fe3..6ed19f0f 100644
          let front = sportFront
 -        let hidden = SportSpoilers.hidden(preference: f1Page.hidesSpoilers, answer: front.front?.spoilerFree, page: false)
 +        let hidden = SportSpoilers.hidden(preference: hideScores.hidesSpoilers, answer: front.front?.spoilerFree, page: false)
-         return TopShelfGames.games(front.front, answeredAt: front.updatedAt, hidden: hidden,
-                                    labels: front.labels, now: now)
-     }
+         let games = TopShelfGames.games(front.front, answeredAt: front.updatedAt, hidden: hidden,
+                                         labels: front.labels, now: now)
+         // PigTV#673: a badge on the game card sits on a light disc. The address is part of the card's file name, so a card
 diff --git a/PigKit/Sources/PlayerUI/CustomPlayer.swift b/PigKit/Sources/PlayerUI/CustomPlayer.swift
-index f57cbf8b..8fab5b9e 100644
+index 885b8c16..eb440853 100644
 --- a/PigKit/Sources/PlayerUI/CustomPlayer.swift
 +++ b/PigKit/Sources/PlayerUI/CustomPlayer.swift
 @@ -86,7 +86,7 @@ package struct CustomPlayerView: View {
@@ -364,7 +364,7 @@ index f57cbf8b..8fab5b9e 100644
      private var gameRows: [PlayerGame] {
 @@ -213,11 +213,11 @@ package struct CustomPlayerView: View {
          // and kept fresh while the switcher is open.
-         .task(id: app.sportPlay) {
+         .task(id: app.sportPlay(of: playback)) {
              guard gamesMode, let browse else { return }
 -            await browse.sportFront.refresh(preferences: browse.f1Page)
 +            await browse.sportFront.refresh(preferences: browse.hideScores)
@@ -386,7 +386,7 @@ index f57cbf8b..8fab5b9e 100644
                  let rows = PlayerGames.switcherGames(games, playing: playingGame(in: games))
                  PlayerSwitcher(count: rows.count, conveyor: conveyor, gameRows: true) { index in
 diff --git a/PigKit/Sources/PlayerUI/PadPlayerChrome.swift b/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
-index cdc2df46..cd5aed48 100644
+index 46ab4fda..341253e8 100644
 --- a/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
 +++ b/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
 @@ -63,7 +63,7 @@ package struct PadLivePlayerChrome: View {
@@ -400,7 +400,7 @@ index cdc2df46..cd5aed48 100644
                      } else {
 @@ -82,11 +82,11 @@ package struct PadLivePlayerChrome: View {
          // #334: the live games are read again when a play from Sport begins, and kept fresh while Live games is open.
-         .task(id: app.sportPlay) {
+         .task(id: app.sportPlay(of: playback)) {
              guard sportMode else { return }
 -            await browse.sportFront.refresh(preferences: browse.f1Page)
 +            await browse.sportFront.refresh(preferences: browse.hideScores)
@@ -413,7 +413,7 @@ index cdc2df46..cd5aed48 100644
          .onChange(of: app.playerNotice) { _, text in
              guard let text else { return }
 diff --git a/PigKit/Sources/PlayerUI/PlayerShared.swift b/PigKit/Sources/PlayerUI/PlayerShared.swift
-index a18f3d27..db784de4 100644
+index 3a0688fa..5a09811a 100644
 --- a/PigKit/Sources/PlayerUI/PlayerShared.swift
 +++ b/PigKit/Sources/PlayerUI/PlayerShared.swift
 @@ -202,7 +202,7 @@ package struct TuningCard: View {
@@ -435,7 +435,7 @@ index a18f3d27..db784de4 100644
  
      var body: some View { content(PlayerGames.current(front: front, preferences: preferences)) }
 diff --git a/PigKit/Sources/SearchUI/SearchPhone.swift b/PigKit/Sources/SearchUI/SearchPhone.swift
-index 071df2a0..1a7f4ce6 100644
+index 44398f06..f6017812 100644
 --- a/PigKit/Sources/SearchUI/SearchPhone.swift
 +++ b/PigKit/Sources/SearchUI/SearchPhone.swift
 @@ -478,7 +478,7 @@ struct SearchPhoneLook {
@@ -4252,7 +4252,7 @@ index 2e0e081b..c4aca58b 100644
  nonisolated package struct SportSkeletonStatus: Equatable, Sendable {
      package enum Tone: Equatable, Sendable { case live, finished, upcoming }
 diff --git a/PigKit/Sources/SportUI/SportHomePage.swift b/PigKit/Sources/SportUI/SportHomePage.swift
-index ed323522..2126ce5c 100644
+index 5438da2a..dd0f9978 100644
 --- a/PigKit/Sources/SportUI/SportHomePage.swift
 +++ b/PigKit/Sources/SportUI/SportHomePage.swift
 @@ -268,7 +268,7 @@ struct SportHomePage: View {
@@ -4295,7 +4295,7 @@ index ed323522..2126ce5c 100644
          .task(id: SportHomeLaterAsk(answered: model.front != nil, at: model.updatedAt)) { await loadLater() }
          .onChange(of: known, initial: true) { _, now in if now { settled = true } }
 diff --git a/PigTV.xcodeproj/project.pbxproj b/PigTV.xcodeproj/project.pbxproj
-index 59f10bdf..72dc5694 100644
+index 84c8bdfa..3babe378 100644
 --- a/PigTV.xcodeproj/project.pbxproj
 +++ b/PigTV.xcodeproj/project.pbxproj
 @@ -105,10 +105,6 @@
@@ -7075,13 +7075,13 @@ index 72bdc3d5..a8f7a26a 100644
              .buttonStyle(PigSecondaryButtonStyle())
              .appPresentations(app.presenter, app: app, browse: browse))
 diff --git a/PigTVTests/SportHomePhoneTests.swift b/PigTVTests/SportHomePhoneTests.swift
-index 6e83b4d2..51fde295 100644
+index 5f35903a..79382b1b 100644
 --- a/PigTVTests/SportHomePhoneTests.swift
 +++ b/PigTVTests/SportHomePhoneTests.swift
-@@ -79,7 +79,7 @@ final class SportHomePhoneHostedTests: XCTestCase {
-         ]
-         browse.recordings += try JSONDecoder().decode([Recording].self, from: JSONSerialization.data(withJSONObject: recordings))
-         browse.sportFront.setFixture(try JSONDecoder().decode(SportFront.self, from: Fixture.data("sport-front-0381.json")))
+@@ -101,7 +101,7 @@ final class SportHomePhoneHostedTests: XCTestCase {
+             browse.recordings += try JSONDecoder().decode([Recording].self, from: JSONSerialization.data(withJSONObject: recordings))
+         }
+         browse.sportFront.setFixture(try JSONDecoder().decode(SportFront.self, from: front))
 -        browse.f1Page.setFixture(F1Page(available: false))
 +        browse.hideScores.setFixture()
          let shown = try HostedScreen(SportFrontView(app: app, browse: browse)
@@ -7890,7 +7890,7 @@ index e590f3b1..4546e39d 100644
      }
  }
 diff --git a/PigTVTests/TopShelfGamesTests.swift b/PigTVTests/TopShelfGamesTests.swift
-index ef05765d..54fd9301 100644
+index 94715337..451afd57 100644
 --- a/PigTVTests/TopShelfGamesTests.swift
 +++ b/PigTVTests/TopShelfGamesTests.swift
 @@ -96,7 +96,7 @@ final class TopShelfGamesTests: XCTestCase {
@@ -7902,7 +7902,7 @@ index ef05765d..54fd9301 100644
          let shelf = try XCTUnwrap(browse.topShelfGames(now: Self.now)).map(\.id)
          XCTAssertEqual(shelf, Array(expected.prefix(TopShelfSnapshot.gameLimit)), "the cap keeps the account's first sports")
          XCTAssertFalse(shelf.contains("nfl5"))
-@@ -173,7 +173,7 @@ final class TopShelfGamesTests: XCTestCase {
+@@ -189,7 +189,7 @@ final class TopShelfGamesTests: XCTestCase {
          let server = try FakePigTVServer()
          defer { server.http.stop() }
          let browse = BrowseModel(client: try server.client())
@@ -7911,7 +7911,7 @@ index ef05765d..54fd9301 100644
          browse.sportFront.setFixture(try Self.front([Self.game("g")]), answeredAt: Self.now)
          let game = try XCTUnwrap(browse.topShelfGames(now: Self.now)?.first)
          XCTAssertNil(game.scores)
-@@ -385,7 +385,7 @@ final class TopShelfGamesTests: XCTestCase {
+@@ -401,7 +401,7 @@ final class TopShelfGamesTests: XCTestCase {
          let browse = BrowseModel(client: try server.client(extraFeatures: #""sportFront":true"#))
          await AppFreshness.refreshSportFrontIfStale(browse, topShelf: true)
          XCTAssertEqual(server.http.requests(path: "/api/sports/pages/preferences").count, 1, "read as the app opens")
@@ -7994,7 +7994,7 @@ index 9c1bef47..1adc6051 100644
              XCTAssertNoThrow(try JSONSerialization.jsonObject(with: Data(contentsOf: url)), name)
              XCTAssertFalse(url.path.contains("/PigTVTests/Fixtures/"), "\(name) is read from the bundle, not the source tree")
 diff --git a/TESTING.md b/TESTING.md
-index f8884a7f..a8523994 100644
+index 8680c159..af4289cc 100644
 --- a/TESTING.md
 +++ b/TESTING.md
 @@ -128,7 +128,7 @@ To check a change against the cloud runner: build for testing, copy `Build/Produ
@@ -8012,8 +8012,8 @@ index f8884a7f..a8523994 100644
  | `PIGTV_UI_TEST_CLASH` | `1`: the Recordings fixture adds two schedules that clash; one loses (`beatenBy`) and offers "Record this one instead" (#12) |
 -| `PIGTV_UI_TEST_FRONT_F1` | `1` (with `front`): the Motorsport page embeds the F1 fixture's weekend |
  | `PIGTV_UI_TEST_GAME_LINK` | `<game id>` (with `front`): each Darwin notification `au.markrogers.PigTV.uiTest.gameLink` delivers `pigtv://game?id=<game id>` as the Top Shelf's game button does (`SportHomeUITests`, #412) |
- | `PIGTV_UI_TEST_UPCOMING_JSON` | #437: Upcoming's `sports/upcoming` pages, base64 `{ "<scope>[\|team:<follow name>]": [page, …] }`, each `nextCursor` the next page's index or null; a query with no key answers 404 (today's Upcoming). `SportUpcomingPagedUITests` |
- | `PIGTV_UI_TEST_UPCOMING_TEAM` | #437: Upcoming opens with this team chosen in its team filter (a competitor's name, e.g. `Packers`) |
+ | `PIGTV_UI_TEST_UPCOMING_JSON` | #437: Upcoming's `sports/upcoming` pages, base64 `{ "<scope>[\|league:<league>][\|team:<follow name>]": [page, …] }`, each `nextCursor` the next page's index or null; a query with no key answers 404 (today's Upcoming). `SportUpcomingPagedUITests` |
+ | `PIGTV_UI_TEST_UPCOMING_LEAGUE_WAIT` | #544: seconds a chosen competition's first page takes; the first one asked for then fails. `SportSeasonUITests` |
 diff --git a/Tools/test-contracts.sh b/Tools/test-contracts.sh
 index a76a680c..eb1f33a0 100644
 --- a/Tools/test-contracts.sh
@@ -8036,10 +8036,10 @@ index a76a680c..eb1f33a0 100644
      SOURCES="$SOURCES $path"
  done
 diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
-index 727b7cb8..87ee0293 100644
+index 1091d9f4..64aebf70 100644
 --- a/docs/ARCHITECTURE.md
 +++ b/docs/ARCHITECTURE.md
-@@ -536,7 +536,7 @@ controls are not used for live play.
+@@ -537,7 +537,7 @@ controls are not used for live play.
    games list `PlayerGames.list`: followed teams' games first, at most 10), written into the same snapshot (`games`,
    `gamesAt`; absent in older snapshots). Title: both teams, the score between them only when allowed; above it the
    league, the clock (`SportFrontText.cardClock`) and "Recording" for a game anyone in the household records (C-R
@@ -8048,7 +8048,7 @@ index 727b7cb8..87ee0293 100644
    hides; the answer's `spoilerFree` too); switching it (`onSpoilerFreeChange`) rewrites the saved file without scores at
    once (`TopShelfExport.hideScores`), then exports again once the choice is read. Picture: a 960×540 pt card at scale 2
    (`TopShelfGameCardView`: both badges, logo on a light disc or the team code, the names; no score or clock, so it is
-@@ -544,7 +544,7 @@ controls are not used for live play.
+@@ -545,7 +545,7 @@ controls are not used for live play.
    `pigtv://game?id=…` (`AppModel.showGame`: an open player is closed first through `endPlayback`, then the Sport tab with
    that game as the hero, as a long press would). The extension shows the games only while their answer is under 15 min
    old, else the channels; the foreground minute pass asks for the front page when it is older than 55 s (tvOS,
@@ -8057,7 +8057,7 @@ index 727b7cb8..87ee0293 100644
  
  ## Sport
  
-@@ -571,17 +571,16 @@ controls are not used for live play.
+@@ -572,17 +572,16 @@ controls are not used for live play.
    height, quality buttons in columns of one width, focus rules in `SportChannelCardRules`, tests
    `SportChannelCardTests`); iPhone keeps `SportChannelPicker`.
  
@@ -8080,7 +8080,7 @@ index 727b7cb8..87ee0293 100644
  
  ### Sport home (C-R, C-Z)
  
-@@ -713,7 +712,7 @@ controls are not used for live play.
+@@ -719,7 +718,7 @@ controls are not used for live play.
    one after another, each built from the state its turn finds; the server's answer is what shows ("Not saved: …" and a
    re-read otherwise). Unfollowing asks whether to keep a "Record every game" (`forgetRules`). Questions are alerts on the
    screen that asked (`SportQuestionPresenter`). A spoiler-free change makes the sport pages' preferences
@@ -8090,7 +8090,7 @@ index 727b7cb8..87ee0293 100644
    (`SportFollowFixtures`); tests `SportFollowLogicTests`, `SportFollowSettingsModelTests`, `SportSettingsUITests`.
  
 diff --git a/docs/areas/sport.md b/docs/areas/sport.md
-index 780ddde1..b6ac0ac5 100644
+index 492f6aae..d0f7ea9b 100644
 --- a/docs/areas/sport.md
 +++ b/docs/areas/sport.md
 @@ -10,7 +10,7 @@ The Sport tab, follows and hide-scores. The server decides what is a game; the a
@@ -8120,7 +8120,7 @@ index 780ddde1..b6ac0ac5 100644
 -- Follows, hidden scores: `SportFollowTests`, `SettingsSport*Tests`, `SportSpoiler*Tests`, `SportHideScoresWriterTests`
 +- Follows, hidden scores: `SportFollowTests`, `SettingsSport*Tests`, `HideScoresModelTests`, `SportPageSpoilerTests`, `SportSpoiler*Tests`, `SportHideScoresWriterTests`
  
- **Screen tests:** `SportHomeUITests`, `SportFrontUITests`, `SportUpcomingUITests`,
+ **Screen tests:** `SportHomeUITests`, `SportFrontUITests`, `SportUpcomingUITests`, `SportSeasonUITests`,
  `SportSettingsUITests`, `IPadSport*UITests`, `PhoneUprightUITests`, `WatchReminderUITests`.
 -- 
 2.43.0

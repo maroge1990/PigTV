@@ -1,4 +1,4 @@
-From df4632e1063ef6c776acc1604850821d61669179 Mon Sep 17 00:00:00 2001
+From 7f9832a5ce16caa01ecf1039cc4b1cdfa6addf02 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 01:30:17 +0000
 Subject: [PATCH 3/4] Recordings: the tab's place is @Observable
@@ -49,7 +49,7 @@ index 50ebfaf7..c1c27e45 100644
      /// The offline fixture can open on Scheduled or Recurring (PIGTV_UI_TEST_RECORDINGS_SECTION, DEBUG only).
      private static var initialSection: RecordedRules.Section {
 diff --git a/PigKit/Sources/RecordingsUI/RecordedPage.swift b/PigKit/Sources/RecordingsUI/RecordedPage.swift
-index bf4c987a..b6d7299e 100644
+index caed1174..8cce1fd1 100644
 --- a/PigKit/Sources/RecordingsUI/RecordedPage.swift
 +++ b/PigKit/Sources/RecordingsUI/RecordedPage.swift
 @@ -184,7 +184,7 @@ struct RecordedPage<Other: View>: View {

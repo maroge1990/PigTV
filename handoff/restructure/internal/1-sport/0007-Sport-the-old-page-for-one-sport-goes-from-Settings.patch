@@ -1,4 +1,4 @@
-From 054109b1d187cb584d2fb8f1d8728d37eedff45d Mon Sep 17 00:00:00 2001
+From 31a2e8a35f7516187c89395cfbf02c44c569d768 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 01:45:37 +0000
 Subject: [PATCH 7/7] Sport: the old page for one sport goes from Settings
@@ -1161,7 +1161,7 @@ index fe82910a..412d01da 100644
  
  extension SportFollowLogicTests {
 diff --git a/PigTVTests/SportRuleOwnerTests.swift b/PigTVTests/SportRuleOwnerTests.swift
-index 1618ebbe..b5dcb2bb 100644
+index 61897dd9..00d43df8 100644
 --- a/PigTVTests/SportRuleOwnerTests.swift
 +++ b/PigTVTests/SportRuleOwnerTests.swift
 @@ -27,6 +27,8 @@ final class SportRuleOwnerTests: XCTestCase {
@@ -1315,10 +1315,10 @@ index 52c776cf..00000000
 -    }
 -}
 diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
-index 4169ba2a..7eee2347 100644
+index 6d597267..dc418a9c 100644
 --- a/docs/ARCHITECTURE.md
 +++ b/docs/ARCHITECTURE.md
-@@ -697,18 +697,12 @@ controls are not used for live play.
+@@ -703,18 +703,12 @@ controls are not used for live play.
    and opens its competitions at once when the catalogue has more than one (`opensCompetitions`). The T3 shots' hook
    `PIGTV_UI_TEST_SPORT_LIFTED=<sport>` opens the fixture with that tile lifted. Then My favourites. The
    iPhone's is the same page (`SettingsSportLook.phone`; iPhone design spec, section 8): Scores first, tiles and favourites

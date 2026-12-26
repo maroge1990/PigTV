@@ -1,4 +1,4 @@
-From b2d4af0d5151687f98677a9e8b300fb9a0c17c50 Mon Sep 17 00:00:00 2001
+From 8b903d57f62784f03dc5fc6c5e9d800be8f13f05 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 01:30:17 +0000
 Subject: [PATCH 1/4] Guide: its models are @Observable
@@ -126,10 +126,10 @@ index 0e37f0d7..35f945b1 100644
      }
  }
 diff --git a/PigKit/Sources/GuideUI/GuideView.swift b/PigKit/Sources/GuideUI/GuideView.swift
-index 72c9c58e..5a585b6f 100644
+index 265b04e1..7e450874 100644
 --- a/PigKit/Sources/GuideUI/GuideView.swift
 +++ b/PigKit/Sources/GuideUI/GuideView.swift
-@@ -27,34 +27,44 @@ private struct GuideFocus: Hashable {
+@@ -28,34 +28,44 @@ private struct GuideFocus: Hashable {
  }
  
  /// maroge1990/PigTV#360 (G1): what changes on every press in the grid, held where GuideView.body does not observe it.
@@ -187,7 +187,7 @@ index 72c9c58e..5a585b6f 100644
      @ViewBuilder let content: (Date) -> Content
      var body: some View { content(clock.now) }
  }
-@@ -306,7 +316,7 @@ package struct GuideView: View {
+@@ -308,7 +318,7 @@ package struct GuideView: View {
              // reappeared. Coalesced (R18); the grid returns to the top row and
              // the live baseline once taps settle.
              .onChange(of: filter) {
@@ -196,7 +196,7 @@ index 72c9c58e..5a585b6f 100644
                  filterResetPending = true
                  scheduleRowsRefresh(after: .milliseconds(250))
              }
-@@ -479,7 +489,7 @@ package struct GuideView: View {
+@@ -481,7 +491,7 @@ package struct GuideView: View {
                          // #360 (G1): only the strip observes this; the body is not re-evaluated by a move.
                          focusChanged: { channel, start in
                              let value = GuideFocus(channel: channel, start: start)
@@ -205,7 +205,7 @@ index 72c9c58e..5a585b6f 100644
                          },
                          viewportChanged: { setViewport($0) },
                          leaveUp: { headerNowFocused = true },
-@@ -1141,11 +1151,11 @@ package struct GuideView: View {
+@@ -1147,11 +1157,11 @@ package struct GuideView: View {
  /// Round 53, F2 A: the focused programme's panel, observing the focus alone (as GuideFocusedStrip, #360 G1). Display
  /// only: no button, never a focus stop.
  private struct GuideFocusedPanel: View {

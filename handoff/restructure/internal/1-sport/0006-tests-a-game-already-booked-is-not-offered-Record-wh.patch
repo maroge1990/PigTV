@@ -1,4 +1,4 @@
-From 92eeec6ba88496714f031d54cdbcff47bbac3135 Mon Sep 17 00:00:00 2001
+From 03cb5f0c72fb967fcd57006a2170254727761438 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 01:34:09 +0000
 Subject: [PATCH 6/7] tests: a game already booked is not offered Record when

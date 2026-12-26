@@ -1,4 +1,4 @@
-From 517eadd9efced6cb830d07c9c890b230ffd0ac4e Mon Sep 17 00:00:00 2001
+From 1d3ba12c1cb1fb42acdfa81f4eb5f6008f9d26f6 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 01:28:10 +0000
 Subject: [PATCH 3/7] tests: the Sport models are watched alike before and
@@ -124,7 +124,7 @@ index c114405e..3620f610 100644
      }
  }
 diff --git a/PigTVTests/SportUpcomingPagingTests.swift b/PigTVTests/SportUpcomingPagingTests.swift
-index 7e31f9a5..99658af1 100644
+index d64a9e99..cdbe0742 100644
 --- a/PigTVTests/SportUpcomingPagingTests.swift
 +++ b/PigTVTests/SportUpcomingPagingTests.swift
 @@ -273,6 +273,22 @@ final class SportUpcomingPagingTests: XCTestCase {

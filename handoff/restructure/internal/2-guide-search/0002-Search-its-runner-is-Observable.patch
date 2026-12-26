@@ -1,4 +1,4 @@
-From 7c320f02fe83b31d3ea90d48f7ee7344da02b9fc Mon Sep 17 00:00:00 2001
+From 62a683a83a243f06c5465e1901010ffcc0cd4d22 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 01:30:17 +0000
 Subject: [PATCH 2/4] Search: its runner is @Observable
@@ -20,7 +20,7 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTpmYCJLvrmHtSpA3m
  6 files changed, 20 insertions(+), 18 deletions(-)
 
 diff --git a/PigKit/Sources/GuideUI/GuideSheets.swift b/PigKit/Sources/GuideUI/GuideSheets.swift
-index 93f72b4b..4cf96c27 100644
+index 3c3c75b3..3e4548e6 100644
 --- a/PigKit/Sources/GuideUI/GuideSheets.swift
 +++ b/PigKit/Sources/GuideUI/GuideSheets.swift
 @@ -73,7 +73,7 @@ package struct GuideSearchPage: View {
@@ -92,7 +92,7 @@ index f733eab4..0188f8af 100644
  
      /// `fetch` nil: no server search at all (the offline fixtures).
 diff --git a/PigKit/Sources/SearchUI/SearchPhone.swift b/PigKit/Sources/SearchUI/SearchPhone.swift
-index 1a7f4ce6..3dfbce4d 100644
+index f6017812..850a5ef0 100644
 --- a/PigKit/Sources/SearchUI/SearchPhone.swift
 +++ b/PigKit/Sources/SearchUI/SearchPhone.swift
 @@ -126,7 +126,7 @@ nonisolated enum SearchPhoneRules {
@@ -122,7 +122,7 @@ index 1a7f4ce6..3dfbce4d 100644
          let state = PageState.search(query: search.query, searched: results?.query, found: results.map { !$0.isEmpty } ?? false,
                                       guide: runner.usesGuide ? browse.guideState : .content,
 diff --git a/PigKit/Sources/SearchUI/SearchTab.swift b/PigKit/Sources/SearchUI/SearchTab.swift
-index 3d0bcb69..a970387c 100644
+index 46ceda83..1fe5d3f3 100644
 --- a/PigKit/Sources/SearchUI/SearchTab.swift
 +++ b/PigKit/Sources/SearchUI/SearchTab.swift
 @@ -225,7 +225,7 @@ package struct SearchTabPage: View {
