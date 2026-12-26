@@ -1,0 +1,124 @@
+From d688fbeebd7a1a96d91cf4e47dddc20aa7cfd479 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 05:57:25 +0000
+Subject: [PATCH] test: the iPhone player's card is measured at its own size,
+ whatever way the phone is turning
+
+A window as large as the sideways phone is turned with it when an earlier test's player lets the phone turn back upright, so
+the card was drawn for an upright phone (1.35.0's MacBook run). The hosted page now keeps its size. Tests only.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ PigTVTests/PlayerPhoneTests.swift     | 20 +++++++++++++--
+ PigTVTests/Support/HostedScreen.swift | 35 +++++++++++++++++++++++++--
+ 2 files changed, 51 insertions(+), 4 deletions(-)
+
+diff --git a/PigTVTests/PlayerPhoneTests.swift b/PigTVTests/PlayerPhoneTests.swift
+index 9db986cb..08fa63fb 100644
+--- a/PigTVTests/PlayerPhoneTests.swift
++++ b/PigTVTests/PlayerPhoneTests.swift
+@@ -158,7 +158,7 @@ final class PlayerPhoneTests: XCTestCase {
+         if oneFeed { app.zapList = [try XCTUnwrap(app.playback).channel] }
+         if sport { app.injectPlayerGamesFixture(PlayerGamesFixture.front(), playing: PlayerGamesFixture.playing) }
+         let shown = try HostedScreen(Live(app: app, playback: try XCTUnwrap(app.playback), browse: try XCTUnwrap(app.browse)),
+-                                     size: Self.size)
++                                     size: Self.size, keepsSize: true)
+         screen = shown
+         return (shown, app)
+     }
+@@ -169,7 +169,7 @@ final class PlayerPhoneTests: XCTestCase {
+         let client = APIClient(address: try ServerAddress(AppModel.unreachableFixtureServer), token: "fixture")
+         let model = RecordingPlayerModel(recording: recording, client: client)
+         model.playReviewMedia(URL(fileURLWithPath: "/dev/null"), live: live)
+-        let shown = try HostedScreen(Recorded(model: model), size: Self.size)
++        let shown = try HostedScreen(Recorded(model: model), size: Self.size, keepsSize: true)
+         screen = shown
+         return shown
+     }
+@@ -179,6 +179,22 @@ final class PlayerPhoneTests: XCTestCase {
+         XCTAssertTrue(element.press(), "\(identifier) does nothing", file: file, line: line)
+     }
+ 
++    /// 1.35.0 on the MacBook: a player closed by an earlier test was still turning the phone upright, this window turned
++    /// with it, and the card was drawn for an upright phone, 159 high in two tiers.
++    func testTheScreenKeepsItsSizeWhileThePhoneTurnsBack() async throws {
++        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
++        func sideways() -> Bool { scene.effectiveGeometry.interfaceOrientation.isLandscape }
++        let phone = UIDevice.current.userInterfaceIdiom == .phone
++        let player = try HostedScreen(Color.black.forcesLandscapeOnPhone())
++        if phone { try await player.until("the phone sideways") { sideways() } }
++        player.close()
++        let (shown, _) = try live(sport: true)
++        if phone { try await shown.until("the phone upright again") { !sideways() } }
++        try await Task.sleep(for: .milliseconds(200))
++        let card = try await shown.find("player.pad.card").frame
++        XCTAssertEqual(card.height, PlayerPhoneLayout.cardHeight(cardWidth: PlayerPhoneLayout.oneTierWidth), accuracy: 1)
++    }
++
+     func testAGameHasItsScoreAndButtonsOnOneCard() async throws {
+         let (screen, _) = try live(sport: true)
+         let score = try await screen.find("player.card.score")
+diff --git a/PigTVTests/Support/HostedScreen.swift b/PigTVTests/Support/HostedScreen.swift
+index 85b4bda4..9e31db84 100644
+--- a/PigTVTests/Support/HostedScreen.swift
++++ b/PigTVTests/Support/HostedScreen.swift
+@@ -34,7 +34,9 @@ final class HostedScreen {
+     let window: UIWindow
+     private let previousKey: UIWindow?
+ 
+-    init(_ view: some View, size: CGSize? = nil) throws {
++    /// `keepsSize`: the page stays `size` whatever becomes of its window. An iPhone's scene can still be turning back upright
++    /// from an earlier test's player, and UIKit then turns a window that filled it too: 844 x 390 became 390 x 844.
++    init(_ view: some View, size: CGSize? = nil, keepsSize: Bool = false) throws {
+         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+         try AccessibilityTree.on()
+         previousKey = scene.windows.first(where: \.isKeyWindow)
+@@ -48,7 +50,8 @@ final class HostedScreen {
+         }
+         #endif
+         if let frame { window.frame = CGRect(origin: .zero, size: frame) }
+-        window.rootViewController = UIHostingController(rootView: view)
++        let page = UIHostingController(rootView: view)
++        if keepsSize, let frame { window.rootViewController = FixedSize(page, size: frame) } else { window.rootViewController = page }
+         window.makeKeyAndVisible()
+         window.layoutIfNeeded()
+     }
+@@ -69,6 +72,34 @@ final class HostedScreen {
+     static var way: Way?
+     #endif
+ 
++    /// Holds a page at one size in a window of any other.
++    private final class FixedSize: UIViewController {
++        private let page: UIViewController
++        private let size: CGSize
++
++        init(_ page: UIViewController, size: CGSize) {
++            self.page = page
++            self.size = size
++            super.init(nibName: nil, bundle: nil)
++        }
++
++        required init?(coder: NSCoder) { nil }
++
++        override func viewDidLoad() {
++            super.viewDidLoad()
++            addChild(page)
++            page.view.autoresizingMask = []
++            page.view.frame = CGRect(origin: .zero, size: size)
++            view.addSubview(page.view)
++            page.didMove(toParent: self)
++        }
++
++        override func viewDidLayoutSubviews() {
++            super.viewDidLayoutSubviews()
++            page.view.frame = CGRect(origin: .zero, size: size)
++        }
++    }
++
+     // MARK: Reading
+ 
+     /// Everything on the screen, front to back in the tree's order. Hidden views are left out.
+-- 
+2.43.0
+
