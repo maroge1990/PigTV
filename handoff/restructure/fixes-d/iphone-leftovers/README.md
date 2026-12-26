@@ -1,4 +1,4 @@
-# Leftovers from the iPhone screens (#579) and the undeleted download (#376), for 1.36.2. REFITTED, waiting for the joined run
+# Leftovers from the iPhone screens (#579) and the undeleted download (#376), for 1.36.2. FINAL (refitted 26 Dec)
 
 **Base:** final 1.35.0 (tree 98573411) + fix-builds sport 0001-0007, recordings 0001-0013, iphone-popups 0001-0003 = tree c8f8534b;
 result tree ba68a4c4. No build numbers. `git am` in order. `release-evidence.py skips` and `test_impact_test.py` pass.
@@ -6,8 +6,11 @@ result tree ba68a4c4. No build numbers. `git am` in order. `release-evidence.py 
 **Refit, 26 Dec:** 0002 clashed with recordings 0008 and 0009 in RecordingsData.swift. Both sides are kept. An independent Opus review of the
 refit found no fault in the app code: the two still agree on what is deleted, kept or sent again. One new test could fail now and then
 because of recordings 0008's extra read; corrected. Old code (tree c8f8534b, iPhone 17e, run 51864135364, 26 Dec 10:38 am
-Sydney): all seven new tests failed, each for its own fault. New code: in the joined run held7 (tree a9366be9, all three devices), result
-WAITED FOR from the GitHub test thread.
+Sydney): all seven new tests failed, each for its own fault. New code: in the joined run held7 (tree a9366be9, all three devices), every test:
+iPhone (2,535) and iPad (2,572) passed with nothing repeated. Apple TV (run 51859764031): 2,511 unit and
+27 screenshot tests passed; of its screen tests 64 passed and 2 failed, neither on something these patches change by reading:
+SettingsUITests/testSignOutConfirmsInsideItsRow passed on repeat; SportSeasonUITests (from fix-builds/sport) failed twice, 378 against
+390 wide, most likely because sport 0007's new width check first measures the League filter while it is focused and drawn 3% larger.
 
 | Patch | What changes |
 |---|---|
@@ -18,7 +21,7 @@ WAITED FOR from the GitHub test thread.
 
 ## Proof before the refit, on tree 62252f29 (GitHub, iPhone 17e, run 51853879648, 26 Dec 9:25 am Sydney)
 New code: 186 unit and hosted tests and SportHeaderPinUITests passed. Old code: all seven new tests failed, each for its own fault.
-Not run yet: iPad, Apple TV, and the full suites (the next joined run).
+The joined run above covers the refitted version on all three devices.
 
 ## Every point of #579
 - Fixed here: the filter (both ways), left-over deletes (title, own words, 8 s), the header test.

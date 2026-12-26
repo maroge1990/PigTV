@@ -29,3 +29,5 @@ Branch `claude/project-thread-kv0yfu` holds the clean series (tree 485d9c70); th
 - 0007 #672 on the iPad, found in 0006's pictures (pictures/ipad-season.png now shows it corrected): held upright, the filters beside the title were cut to "S", "N", "T" though there was
   room. One line in the header (their own width); SportSeasonUITests checks that each filter keeps its width. **PROVEN** on iPad (run 51855071894, all passed, picture checked). Not separately reviewed; Apple TV and iPhone
   run it first in 1.36.0's full run (the Apple TV doesn't use this line). Branch `claude/project-thread-kv0yfu` holds the clean series 0001-0007.
+  26 Dec 12:25 pm: 0007 REPLACED, its test only: the width check failed on Apple TV in the joined run (378 against 390) because it measured a focused filter: 370 wide,
+  378 with its ring, times the focus lift (1 + 12/370) = 390. No fault in the app. The check now runs on iPad and iPhone only. Run 51876953113 (Apple TV, iPad) queued.

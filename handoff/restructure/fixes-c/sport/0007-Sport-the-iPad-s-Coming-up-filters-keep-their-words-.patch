@@ -1,6 +1,6 @@
-From 76e9a138abb343fde67d09c9f30390acebe6f28d Mon Sep 17 00:00:00 2001
+From 914c3bb47adcf8e6050a1b38e1e410a9fdc5e743 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Fri, 25 Dec 2026 22:07:07 +0000
+Date: Sat, 26 Dec 2026 01:22:27 +0000
 Subject: [PATCH] Sport: the iPad's Coming up filters keep their words beside
  the title
 
@@ -12,9 +12,9 @@ Refs maroge1990/PigTV#672
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01PPvgnUmPg57mJJDF8RNeP8
 ---
- PigKit/Sources/SportUI/SportScheduleViews.swift | 4 +++-
- PigTVUITests/SportSeasonUITests.swift           | 6 ++++++
- 2 files changed, 9 insertions(+), 1 deletion(-)
+ PigKit/Sources/SportUI/SportScheduleViews.swift |  4 +++-
+ PigTVUITests/SportSeasonUITests.swift           | 10 ++++++++++
+ 2 files changed, 13 insertions(+), 1 deletion(-)
 
 diff --git a/PigKit/Sources/SportUI/SportScheduleViews.swift b/PigKit/Sources/SportUI/SportScheduleViews.swift
 index 42be7b66..4e120ae7 100644
@@ -32,26 +32,30 @@ index 42be7b66..4e120ae7 100644
              VStack(alignment: .leading, spacing: PigSpacing.s) {
                  title
 diff --git a/PigTVUITests/SportSeasonUITests.swift b/PigTVUITests/SportSeasonUITests.swift
-index 375b73a7..cf2431b8 100644
+index 375b73a7..7d61dc66 100644
 --- a/PigTVUITests/SportSeasonUITests.swift
 +++ b/PigTVUITests/SportSeasonUITests.swift
-@@ -76,6 +76,8 @@ final class SportSeasonUITests: XCTestCase {
+@@ -76,6 +76,10 @@ final class SportSeasonUITests: XCTestCase {
          XCTAssertTrue(retry.waitForExistence(timeout: Self.wait + 10), "a failure offers Try again")
          XCTAssertFalse(find(app, "sport.upcoming.empty").exists, "nor after a failure")
          attachPicture(app, "544-try-again")
++        #if os(iOS) // the Apple TV's widths are fixed (`SportListFilterTests`), and a focused filter is drawn larger there
 +        let filters = ["sport", "league", "team"].map { find(app, "sport.upcoming.filter.\($0)") }
 +        let short = filters.map(\.frame.width)
++        #endif
          press(app, retry)
          XCTAssertTrue(spinner.waitForExistence(timeout: 5), "the spinner again")
  
-@@ -84,6 +86,10 @@ final class SportSeasonUITests: XCTestCase {
+@@ -84,6 +88,12 @@ final class SportSeasonUITests: XCTestCase {
          let last = find(app, "sport.upcoming.row.\(Self.last)")
          XCTAssertTrue(last.waitForExistence(timeout: 10), "its last game, four months ahead")
          XCTAssertFalse(find(app, "sport.upcoming.row.\(UpcomingPagesFixture.chiefs)").exists, "the NBA's games alone")
++        #if os(iOS)
 +        // PigTV#672, the upright iPad: beside a short range the filters were cut to a letter; under the title they are whole.
 +        for (filter, before) in zip(filters, short) {
 +            XCTAssertEqual(filter.frame.width, before, accuracy: 2, "\(filter.identifier) keeps its width")
 +        }
++        #endif
          attachPicture(app, "544-season")
      }
  
