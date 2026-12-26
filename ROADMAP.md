@@ -14,8 +14,8 @@ train up to 1.7.0 is in [`ROADMAP-2026-12-14.md`](docs/archive/ROADMAP-2026-12-1
   improvement is its own later commit.
 - **Server:** main is 4.3.7 (build 1183), converted to TypeScript. It has been live since 23 Dec, installed by its exact
   image ID; `:latest` comes back when the restructure ends (plan, decision 9).
-- **App:** main is 1.33.0 (build 904). The move, the split into areas, the quicker tests, the page data split, the look fixes
-  for every area and the new iPhone screens are done.
+- **App:** main is 1.35.0 (build 972). The move, the split into areas, the quicker tests, the page data split, the look fixes
+  for every area, the new iPhone screens, alerts, and the audits' fixes for every area are done.
 - **The Mac is one lane:** one job on it at a time, in the order below.
 
 ## Order of work
@@ -26,12 +26,14 @@ protection, bugs found by the rewrite, web fixes, deleting a provider safely.
 
 **App,** each its own build:
 
-1. **What people see, up to three areas per build, each area its own commit (Mark, 25 Dec):** 1.33.1 the audits' fixes for
-   the TV Guide, Search and Recordings · 1.34.0 app alerts · 1.35.0 the audits' fixes for Sport, the player and Settings · the
-   internal work left, one small step per build, up to 2.0.0 · fixes for the bugs found while testing on the devices.
-2. **Tests:** one full run per TestFlight. Once the short level is proven, a fixes-only version (0.0.1) runs the changed area plus
-   a smoke check (for shared code, every area that uses it), with a full run each night; features keep the full run.
-   Each build is tested on GitHub's Macs one step ahead; the MacBook's full run decides and uploads (Mark, 25 Dec).
+1. **All fixes before 2.0.0 (Mark, 26 Dec), up to three areas per build, each area its own commit:** 1.36.0 the Sport and
+   Recordings bugs found on the devices, with the whole season in Coming up · 1.36.1 iPhone pop-ups, team logos, alert switch,
+   player · 1.36.2 older TV Guide and iPhone fixes · 1.36.3 to 1.36.5 the internal work left, one small step per build ·
+   2.0.0, with the opening film (#690) as its last touch.
+2. **Tests (Mark, 26 Dec):** X.0.0 needs one clean full run. 0.X.0 gets a full run, then only what failed is repeated, with the
+   areas a fix touched (being built). 0.0.X runs the changed areas plus a smoke check, with a full run that night; when it
+   changes code that most areas share, it starts with the full run. Each build is tested on GitHub's Macs one step ahead; the
+   MacBook's run decides and uploads (Mark, 25 Dec).
 
 **After the restructure:** the web design Mark picked on 22 Dec.
 
