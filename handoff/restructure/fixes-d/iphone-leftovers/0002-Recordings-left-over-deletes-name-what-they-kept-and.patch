@@ -1,0 +1,325 @@
+From 6bd9792f0ac7b0e3bd28bb931c60761aa963609e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 19:42:49 +0000
+Subject: [PATCH 2/4] Recordings: left-over deletes name what they kept, and
+ never talk over a newer one
+
+Sent at the next launch: the title is the server's own (the library may not have loaded), the words follow a newer change's instead
+of replacing them, and asking a server that does not answer whether a recording is being made holds up Record and Delete for 8 s in all, not 35 s for each.
+
+Refs maroge1990/PigTV#579
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTFJtg54ZH1g4fr1aS
+---
+ .../RecordingsCore/RecordingsData.swift       | 110 ++++++++++++------
+ PigTVTests/RecordedDeleteTests.swift          |  85 ++++++++++++++
+ 2 files changed, 159 insertions(+), 36 deletions(-)
+
+diff --git a/PigKit/Sources/RecordingsCore/RecordingsData.swift b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+index fd222448..e66988d8 100644
+--- a/PigKit/Sources/RecordingsCore/RecordingsData.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+@@ -254,8 +254,10 @@ final package class RecordingsData {
+             let gone = !listed.contains { RecordingsHome.key($0) == key }
+             guard gone || askedAt.timeIntervalSince(at) >= 2 * wait else { continue }
+             recordingStore.uncertainRemovals[key] = nil
+-            if gone, removalSaid == key, actionError == PageWords.removeFailed {
+-                actionError = nil
++            // Its own words alone go; a replay's said after them stay (#579).
++            if gone, removalSaid == key, let said = actionError, said.hasPrefix(PageWords.removeFailed) {
++                let rest = said.dropFirst(PageWords.removeFailed.count).trimmingCharacters(in: .whitespaces)
++                actionError = rest.isEmpty ? nil : rest
+             }
+         }
+     }
+@@ -1166,8 +1168,9 @@ final package class RecordingsData {
+ 
+     /// Sends one removal (a committed Undo, or one replayed from the log) and settles the log and the lists.
+     /// `stops`: whether a recording being made may be stopped by it (it was asked about).
++    /// `replay` (#579): one left over from earlier: what this page says now is left alone, and the replay says its own.
+     private func sendRemoval(_ kind: PendingRemoval.Kind, id: Int, onlyFailed: Bool = false, logged op: PendingRemoval?,
+-                             stops: Bool, condition: CancelCondition? = nil, forRecord: Bool = false,
++                             stops: Bool, condition: CancelCondition? = nil, forRecord: Bool = false, replay: Replay? = nil,
+                              reported: (@MainActor (RemovalOutcome) -> Void)? = nil) {
+         let key = PendingRemoval.key(kind, id)
+         // 1.12.0 (Codex R1 #3): a held cancel committed by `record`, which holds the slot for it (`slotHeldFor`).
+@@ -1193,7 +1196,7 @@ final package class RecordingsData {
+             // (A delete of several counts it as done: another send of it is under way.)
+             if let op, !self.removalLog.contains(op) { self.answerRemovalWaiters(key, nil); reported?(.done); return }
+             var outcome = await self.performRemoval(kind, id: id, onlyFailed: onlyFailed, stops: stops, condition: condition,
+-                                                    takesSlot: !insideRecord)
++                                                    takesSlot: !insideRecord, replay: replay)
+             // #620: a delete that got no answer may have been made: the recordings are asked before its row comes back.
+             if case .unknown = outcome, kind == .recording, await self.recordingIsGone(id) {
+                 outcome = .done
+@@ -1230,8 +1233,10 @@ final package class RecordingsData {
+                 if case .refused = outcome, !keep, !forRecord, let op { self.refusedRemovals[key] = (op, Date()) }
+                 if let op, !keep { self.removalLog.remove(op) }
+                 kept = keep && op != nil
+-                self.actionError = message
+-                self.removalSaid = key
++                if replay == nil {
++                    self.actionError = message
++                    self.removalSaid = key
++                }
+                 // No answer: still in progress until the schedules, read again at once, say whether it is there.
+                 if case .unknown = outcome { self.recordingStore.uncertainRemovals[key] = Date() }
+                 self.recordingStore.pendingRemovals.remove(key)
+@@ -1262,36 +1267,56 @@ final package class RecordingsData {
+     package func replayPendingRemovals() {
+         guard !isFixture, !isRetired, !sessionRefused, let scope = removalScope else { return }
+         let ops = removalLog.pending(scope: scope).filter { !removalLog.inFlight.contains($0.flightKey) && !openUndoKeys.contains($0.key) }
+-        // Each send clears the last one's words: the page keeps the last problem of them all, once every one has answered.
+-        let notice = ReplayNotice(left: ops.count)
++        // The page keeps the last problem of them all, once every one has answered.
++        let replay = Replay(left: ops.count)
+         for op in ops {
+             recordingStore.pendingRemovals.insert(op.key)
+             // `.deleteSchedule` is only ever a failed or missed one's, also when an earlier version logged it unmarked.
+             sendRemoval(op.kind, id: op.id, onlyFailed: op.onlyFailed == true || op.kind == .deleteSchedule, logged: op,
+-                        stops: op.stops == true, condition: op.replayCondition) { [weak self] outcome in
++                        stops: op.stops == true, condition: op.replayCondition, replay: replay) { [weak self] outcome in
+                 guard let self else { return }
+                 switch outcome {
+                 case .done: break
+                 case .failed(Self.noLongerFailed):
+-                    let title = op.kind == .recording ? self.recordings.first { $0.id == op.id }?.title : nil
+-                    notice.problem = title.map { "\($0) has started recording again, so it was kept." } ?? Self.noLongerFailed
+-                case .failed(let words), .unknown(let words), .notAsked(let words), .refused(let words): notice.problem = words
++                    let title = replay.titles[op.key]
++                    replay.say(title.map { "\($0) has started recording again, so it was kept." } ?? Self.noLongerFailed, of: op.key)
++                case .failed(let words), .unknown(let words), .notAsked(let words), .refused(let words): replay.say(words, of: op.key)
++                }
++                replay.left -= 1
++                guard replay.left == 0, let problem = replay.problem else { return }
++                // #579: after what a newer change says (one made while these were sent), never instead of it.
++                if let said = self.actionError ?? self.actionMessage {
++                    self.actionError = said.hasSuffix(problem) ? said : "\(said) \(problem)"
++                } else {
++                    self.actionError = problem
++                    self.removalSaid = replay.key
+                 }
+-                notice.left -= 1
+-                guard notice.left == 0, let problem = notice.problem else { return }
+                 self.actionMessage = nil
+-                self.actionError = problem
+             }
+         }
+     }
+ 
+-    /// One replay's answers still to come, and the last problem among them.
+-    private final class ReplayNotice {
++    /// One replay: its answers still to come, and the last problem among them (`key`: whose).
++    private final class Replay {
+         var left: Int
+-        var problem: String?
++        private(set) var problem: String?
++        private(set) var key: String?
++        /// #579: the titles the server gave, by key: the library may not have loaded yet.
++        var titles: [String: String] = [:]
++        /// #579: the server did not answer when asked about one of them. The rest are not asked, so a server that hangs holds
++        /// up Record and Delete for one `replayAskTimeout`, not one for each.
++        var unanswered = false
+         init(left: Int) { self.left = left }
++
++        func say(_ words: String, of key: String) {
++            problem = words
++            self.key = key
++        }
+     }
+ 
++    /// How long a left-over delete waits for the server to say whether its recording is being made.
++    package var replayAskTimeout: TimeInterval = 8
++
+     /// UI tests (Mac gate, 1.18.1): a recording's delete is settled in memory (the fixture has no server to read
+     /// again). Never in a release build.
+     private func fixtureDeletesInMemory(_ kind: PendingRemoval.Kind, key: String) -> Bool {
+@@ -1309,23 +1334,27 @@ final package class RecordingsData {
+     /// server's list could not be read before a delete, so none was sent. `refused`: answered 401, so nothing was done.
+     package enum RemovalOutcome: Equatable { case done, failed(String), unknown(String), notAsked(String), refused(String) }
+ 
+-    /// The item's status on the server now; nil when it is gone. The page's own list can be minutes old, and a delete stops
+-    /// a recording in progress and erases its file.
+-    private func statusOnServer(_ kind: PendingRemoval.Kind, id: Int) async throws -> String? {
+-        if kind == .recording {
+-            let list: [Recording] = try await client.decodedOffMain("recordings")
+-            return list.first { $0.id == id }?.status
+-        } else {
+-            let list: [ScheduledRecording] = try await client.decodedOffMain(
+-                "recordings/scheduled", query: [URLQueryItem(name: "include", value: "recent")])
+-            return list.first { $0.id == id }?.status
+-        }
++    /// The item's status (and title) on the server now; nil when it is gone. The page's own list can be minutes old, and a
++    /// delete stops a recording in progress and erases its file. `timeout` nil: the client's own.
++    private func onServer(_ kind: PendingRemoval.Kind, id: Int, timeout: TimeInterval? = nil) async throws -> (status: String, title: String)? {
++        let data = kind == .recording
++            ? try await client.response("recordings", timeout: timeout).data
++            : try await client.response("recordings/scheduled", query: [URLQueryItem(name: "include", value: "recent")], timeout: timeout).data
++        // Off the main actor: the library can be long.
++        return try await Task.detached(priority: .userInitiated) { () -> (status: String, title: String)? in
++            do {
++                if kind == .recording {
++                    return try JSONDecoder().decode([Recording].self, from: data).first { $0.id == id }.map { ($0.status, $0.title) }
++                }
++                return try JSONDecoder().decode([ScheduledRecording].self, from: data).first { $0.id == id }.map { ($0.status, $0.title) }
++            } catch { throw PigTVError.decoding }
++        }.value
+     }
+ 
+     /// The server lists its recordings and this is not one of them. False when it does not answer, or the session has ended.
+     private func recordingIsGone(_ id: Int) async -> Bool {
+         guard !isFixture, !isRetired, !signingOut else { return false }
+-        do { return try await statusOnServer(.recording, id: id) == nil } catch { return false }
++        do { return try await onServer(.recording, id: id) == nil } catch { return false }
+     }
+ 
+     /// The removal whose failure was said last: only its own settling takes the words away (`settleLostDeletes`).
+@@ -1338,17 +1367,25 @@ final package class RecordingsData {
+     /// server (409); an older server ignores it.
+     /// `takesSlot` false (1.12.0, Codex R1 #3): sent inside `record`'s operation, which holds the slot and releases it.
+     private func performRemoval(_ kind: PendingRemoval.Kind, id: Int, onlyFailed: Bool = false, stops: Bool, condition: CancelCondition? = nil,
+-                                takesSlot: Bool = true) async -> RemovalOutcome {
++                                takesSlot: Bool = true, replay: Replay? = nil) async -> RemovalOutcome {
+         struct Deleted: Decodable { let cancelled: Int? }
+         if takesSlot { mutationBusy = true }
+-        actionError = nil
+-        actionMessage = nil
++        if replay == nil {
++            actionError = nil
++            actionMessage = nil
++        }
+         defer { if takesSlot { mutationBusy = false } }
+         if onlyFailed || (kind == .recording && !stops), !isFixture {
++            if replay?.unanswered == true { return .notAsked(PageWords.removeFailed) }
+             let status: String?
+-            do { status = try await statusOnServer(kind, id: id) } catch PigTVError.unauthorised {
++            do {
++                let now = try await onServer(kind, id: id, timeout: replay == nil ? nil : replayAskTimeout)
++                status = now?.status
++                replay?.titles[PendingRemoval.key(kind, id)] = now?.title
++            } catch PigTVError.unauthorised {
+                 return .refused(PageWords.removeFailed)
+             } catch {
++                if error is URLError { replay?.unanswered = true }
+                 // Its own failures: a "not found" here is not the item gone, and no answer leaves nothing to settle.
+                 return .notAsked(Self.actionText(PageWords.removeFailed, error) ?? PageWords.removeFailed)
+             }
+@@ -1385,7 +1422,8 @@ final package class RecordingsData {
+                 let result: Deleted = try await client.request("recordings/rules/\(id)", method: "DELETE")
+                 let n = result.cancelled ?? 0
+                 // #682: said only when it cancelled something.
+-                actionMessage = n == 0 ? nil : "Rule deleted; \(n) upcoming recording\(n == 1 ? "" : "s") cancelled."
++                let words = n == 0 ? nil : "Rule deleted; \(n) upcoming recording\(n == 1 ? "" : "s") cancelled."
++                if replay == nil || (actionMessage == nil && actionError == nil) { actionMessage = words }
+             }
+             return .done
+         } catch PigTVError.http(404) {
+@@ -1403,7 +1441,7 @@ final package class RecordingsData {
+     }
+ 
+     /// A failed recording's Delete (its amber card, Needs attention). Codex on the look fixes (high): only while it is still
+-    /// failed, at the press, as its Undo ends, and on the server just before it is sent (`statusOnServer`; it can wait for
++    /// failed, at the press, as its Undo ends, and on the server just before it is sent (`onServer`; it can wait for
+     /// another change, or for the next launch): one that records again meanwhile was never asked about and is kept.
+     package func deleteFailedWithUndo(_ item: Recording, presenter: AppPresenter) {
+         deletesBegun[item.id, default: 0] += 1
+diff --git a/PigTVTests/RecordedDeleteTests.swift b/PigTVTests/RecordedDeleteTests.swift
+index eda6cc60..efefb4f8 100644
+--- a/PigTVTests/RecordedDeleteTests.swift
++++ b/PigTVTests/RecordedDeleteTests.swift
+@@ -338,6 +338,91 @@ final class RecordedDeleteTests: XCTestCase {
+         XCTAssertEqual(model.actionError, "Day 40 has started recording again, so it was kept.")
+     }
+ 
++    /// #579: before the library and the schedules have loaded, the title is the one the server just gave. Before: "That
++    /// recording has started again, so it was kept."
++    func testALeftOverDeleteThatWasKeptIsNamedBeforeTheLibraryHasLoaded() async throws {
++        let schedule = #"{"id":7,"title":"Cup final","channel_name":"ABC TV","program_start":1000,"program_end":2000,"status":"recording"}"#
++        for (kind, id, title) in [(PendingRemoval.Kind.recording, 40, "Day 40"), (.deleteSchedule, 7, "Cup final")] {
++            let http = try LocalHTTPServer { request in
++                switch request.path {
++                case "/api/recordings": .json(#"[{"id":40,"title":"Day 40","status":"recording"}]"#)
++                case "/api/recordings/scheduled": .json("[\(schedule)]")
++                default: .json("[]")
++                }
++            }
++            defer { http.stop() }
++            let model = try model(http)
++            model.removalLog.add(PendingRemoval(kind: kind, id: id, scope: try XCTUnwrap(model.removalScope)))
++            model.replayPendingRemovals()
++            await waitUntil { model.actionError != nil && !model.mutationBusy }
++            XCTAssertEqual(model.actionError, "\(title) has started recording again, so it was kept.")
++            XCTAssertFalse(http.requests.contains { $0.method == "DELETE" })
++        }
++    }
++
++    /// #579: a newer delete that failed while the left-over ones were still being sent. Before: the left-over one's words
++    /// took its place.
++    func testALeftOverDeletesWordsNeverReplaceANewerDeletes() async throws {
++        let held = Locked(true)
++        let http = try LocalHTTPServer { request in
++            switch (request.method, request.path) {
++            case ("GET", "/api/recordings"):
++                var answer = LocalHTTPServer.Response.json(#"[{"id":40,"title":"Day 40","status":"recording"},{"id":43,"title":"Day 43","status":"completed"}]"#)
++                answer.held = held
++                return answer
++            default: return .json("[]")
++            }
++        }
++        defer { held.value = false; http.stop() }
++        let model = try model(http)
++        model.recordings = try [40, 43].map(recording)
++        model.removalLog.add(PendingRemoval(kind: .recording, id: 40, scope: try XCTUnwrap(model.removalScope)))
++        model.replayPendingRemovals()
++        await waitUntil { !http.requests(path: "/api/recordings").isEmpty }
++        model.actionError = "Day 43 couldn’t be removed." // what a newer delete says, while the first is still asked about
++        held.value = false
++        await waitUntil { model.removalLog.all().isEmpty && model.removalLog.inFlight.isEmpty && !model.mutationBusy }
++        XCTAssertEqual(model.actionError, "Day 43 couldn’t be removed. Day 40 has started recording again, so it was kept.")
++
++        // A newer change that worked, and said something.
++        held.value = true
++        model.actionError = nil
++        let asked = http.requests(path: "/api/recordings").count
++        model.removalLog.add(PendingRemoval(kind: .recording, id: 40, scope: try XCTUnwrap(model.removalScope)))
++        model.replayPendingRemovals()
++        await waitUntil { http.requests(path: "/api/recordings").count > asked }
++        model.actionMessage = "It clashes with News."
++        held.value = false
++        await waitUntil { model.removalLog.all().isEmpty && model.removalLog.inFlight.isEmpty && !model.mutationBusy }
++        XCTAssertEqual(model.actionError, "It clashes with News. Day 40 has started recording again, so it was kept.")
++    }
++
++    /// #579: a server that takes the question and never answers holds up Record and Delete once, for the short wait, not
++    /// 35 s for each left-over delete.
++    func testAServerThatHangsHoldsUpLeftOverDeletesOnlyOnce() async throws {
++        let held = Locked(true)
++        let http = try LocalHTTPServer { request in
++            var answer = LocalHTTPServer.Response.json("[]")
++            answer.held = held
++            return answer
++        }
++        defer { held.value = false; http.stop() }
++        let model = try model(http)
++        XCTAssertEqual(model.recordingsData.replayAskTimeout, 8)
++        model.recordingsData.replayAskTimeout = 1
++        let scope = try XCTUnwrap(model.removalScope)
++        for id in [40, 41, 42] { model.removalLog.add(PendingRemoval(kind: .recording, id: id, scope: scope)) }
++        let began = Date()
++        model.replayPendingRemovals()
++        await waitUntil { model.removalLog.all().isEmpty && !model.mutationBusy } // at most 5 s
++        XCTAssertTrue(model.removalLog.all().isEmpty, "all answered")
++        XCTAssertLessThan(Date().timeIntervalSince(began), 4.5)
++        XCTAssertEqual(http.requests(path: "/api/recordings", method: "GET").count, 1, "the others are not asked about")
++        XCTAssertFalse(http.requests.contains { $0.method == "DELETE" }, "nothing is deleted unasked")
++        XCTAssertTrue(model.recordingStore.pendingRemovals.isEmpty, "they are back")
++        XCTAssertNotNil(model.actionError, "and it says so")
++    }
++
+     /// Codex's check of the fixes (medium): the library could not be read (404 or 503) before a delete: none is sent and it is
+     /// not counted as gone; while Sign out ends the session it stays logged for the next one.
+     func testADeleteWhoseCheckFailsIsNotCountedAsDone() async throws {
+-- 
+2.43.0
+

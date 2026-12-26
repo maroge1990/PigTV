@@ -1,0 +1,168 @@
+From 060c95a25489162be0e8dc307b1ab0f20c90658d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 19:42:49 +0000
+Subject: [PATCH 1/4] Downloads: a removed download's file that can't be
+ deleted is tried until it goes
+
+A file whose leftover record could not be written either (or that outlived the deletion of an unreadable list) was left to one
+sweep a launch. What the sweep cannot delete is now remembered and tried again while the app runs; only files no entry names.
+
+Refs maroge1990/PigTV#376
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTFJtg54ZH1g4fr1aS
+---
+ .../RecordingsCore/RecordingDownloads.swift   | 34 +++++++++--
+ PigTVTests/RecordingDownloadsTests.swift      | 59 +++++++++++++++++++
+ 2 files changed, 87 insertions(+), 6 deletions(-)
+
+diff --git a/PigKit/Sources/RecordingsCore/RecordingDownloads.swift b/PigKit/Sources/RecordingsCore/RecordingDownloads.swift
+index d45a8c12..5991d50f 100644
+--- a/PigKit/Sources/RecordingsCore/RecordingDownloads.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingDownloads.swift
+@@ -303,15 +303,24 @@ nonisolated package struct RecordingDownloadStore: Sendable {
+ 
+     /// Every file in the folder that no entry names (the manifest, its files, its attempts' files and resume data are
+     /// kept): what a callback that landed after Sign out or a removal, or a crash between a move and the manifest, left.
+-    package func sweep(keeping items: [RecordingDownload]) {
++    /// Returns the names it could not delete; `only`: no others are looked at.
++    @discardableResult
++    package func sweep(keeping items: [RecordingDownload], only: Set<String>? = nil) -> Set<String> {
+         var keep: Set<String> = ["manifest.json"]
+         for item in items {
+             if let name = item.fileName { keep.insert(name) }
+             keep.insert(RecordingDownloadRules.fileName(key: item.id, attempt: item.attempt))
+             keep.insert(resumeDataURL(key: item.id).lastPathComponent)
+         }
+-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+-        for name in names where !keep.contains(name) { try? FileManager.default.removeItem(at: file(name)) }
++        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else {
++            return FileManager.default.fileExists(atPath: folder.path) ? only ?? [] : [] // cannot be listed: still to do
++        }
++        var left: Set<String> = []
++        for name in names where !keep.contains(name) && only?.contains(name) != false {
++            try? FileManager.default.removeItem(at: file(name))
++            if FileManager.default.fileExists(atPath: file(name).path) { left.insert(name) }
++        }
++        return left
+     }
+ 
+     package func file(_ name: String) -> URL { folder.appendingPathComponent(name) }
+@@ -654,13 +663,25 @@ final package class RecordingDownloads {
+         store.saveLeftover(item)
+     }
+ 
+-    /// Deletes the leftovers' files again; true once none is left.
++    /// #376: files no entry names that a sweep could not delete. A removed download's leftover record can be missing (its
++    /// write failed, or the whole list was deleted), so what is still in the folder says what is left to delete.
++    @ObservationIgnored private var unswept: Set<String> = []
++
++    /// Deletes every file no entry names; one that cannot be deleted yet is tried again until it goes.
++    private func sweep() {
++        unswept = store.sweep(keeping: Array(items.values))
++        if !unswept.isEmpty { tidyLater() }
++    }
++
++    /// Deletes the leftovers' files, and those a sweep left, again; true once none is left.
+     private func cleanUp() -> Bool {
+         for (slot, item) in leftovers where store.remove(item, keepResumeData: items[item.id] != nil) {
+             leftovers[slot] = nil
+             store.clearLeftover(item)
+         }
+-        return leftovers.isEmpty
++        // Never by a list that cannot be read: it names nothing.
++        if !unswept.isEmpty, !manifestUnreadable { unswept = store.sweep(keeping: Array(items.values), only: unswept) }
++        return leftovers.isEmpty && unswept.isEmpty
+     }
+ 
+     /// Tries again, until it holds, to save what was set aside and to delete removed downloads' files.
+@@ -762,7 +783,7 @@ final package class RecordingDownloads {
+                 fileSize: store.size(RecordingDownloadRules.fileName(key: key, attempt: item.attempt)))
+         }
+         save()
+-        store.sweep(keeping: Array(items.values)) // files nothing names (Codex sign-off of 412, M4)
++        sweep() // files nothing names (Codex sign-off of 412, M4)
+     }
+ 
+     // MARK: Reading
+@@ -1134,6 +1155,7 @@ final package class RecordingDownloads {
+             manifestUnreadable = false
+             cancelUnheldTransfers()
+             save() // no list at all reads as an empty one, so a save that fails changes nothing
++            sweep()
+             return true
+         }
+     }
+diff --git a/PigTVTests/RecordingDownloadsTests.swift b/PigTVTests/RecordingDownloadsTests.swift
+index 338308dd..781cfcb3 100644
+--- a/PigTVTests/RecordingDownloadsTests.swift
++++ b/PigTVTests/RecordingDownloadsTests.swift
+@@ -1355,6 +1355,65 @@ final class RecordingDownloadsTests: XCTestCase {
+         XCTAssertTrue(store.savedLeftovers().isEmpty, "its record goes with it")
+     }
+ 
++    /// #376: a file that cannot be deleted, whose leftover record cannot be written either, across a relaunch. Before: the
++    /// next launch's one sweep failed too, and nothing tried again.
++    func testAFileWithNoLeftoverRecordIsDeletedOnceItCanBeAfterARelaunch() async throws {
++        let store = RecordingDownloadStore(folder: folder)
++        store.prepare()
++        let scope = RecordingDownloadRules.scope(address: address, accountID: 1)
++        var items: [RecordingDownload] = []
++        for id in [1, 2] {
++            var item = RecordingDownload(recording: try recording(id), scope: scope, state: .done)
++            item.attempt = "now"
++            item.fileName = RecordingDownloadRules.fileName(key: item.id, attempt: "now")
++            try Data([2, 2, 2]).write(to: store.file(try XCTUnwrap(item.fileName)))
++            items.append(item)
++        }
++        XCTAssertTrue(store.save(items))
++        let gone = store.file(try XCTUnwrap(items[0].fileName)), kept = store.file(try XCTUnwrap(items[1].fileName))
++        try Data([1]).write(to: store.leftoversFolder) // no record can be written there
++        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: gone.path)
++        defer {
++            try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: gone.path)
++            try? FileManager.default.removeItem(at: store.leftoversFolder)
++        }
++        let defaults = try signedInDefaults()
++        do {
++            let model = RecordingDownloads(store: store, defaults: defaults)
++            XCTAssertTrue(model.remove(items[0]))
++        } // killed
++        XCTAssertEqual(store.load().map(\.id), [items[1].id], "the removal is saved")
++        XCTAssertTrue(store.savedLeftovers().isEmpty)
++        XCTAssertTrue(FileManager.default.fileExists(atPath: gone.path), "its file could not be deleted")
++
++        let relaunched = RecordingDownloads(store: store, defaults: defaults)
++        relaunched.manifestRetryDelay = .milliseconds(100)
++        relaunched.reattach([])
++        XCTAssertTrue(FileManager.default.fileExists(atPath: gone.path), "nor by the launch's sweep")
++        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: gone.path)
++        for _ in 0..<250 where FileManager.default.fileExists(atPath: gone.path) { try await Task.sleep(for: .milliseconds(20)) }
++        XCTAssertFalse(FileManager.default.fileExists(atPath: gone.path), "deleted once it could be")
++        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.path), "the other download stays")
++    }
++
++    /// #376: deleting a list that cannot be read, while one of its files cannot be deleted. Before: the file stayed.
++    func testAFileLeftByDeletingAnUnreadableListIsDeletedOnceItCanBe() async throws {
++        let store = RecordingDownloadStore(folder: folder)
++        store.prepare()
++        try Data("{not json".utf8).write(to: folder.appendingPathComponent("manifest.json"))
++        let film = store.file("film.mp4")
++        try Data([2, 2, 2]).write(to: film)
++        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: film.path)
++        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: film.path) }
++        let model = RecordingDownloads(store: store, defaults: try signedInDefaults())
++        model.manifestRetryDelay = .milliseconds(100)
++        XCTAssertTrue(model.delete(.unreadable))
++        XCTAssertTrue(FileManager.default.fileExists(atPath: film.path))
++        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: film.path)
++        for _ in 0..<250 where FileManager.default.fileExists(atPath: film.path) { try await Task.sleep(for: .milliseconds(20)) }
++        XCTAssertFalse(FileManager.default.fileExists(atPath: film.path), "deleted once it could be")
++    }
++
+     /// Codex round 15 of #374: a scan of the session's tasks applied after a newer sign-in cancels only what is not that
+     /// newer account's.
+     func testAnOlderTaskScanNeverCancelsTheNewAccountsDownload() throws {
+-- 
+2.43.0
+

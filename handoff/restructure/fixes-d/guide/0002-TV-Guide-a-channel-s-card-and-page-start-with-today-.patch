@@ -1,0 +1,393 @@
+From ee6036f2baf07ff0d5c5c09b6006dda8d360f1d3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 21:21:45 +0000
+Subject: [PATCH 2/2] TV Guide: a channel's card and page start with today,
+ whatever day the Guide shows
+
+After a jump to a later day a channel's card, its page and Search's "On now"
+began at that day: nothing on now, no rest of today. They have today's programmes
+first, which the app already keeps for the player (#639), then the day the Guide
+shows, under their own day headings. The days in between are not loaded, so a
+programme's own card asks only the stretch it is in for what is next, and a booking
+is compared with today's list and its age when the programme is today's.
+
+Refs maroge1990/PigTV#392
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnUVrmxTTnLQB6A5vfL
+---
+ PigKit/Sources/GuideCore/GuideData.swift      | 25 +++++
+ PigKit/Sources/GuideUI/GuidePadCards.swift    |  4 +-
+ PigKit/Sources/GuideUI/GuidePhoneCards.swift  |  4 +-
+ PigKit/Sources/GuideUI/GuideSheets.swift      |  2 +-
+ PigKit/Sources/GuideUI/GuideTVCards.swift     |  4 +-
+ PigKit/Sources/PigState/BrowseModel.swift     |  2 +
+ .../PigState/ProgrammeMenu+PigState.swift     | 15 ++-
+ .../Sources/RecordingsUI/DetailScreens.swift  |  6 +-
+ PigKit/Sources/SearchUI/SearchPhone.swift     |  2 +-
+ PigKit/Sources/SearchUI/SearchTab.swift       |  2 +-
+ .../Sources/SearchUI/SearchTouchModel.swift   |  2 +-
+ PigTVTests/GuideLoadReviewTests.swift         | 95 +++++++++++++++++++
+ docs/ARCHITECTURE.md                          |  2 +-
+ 13 files changed, 146 insertions(+), 19 deletions(-)
+
+diff --git a/PigKit/Sources/GuideCore/GuideData.swift b/PigKit/Sources/GuideCore/GuideData.swift
+index c7846e4d..132d0a3d 100644
+--- a/PigKit/Sources/GuideCore/GuideData.swift
++++ b/PigKit/Sources/GuideCore/GuideData.swift
+@@ -764,6 +764,31 @@ final package class GuideData {
+     /// #646: a page's channel as the loaded guide has it now, and its programmes (its own when the guide has no row for it).
+     package func guideRow(for channel: GuideChannel) -> GuideChannel? { guideRow(id: channel.id, identityKey: channel.identityKey) }
+     package func programmes(of channel: GuideChannel) -> [GuideProgramme] { guideRow(for: channel)?.programmes ?? channel.programmes }
++    /// #392: what a channel's card, its page and its Search row list: with a later day in the Guide, today's first (what is on
++    /// now and the rest of today), then that day's. The days between are not loaded, so nothing may ask this list what
++    /// follows a programme or whether one has gone: that is `programmes(of:near:)`.
++    package func schedule(of channel: GuideChannel) -> [GuideProgramme] {
++        let shown = programmes(of: channel)
++        guard channel.stableId != nil, let today = todays(channel.identityKey) else { return shown }
++        // One in both, or running into that day's first, is that day's. An entry days long that began before now is neither.
++        let now = Date(), starts = Set(shown.map(\.startTime))
++        let first = shown.map(\.start).filter { $0 > now }.min() ?? .distantFuture
++        return GuideNavigation.ordered(today.filter { $0.start < window && $0.end <= first && !starts.contains($0.startTime) } + shown)
++    }
++    /// #392: the stretch of the loaded guide `programme` is in: today's kept list for one from before the later day shown.
++    package func programmes(of channel: GuideChannel, near programme: GuideProgramme) -> [GuideProgramme] {
++        keptToday(of: channel, at: programme) ?? programmes(of: channel)
++    }
++    /// Today's programmes when the Guide shows a later day that `programme` comes before and has no part in (nil otherwise).
++    package func keptToday(of channel: GuideChannel, at programme: GuideProgramme) -> [GuideProgramme]? {
++        let now = Date() // an entry days long that began before now is over every programme of today: only itself is that day's
++        guard channel.stableId != nil, programme.start < window, let today = todays(channel.identityKey),
++              !programmes(of: channel).contains(where: {
++                  $0.startTime == programme.startTime || ($0.start > now && $0.startTime < programme.endTime && programme.startTime < $0.endTime)
++              }) else { return nil }
++        return today
++    }
++    package var todayLoadedAt: Date? { today?.loadedAt }
+ 
+     /// C-AB (server 1025): Settings › TV Guide › Categories and the Guide list card's "Edit categories…".
+     package var guideCategoriesEnabled: Bool { client.info?.features.guideCategories == true }
+diff --git a/PigKit/Sources/GuideUI/GuidePadCards.swift b/PigKit/Sources/GuideUI/GuidePadCards.swift
+index f830d13b..ee0fcc33 100644
+--- a/PigKit/Sources/GuideUI/GuidePadCards.swift
++++ b/PigKit/Sources/GuideUI/GuidePadCards.swift
+@@ -28,7 +28,7 @@ struct GuidePadProgrammeCard: View {
+     let openProgramme: (GuideChannel, GuideProgramme) -> Void
+ 
+     /// The loaded guide's copy of the channel (it extends and refreshes), else the one the card opened with.
+-    private var programmes: [GuideProgramme] { model.programmes(of: channel) }
++    private var programmes: [GuideProgramme] { model.programmes(of: channel, near: programme) }
+ 
+     var body: some View {
+         TimelineView(.periodic(from: .now, by: 30)) { context in
+@@ -159,7 +159,7 @@ struct GuidePadChannelCard: View {
+     /// A row: replaces this card with the programme's.
+     let openProgramme: (GuideChannel, GuideProgramme) -> Void
+ 
+-    private var programmes: [GuideProgramme] { model.programmes(of: channel) }
++    private var programmes: [GuideProgramme] { model.schedule(of: channel) }
+ 
+     var body: some View {
+         TimelineView(.periodic(from: .now, by: 30)) { context in
+diff --git a/PigKit/Sources/GuideUI/GuidePhoneCards.swift b/PigKit/Sources/GuideUI/GuidePhoneCards.swift
+index 2ec3f6c6..573d0921 100644
+--- a/PigKit/Sources/GuideUI/GuidePhoneCards.swift
++++ b/PigKit/Sources/GuideUI/GuidePhoneCards.swift
+@@ -23,7 +23,7 @@ struct GuidePhoneProgrammeSheet: View {
+     let openProgramme: (GuideChannel, GuideProgramme) -> Void
+ 
+     /// The loaded guide's copy of the channel (it extends and refreshes), else the one the sheet opened with.
+-    private var programmes: [GuideProgramme] { model.programmes(of: channel) }
++    private var programmes: [GuideProgramme] { model.programmes(of: channel, near: programme) }
+     /// The programme as that guide has it now: a new time shows, and is what Record asks for. nil: it has gone.
+     private var airing: GuideProgramme? { GuideAiring.current(programme, in: programmes) }
+ 
+@@ -138,7 +138,7 @@ struct GuidePhoneChannelSheet: View {
+     @State private var changing = false
+     @State private var failed = false
+ 
+-    private var programmes: [GuideProgramme] { model.programmes(of: channel) }
++    private var programmes: [GuideProgramme] { model.schedule(of: channel) }
+ 
+     var body: some View {
+         PigPopUpSheet(fit: .tall, close: close) {
+diff --git a/PigKit/Sources/GuideUI/GuideSheets.swift b/PigKit/Sources/GuideUI/GuideSheets.swift
+index 93f72b4b..3c3c75b3 100644
+--- a/PigKit/Sources/GuideUI/GuideSheets.swift
++++ b/PigKit/Sources/GuideUI/GuideSheets.swift
+@@ -380,7 +380,7 @@ package struct GuideSearchPage: View {
+ 
+     private func channelRow(_ channel: GuideChannel) -> some View {
+         // The loaded guide's copy has the schedule (the search's row may not).
+-        let programmes = model.programmes(of: channel)
++        let programmes = model.schedule(of: channel)
+         let now = OnNowRow.make(programmes: programmes, now: Date()).current
+         return SearchRowCard(action: { remember(); openChannel(channel) },
+                              label: [channel.name, now.map { "on now: \($0.title)" }].compactMap { $0 }.joined(separator: ", ")) {
+diff --git a/PigKit/Sources/GuideUI/GuideTVCards.swift b/PigKit/Sources/GuideUI/GuideTVCards.swift
+index 045770f6..b190edef 100644
+--- a/PigKit/Sources/GuideUI/GuideTVCards.swift
++++ b/PigKit/Sources/GuideUI/GuideTVCards.swift
+@@ -27,7 +27,7 @@ struct GuideTVProgrammeCard: View {
+     @FocusState private var focused: Action?
+ 
+     /// The loaded guide's copy of the channel (it extends and refreshes), else the one the card opened with.
+-    private var programmes: [GuideProgramme] { model.programmes(of: channel) }
++    private var programmes: [GuideProgramme] { model.programmes(of: channel, near: programme) }
+ 
+     var body: some View {
+         TimelineView(.periodic(from: .now, by: 30)) { context in
+@@ -147,7 +147,7 @@ struct GuideTVChannelCard: View {
+     let openProgramme: (GuideProgramme) -> Void
+     @FocusState private var watchFocused: Bool
+ 
+-    private var programmes: [GuideProgramme] { model.programmes(of: channel) }
++    private var programmes: [GuideProgramme] { model.schedule(of: channel) }
+ 
+     var body: some View {
+         TimelineView(.periodic(from: .now, by: 30)) { context in
+diff --git a/PigKit/Sources/PigState/BrowseModel.swift b/PigKit/Sources/PigState/BrowseModel.swift
+index e414ee78..be3a6c00 100644
+--- a/PigKit/Sources/PigState/BrowseModel.swift
++++ b/PigKit/Sources/PigState/BrowseModel.swift
+@@ -99,6 +99,8 @@ final package class BrowseModel {
+     package func guideRow(id: String, identityKey: String) -> GuideChannel? { guideData.guideRow(id: id, identityKey: identityKey) }
+     package func guideRow(for channel: GuideChannel) -> GuideChannel? { guideData.guideRow(for: channel) }
+     package func programmes(of channel: GuideChannel) -> [GuideProgramme] { guideData.programmes(of: channel) }
++    package func programmes(of channel: GuideChannel, near programme: GuideProgramme) -> [GuideProgramme] { guideData.programmes(of: channel, near: programme) }
++    package func schedule(of channel: GuideChannel) -> [GuideProgramme] { guideData.schedule(of: channel) }
+     package var guideCategoriesEnabled: Bool { guideData.guideCategoriesEnabled }
+     package var guideCategories: GuideCategoriesModel { guideData.guideCategories }
+     #if DEBUG
+diff --git a/PigKit/Sources/PigState/ProgrammeMenu+PigState.swift b/PigKit/Sources/PigState/ProgrammeMenu+PigState.swift
+index e05abeed..97e8bc21 100644
+--- a/PigKit/Sources/PigState/ProgrammeMenu+PigState.swift
++++ b/PigKit/Sources/PigState/ProgrammeMenu+PigState.swift
+@@ -1,4 +1,5 @@
+ import SwiftUI
++import GuideCore
+ import PigBase
+ import SportCore
+ 
+@@ -40,20 +41,24 @@ extension BrowseModel {
+     private func isAheadOfTheGuide(_ schedule: ScheduledRecording, channel: GuideChannel, programme: GuideProgramme) -> Bool {
+         func plain(_ title: String) -> String { title.trimmingCharacters(in: .whitespaces).lowercased() }
+         let title = plain(schedule.title)
++        // #392: a programme of today, opened while the Guide shows a later day, is compared with today's list and its age.
++        let kept = guideData.keptToday(of: channel, at: programme)
++        let loadedAt = kept == nil ? guideLoadedAt : guideData.todayLoadedAt
+         // Another episode under the same title (Codex round 2, high): only when this guide can be older than the booking's
+         // time, or a show that is on every hour could never be changed from the Guide.
+         if title == plain(programme.title) {
+             // A card opened before the guide was read again shows the episode that was here (Codex, round 2's check, high).
+             // By the channel's own identity: a playlist put in another order gives it another id.
+-            let current = guideRow(for: channel)
+-            if let now = current?.programmes
++            let current = kept ?? guideRow(for: channel)?.programmes
++            if let now = current?
+                 .first(where: { Int64($0.startTime) == Int64(programme.startTime) }), !Self.sameEpisode(now, programme) { return true }
+             // The first list has nothing to compare with: read well after the guide, any of its bookings may have moved since.
+             // At a launch the two come together, and that guide is as new as the list.
+-            guard fromCache || recordingStore.movedStarts[schedule.id].map({ $0 > guideLoadedAt ?? .distantPast }) == true
+-                    || guideLoadedAt.map({ recordingStore.firstListed[schedule.id] ?? $0 > $0.addingTimeInterval(120) }) == true else { return false }
++            guard fromCache || recordingStore.movedStarts[schedule.id].map({ $0 > loadedAt ?? .distantPast }) == true
++                    || loadedAt.map({ recordingStore.firstListed[schedule.id] ?? $0 > $0.addingTimeInterval(120) }) == true else { return false }
+         }
+-        let listed = channel.programmes.isEmpty ? programmes(of: channel) : channel.programmes
++        // Today's as well as the shown day's: the booking may have come from either.
++        let listed = (kept ?? []) + (channel.programmes.isEmpty ? programmes(of: channel) : channel.programmes)
+         return listed.contains {
+             plain($0.title) == title && Int64($0.startTime) != Int64(programme.startTime)
+                 && abs($0.startTime - programme.startTime) <= Self.followsWithin
+diff --git a/PigKit/Sources/RecordingsUI/DetailScreens.swift b/PigKit/Sources/RecordingsUI/DetailScreens.swift
+index 4ad2f0ff..32436585 100644
+--- a/PigKit/Sources/RecordingsUI/DetailScreens.swift
++++ b/PigKit/Sources/RecordingsUI/DetailScreens.swift
+@@ -218,7 +218,7 @@ package struct ProgrammeDetails: View {
+     /// "Also on ABC TV tonight": the next programmes on the channel that evening, each opening its own page.
+     @ViewBuilder
+     private func alsoOn(now: Date) -> some View {
+-        let next = AlsoOn.programmes(after: programme, in: model.programmes(of: channel))
++        let next = AlsoOn.programmes(after: programme, in: model.programmes(of: channel, near: programme))
+         if let openProgramme, !next.isEmpty {
+             VStack(alignment: .leading, spacing: PigSpacing.s) {
+                 Text(AlsoOn.heading(channel: channel.name, programme: programme, now: now))
+@@ -241,7 +241,7 @@ package struct ProgrammeDetails: View {
+     /// Round 53: six rows of 84 (time and length over the title, the ring when set to record), then "Full schedule ›".
+     private func laterOn(now: Date) -> some View {
+         let next = Array(ProgrammeLaterOn.programmes(after: programme,
+-                                                     in: model.programmes(of: channel)))
++                                                     in: model.programmes(of: channel, near: programme)))
+         return VStack(alignment: .leading, spacing: PigSpacing.m) {
+             Text("Later on \(channel.name)").font(.system(size: PigType.sectionTitle, weight: .bold)).lineLimit(1)
+                 .accessibilityAddTraits(.isHeader)
+@@ -365,7 +365,7 @@ package struct ChannelPageView: View {
+     }
+ 
+     /// The loaded guide's copy (it extends and refreshes), else the one the page opened with.
+-    private var programmes: [GuideProgramme] { model.programmes(of: channel) }
++    private var programmes: [GuideProgramme] { model.schedule(of: channel) }
+ 
+     package var body: some View {
+         DetailPage(pushedFrom: pushedFrom) {
+diff --git a/PigKit/Sources/SearchUI/SearchPhone.swift b/PigKit/Sources/SearchUI/SearchPhone.swift
+index 071df2a0..44398f06 100644
+--- a/PigKit/Sources/SearchUI/SearchPhone.swift
++++ b/PigKit/Sources/SearchUI/SearchPhone.swift
+@@ -509,7 +509,7 @@ struct SearchPhoneLook {
+             mark = PigScheduleMark.state(status: browse.activeSchedule(channel: hit.channel, programme: hit.programme)?.status)
+         case .channel(let channel):
+             art = .tile(logo: browse.logo(for: channel), name: channel.name)
+-            let programmes = browse.programmes(of: channel)
++            let programmes = browse.schedule(of: channel)
+             line = OnNowRow.make(programmes: programmes, now: now).current.map(\.title) ?? ""
+         }
+     }
+diff --git a/PigKit/Sources/SearchUI/SearchTab.swift b/PigKit/Sources/SearchUI/SearchTab.swift
+index 0a853b7f..a99ba7b7 100644
+--- a/PigKit/Sources/SearchUI/SearchTab.swift
++++ b/PigKit/Sources/SearchUI/SearchTab.swift
+@@ -457,7 +457,7 @@ package struct SearchTabPage: View {
+                      recording.status == "recording" ? "Recording now" : nil]
+         case .channel(let channel):
+             // The loaded guide's copy has the schedule (the search's row may not).
+-            let programmes = browse.programmes(of: channel)
++            let programmes = browse.schedule(of: channel)
+             let current = OnNowRow.make(programmes: programmes, now: now).current
+             parts = ["Channel", current.map { "On now: \($0.title)" }]
+         case .programme(let hit):
+diff --git a/PigKit/Sources/SearchUI/SearchTouchModel.swift b/PigKit/Sources/SearchUI/SearchTouchModel.swift
+index 8047c484..607ac12a 100644
+--- a/PigKit/Sources/SearchUI/SearchTouchModel.swift
++++ b/PigKit/Sources/SearchUI/SearchTouchModel.swift
+@@ -114,7 +114,7 @@ final class SearchTouchModel {
+             parts = ["Recording", recording.started.map { DetailText.day($0, now: now) }, recording.channel_name,
+                      recording.status == "recording" ? "Recording now" : nil]
+         case .channel(let channel):
+-            let programmes = browse.programmes(of: channel)
++            let programmes = browse.schedule(of: channel)
+             let current = OnNowRow.make(programmes: programmes, now: now).current
+             parts = ["Channel", current.map { "On now: \($0.title)" }]
+         case .programme(let hit):
+diff --git a/PigTVTests/GuideLoadReviewTests.swift b/PigTVTests/GuideLoadReviewTests.swift
+index 444f587c..2083d238 100644
+--- a/PigTVTests/GuideLoadReviewTests.swift
++++ b/PigTVTests/GuideLoadReviewTests.swift
+@@ -417,6 +417,101 @@ final class GuideLoadReviewTests: XCTestCase {
+         XCTAssertEqual(m.programmes(for: channel), m.guide[1249].programmes, "back on today: the row's own")
+     }
+ 
++    /// #392: with a later day in the Guide, a channel's card and page began at that day: nothing on now, no rest of today.
++    func testAChannelsCardHasTodayWhateverDayTheGuideShows() async throws {
++        let m = try model()
++        m.window = today
++        await m.loadGuide()
++        try await eventually { !m.guidePagingActive && !m.guideHasMore }
++        let before = m.programmes(of: m.guide[1249])
++        let expected = try XCTUnwrap(GuideNavigation.programme(in: before, at: Date()))
++        let later = today.addingTimeInterval(2 * 24 * 3600 + 3 * 3600)
++        try await jump(m, to: later)
++        let row = m.guide[1249]
++        XCTAssertFalse(row.programmes.isEmpty)
++        let list = m.schedule(of: row)
++        let card = GuideChannelCardSchedule.make(list, now: Date())
++        XCTAssertEqual(card.onNow, expected)
++        let coming = card.programmes
++        XCTAssertTrue(before.filter { $0.end > Date() }.allSatisfy(coming.contains), "the rest of today")
++        XCTAssertTrue(row.programmes.allSatisfy(coming.contains), "and the day the Guide shows")
++        XCTAssertEqual(Set(list.map(\.startTime)).count, list.count, "each once")
++        try await jump(m, to: today)
++        XCTAssertEqual(m.schedule(of: m.guide[1249]), m.guide[1249].programmes, "back on today: the row's own")
++    }
++
++    /// #392 (review): an entry days long, on since before now, does not hide today's programmes or make them read as gone.
++    func testAnEntryDaysLongLeavesTodayAlone() async throws {
++        let m = try model()
++        m.window = today
++        await m.loadGuide()
++        try await eventually { !m.guidePagingActive && !m.guideHasMore }
++        let coming = try XCTUnwrap(GuideNavigation.ordered(m.guide[1249].programmes).first { $0.start > Date() })
++        try await jump(m, to: today.addingTimeInterval(2 * 24 * 3600))
++        let row = m.guide[1249]
++        let long = GuideProgramme(title: "All week", description: nil, startTime: (Date().timeIntervalSince1970 - 90_000) * 1000,
++                                  endTime: m.window.addingTimeInterval(24 * 3600).timeIntervalSince1970 * 1000)
++        let filled = GuideChannel(rawID: row.rawID, sourceId: row.sourceId, name: row.name, logo: row.logo, category: row.category,
++                                  programmes: [long] + row.programmes, stableId: row.stableId)
++        m.guide = [filled]
++        XCTAssertTrue(m.schedule(of: filled).contains(coming))
++        XCTAssertEqual(GuideAiring.current(coming, in: m.programmes(of: filled, near: coming)), coming)
++    }
++
++    /// #392 (review): the days between today and the one the Guide shows are not loaded. Today's last programme has no "Next
++    /// on" from the later day, and one from between, found by Search, has not gone from the guide.
++    func testNothingFollowsAcrossTheDaysThatAreNotLoaded() async throws {
++        let m = try model()
++        m.window = today
++        await m.loadGuide()
++        try await eventually { !m.guidePagingActive && !m.guideHasMore }
++        let last = try XCTUnwrap(m.guide[1249].programmes.max { $0.startTime < $1.startTime })
++        let later = today.addingTimeInterval(4 * 24 * 3600)
++        try await jump(m, to: later)
++        let row = m.guide[1249]
++        XCTAssertNil(GuideProgrammeCardText.next(after: last, in: m.programmes(of: row, near: last)))
++        let between = later.addingTimeInterval(-36 * 3600).timeIntervalSince1970 * 1000
++        let found = GuideProgramme(title: "A film found", description: nil, startTime: between, endTime: between + 3_600_000)
++        XCTAssertEqual(GuideAiring.current(found, in: m.programmes(of: row, near: found)), found)
++        let shown = try XCTUnwrap(row.programmes.first)
++        XCTAssertNotNil(GuideProgrammeCardText.next(after: shown, in: m.programmes(of: row, near: shown)))
++
++        // One of the later day that began before its first hour, moved five minutes by an update, is followed there.
++        let early = GuideProgramme(title: shown.title, description: shown.description, startTime: shown.startTime - 300_000, endTime: shown.endTime,
++                                   subtitle: shown.subtitle, episode: shown.episode)
++        XCTAssertEqual(GuideAiring.current(early, in: m.programmes(of: row, near: early))?.startTime, shown.startTime)
++    }
++
++    /// #392 (review): a programme of today, opened while the Guide shows a later day, is not bound to the booking of the one
++    /// before it, which the server has moved into its slot: Cancel there would cancel the other.
++    func testAMovedBookingIsNotTheOneOfTheProgrammeWhoseSlotItTook() async throws {
++        let m = try model()
++        m.window = today
++        await m.loadGuide()
++        try await eventually { !m.guidePagingActive && !m.guideHasMore }
++        let list = GuideNavigation.ordered(m.guide[1249].programmes)
++        let pair = try XCTUnwrap(zip(list, list.dropFirst()).first { $0.title != $1.title && $0.start > Date() })
++        try await jump(m, to: today.addingTimeInterval(2 * 24 * 3600))
++        let row = m.guide[1249]
++        func booked(_ title: String) throws -> ScheduledRecording {
++            let json: [String: Any] = ["id": 4, "title": title, "channel_name": row.name, "source_id": row.sourceId, "channel_item_id": row.rawID,
++                                       "program_start": Int64(pair.1.startTime), "program_end": Int64(pair.1.endTime), "status": "scheduled"]
++            return try JSONDecoder().decode(ScheduledRecording.self, from: JSONSerialization.data(withJSONObject: json))
++        }
++        m.schedules = [try booked(pair.0.title)]
++        XCTAssertNil(m.activeSchedule(channel: row, programme: pair.1))
++        m.schedules = [try booked(pair.1.title)]
++        XCTAssertEqual(m.activeSchedule(channel: row, programme: pair.1)?.id, 4, "its own")
++
++        // One from the days between, an hour before the later day, whose slot took a booking of that day's.
++        let shown = try XCTUnwrap(GuideNavigation.ordered(row.programmes).first)
++        let found = GuideProgramme(title: "A film found", description: nil, startTime: shown.startTime - 7_200_000, endTime: shown.startTime - 3_600_000)
++        let moved: [String: Any] = ["id": 5, "title": shown.title, "channel_name": row.name, "source_id": row.sourceId, "channel_item_id": row.rawID,
++                                    "program_start": Int64(found.startTime), "program_end": Int64(found.endTime), "status": "scheduled"]
++        m.schedules = [try JSONDecoder().decode(ScheduledRecording.self, from: JSONSerialization.data(withJSONObject: moved))]
++        XCTAssertNil(m.activeSchedule(channel: row, programme: found))
++    }
++
+     /// Today is read again beside the later day, which stays on screen: when what was kept ends soon, when the later day came
+     /// from a changed guide, and when today's own load had stopped short (Codex, #639).
+     func testTodayIsReadAgainBesideTheLaterDay() async throws {
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 727b7cb8..acb72639 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -274,7 +274,7 @@ controls are not used for live play.
+   The on-disk guide cache is unchanged (`saveCache` still runs once, right when the initial
+   load's paging finishes, before any extension, so it stays about one day; never for a later day). While the rows are a
+   later day's (a jump), `GuideData` keeps today's programmes apart and reads them again when they age (#639): the player and its Record ask `programmes(for:)`
+-  or `programmesNow(on:of:)`, never a row's own list. Measured on 1 000 channels (offline fixture,
++  or `programmesNow(on:of:)`, a channel's card and page `schedule(of:)` (today's, then the shown day's; the days between are not loaded, #392), a programme's card `programmes(of:near:)`, never a row's own list. Measured on 1 000 channels (offline fixture,
+   `PIGTV_UI_TEST_CHANNELS=1000`): merging one 24 h slice into every row took **~200 ms** end to end (network round trip +
+   JSON decode + the single rebuilt-array `guide` assignment), well under the UI's stall budget; tab-switch and grid-navigation
+   perf tests (`TabSwitchUITests`, `GuideJourneysUITests`) show no regression. Pure functions and tests:
+-- 
+2.43.0
+

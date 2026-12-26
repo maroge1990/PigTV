@@ -1,0 +1,133 @@
+From 72316d7f5e5a78211343d9283cccd802b5bbf939 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 19:42:50 +0000
+Subject: [PATCH 3/4] Sport: a filter's choice is checked against the choices
+ there are as its pop-up closes
+
+They were those from when it opened: one that had come since went back to All, one that had gone emptied the list.
+
+Refs maroge1990/PigTV#579
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTFJtg54ZH1g4fr1aS
+---
+ PigKit/Sources/SportUI/SportListFilter.swift |  9 ++-
+ PigTVTests/SportListFilterTests.swift        | 71 ++++++++++++++++++++
+ 2 files changed, 79 insertions(+), 1 deletion(-)
+
+diff --git a/PigKit/Sources/SportUI/SportListFilter.swift b/PigKit/Sources/SportUI/SportListFilter.swift
+index 6aee1392..745f6b00 100644
+--- a/PigKit/Sources/SportUI/SportListFilter.swift
++++ b/PigKit/Sources/SportUI/SportListFilter.swift
+@@ -105,6 +105,9 @@ struct SportListFilterPill: View {
+     /// The row chosen in it, applied once it has gone: new words could swap the header's layout (`ViewThatFits`) and take
+     /// the pill, and the cover it presents, away while it is up.
+     @State private var picked: SportListFilter.Option?
++    /// The choices as they are now: the pop-up's close runs with the pill as it was when it opened, and a choice can come or
++    /// go while it is up (#579).
++    @State private var latest: [String] = []
+ 
+     private var options: [SportListFilter.Option] {
+         SportListFilter.options(all: kind.all, choices: choices, value: value)
+@@ -125,6 +128,10 @@ struct SportListFilterPill: View {
+     }
+ 
+     var body: some View {
++        pill.onChange(of: choices, initial: true) { _, now in latest = now }
++    }
++
++    @ViewBuilder private var pill: some View {
+         #if os(tvOS)
+         // #451 (1.21.0): a plain button (`SportListFilter.presentation(tv: true)`), so the S5 pill style draws it; the
+         // cover gives the focus back to it when the pop-up closes.
+@@ -188,7 +195,7 @@ struct SportListFilterPill: View {
+     private func applyPicked() {
+         guard let option = picked else { return }
+         picked = nil
+-        set(SportListFilter.applied(option, choices: choices))
++        set(SportListFilter.applied(option, choices: latest))
+     }
+ }
+ 
+diff --git a/PigTVTests/SportListFilterTests.swift b/PigTVTests/SportListFilterTests.swift
+index ffcde9f7..2487c39f 100644
+--- a/PigTVTests/SportListFilterTests.swift
++++ b/PigTVTests/SportListFilterTests.swift
+@@ -183,3 +183,74 @@ final class SportListFilterTests: XCTestCase {
+         XCTAssertFalse(home.contains("struct SportHomeListPills"), "one definition")
+     }
+ }
++
++#if os(iOS)
++/// The pill and its pop-up as an iPhone draws them.
++@MainActor
++final class SportListFilterHostedTests: XCTestCase {
++    private var wasPad = false
++    private var screen: HostedScreen?
++
++    override func setUp() async throws {
++        wasPad = PadIdiom.isPad
++        PadIdiom.isPad = false
++    }
++
++    override func tearDown() async throws {
++        screen?.close()
++        screen = nil
++        PadIdiom.isPad = wasPad
++    }
++
++    @Observable final class List {
++        var teams = ["Arsenal"]
++        var set: [String?] = []
++    }
++
++    private struct Page: View {
++        let list: List
++        let host: PigPopUpHost
++        var body: some View {
++            SportListFilterPill(kind: .team, choices: list.teams, value: nil, identifier: "pill") { list.set.append($0) }
++                .frame(maxWidth: .infinity, maxHeight: .infinity)
++                .pigPopUpHost(host)
++        }
++    }
++
++    /// #579: a choice that arrived while the pop-up was up. Before: it was checked against the choices the pop-up opened
++    /// with, so choosing it went back to All.
++    func testAChoiceThatArrivesWhileThePopUpIsUpCanBeChosen() async throws {
++        let list = List()
++        let shown = try HostedScreen(Page(list: list, host: PigPopUpHost()), size: CGSize(width: 390, height: 844))
++        screen = shown
++        let pill = try await shown.find("pill")
++        XCTAssertTrue(pill.press())
++        try await shown.find("sport.filter.option.value:Arsenal")
++        list.teams = ["Arsenal", "Chelsea"] // the first page has come
++        let chelsea = try await shown.find("sport.filter.option.value:Chelsea")
++        XCTAssertTrue(chelsea.press())
++        try await shown.until("the choice is made") { !list.set.isEmpty }
++        XCTAssertEqual(list.set, ["Chelsea"])
++    }
++
++    /// #579: one that went while the pop-up was closing. Before: it was applied, and the list was empty.
++    func testAChoiceThatGoesWhileThePopUpClosesIsAll() async throws {
++        let list = List(), host = PigPopUpHost()
++        let shown = try HostedScreen(Page(list: list, host: host), size: CGSize(width: 390, height: 844))
++        screen = shown
++        let pill = try await shown.find("pill")
++        XCTAssertTrue(pill.press())
++        let arsenal = try await shown.find("sport.filter.option.value:Arsenal")
++        // The close waits until the choice has gone.
++        let closing = Locked(true)
++        host.sleep = { _ in while closing.value { try await Task.sleep(for: .milliseconds(20)) } }
++        XCTAssertTrue(arsenal.press())
++        list.teams = ["Chelsea"]
++        try await Task.sleep(for: .milliseconds(300))
++        XCTAssertTrue(list.set.isEmpty, "still closing")
++        closing.value = false
++        try await shown.until("the choice is made") { !list.set.isEmpty }
++        XCTAssertEqual(list.set, [nil])
++    }
++}
++#endif
+-- 
+2.43.0
+
