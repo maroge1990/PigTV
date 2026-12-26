@@ -1,0 +1,31 @@
+From b58bd9d88d87b6d7f962740e5f178328784543a1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 07:30:57 +0000
+Subject: [PATCH] test: the player's screen tests leave the phone upright
+
+TouchPlayerButtonsUITests turned the simulator sideways and never back, and the simulator stays so for whatever runs next.
+Tests only.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ PigTVUITests/TouchPlayerButtonsUITests.swift | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/PigTVUITests/TouchPlayerButtonsUITests.swift b/PigTVUITests/TouchPlayerButtonsUITests.swift
+index ff4cf690..be3a61b3 100644
+--- a/PigTVUITests/TouchPlayerButtonsUITests.swift
++++ b/PigTVUITests/TouchPlayerButtonsUITests.swift
+@@ -10,6 +10,9 @@ final class TouchPlayerButtonsUITests: XCTestCase {
+ 
+     override func setUp() { continueAfterFailure = false }
+ 
++    /// The simulator stays as it was last held, after the app and a restart too: left sideways, it turned the unit tests' pages.
++    override func tearDown() { XCUIDevice.shared.orientation = .portrait }
++
+     private func launch(_ screen: String, _ env: [String: String] = [:]) throws -> XCUIApplication {
+         guard FileManager.default.fileExists(atPath: Self.media) else {
+             throw XCTSkip("Generate local review media with Tools/generate-brand-review-media.sh first.")
+-- 
+2.43.0
+
